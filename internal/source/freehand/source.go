@@ -9,12 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"syscall"
 	"time"
 
 	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/model"
 	sourceinternal "github.com/motoki317/agtlog/internal/source/internal"
+	"github.com/motoki317/agtlog/internal/source/internal/logfile"
 	"github.com/motoki317/agtlog/internal/source/jsonl"
 )
 
@@ -172,12 +172,12 @@ func (s Source) FingerprintContext(ctx context.Context, path string) (string, er
 	}
 	defer root.Close()
 
-	journal, err := regularInfo(root, journalName)
+	journal, err := logfile.StatRegular(root, journalName)
 	if err != nil {
 		return "", err
 	}
 	fingerprint := fileFingerprint(journal)
-	metadata, err := regularInfo(root, metadataName)
+	metadata, err := logfile.StatRegular(root, metadataName)
 	if errors.Is(err, os.ErrNotExist) {
 		return fingerprint + ":missing", nil
 	}
@@ -204,41 +204,8 @@ func openSession(path string) (*os.Root, error) {
 	return sessions.OpenRoot(filepath.Base(sessionDir))
 }
 
-func regularInfo(root *os.Root, name string) (fs.FileInfo, error) {
-	info, err := root.Stat(name)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", name)
-	}
-	return info, nil
-}
-
-func openRegular(root *os.Root, name string) (*os.File, fs.FileInfo, error) {
-	before, err := regularInfo(root, name)
-	if err != nil {
-		return nil, nil, err
-	}
-	// A swap to a pipe between Stat and Open must not block detail loading.
-	file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, nil, err
-	}
-	opened, err := file.Stat()
-	if err != nil {
-		file.Close()
-		return nil, nil, err
-	}
-	if !opened.Mode().IsRegular() || !os.SameFile(before, opened) {
-		file.Close()
-		return nil, nil, fmt.Errorf("%s changed while opening", name)
-	}
-	return file, opened, nil
-}
-
 func readJournal(ctx context.Context, root *os.Root, size int64, visit func(journalRecord, []byte, int64, int64)) (int64, error) {
-	file, info, err := openRegular(root, journalName)
+	file, info, err := logfile.OpenRegular(root, journalName)
 	if err != nil {
 		return 0, err
 	}
@@ -263,7 +230,7 @@ type sessionMetadata struct {
 }
 
 func readMetadata(root *os.Root) (sessionMetadata, error) {
-	file, info, err := openRegular(root, metadataName)
+	file, info, err := logfile.OpenRegular(root, metadataName)
 	if errors.Is(err, os.ErrNotExist) {
 		return sessionMetadata{}, nil
 	}

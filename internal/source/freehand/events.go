@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/motoki317/agtlog/internal/model"
+	"github.com/motoki317/agtlog/internal/source/internal/logfile"
 	"github.com/motoki317/agtlog/internal/source/jsonl"
 )
 
@@ -167,7 +168,7 @@ func readToolOutput(root *os.Root, path, command string) string {
 	if !ok || filepath.Base(sessionDir) != filepath.Base(root.Name()) {
 		return ""
 	}
-	file, info, err := openRegular(root, filepath.Join(toolOutputDir, filepath.Base(path)))
+	file, info, err := logfile.OpenRegular(root, filepath.Join(toolOutputDir, filepath.Base(path)))
 	if err != nil {
 		return ""
 	}
