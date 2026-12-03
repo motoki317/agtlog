@@ -8,6 +8,7 @@ import (
 	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
+	"github.com/motoki317/agtlog/internal/source/agy"
 	"github.com/motoki317/agtlog/internal/source/claude"
 	"github.com/motoki317/agtlog/internal/source/codex"
 	"github.com/motoki317/agtlog/internal/source/freehand"
@@ -35,6 +36,13 @@ var table = [...]Definition{
 		DefaultHome: codex.DefaultHome, homeEnv: "CODEX_HOME", roots: codex.Roots,
 		NewSource: func(calculator cost.Calculator, roots []string) source.Source {
 			return codex.NewSource(codex.NewParser(calculator, "gpt-5"), roots)
+		},
+	},
+	{
+		Kind: model.AgentAgy, Label: "Antigravity CLI",
+		DefaultHome: agy.DefaultHome, roots: agy.Roots,
+		NewSource: func(calculator cost.Calculator, roots []string) source.Source {
+			return agy.NewSource(calculator, roots)
 		},
 	},
 	{

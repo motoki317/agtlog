@@ -1,6 +1,7 @@
-REF                    AGENT     PROJECT        TITLE                     AGE  TURNS  SUBS  TOKENS  COST
-freehand:relay-fork    freehand  project-forge  Check the relay (branch)  47m  5      -     20      0.03
-freehand:relay-origin  freehand  project-forge  Check the relay           47m  3      -     52      0.09
-claude:session-claude  claude    forge          Repair relay              2h   4      1     40      0.03!
-codex:session-codex    codex     forge          Add JSON output           5h   2      -     105     ~0.15
-PAGE	returned=4	total=4	has_more=false	next_offset=4
+REF                    AGENT     PROJECT        TITLE                         AGE  TURNS  SUBS  TOKENS  COST
+freehand:relay-fork    freehand  project-forge  Check the relay (branch)      47m  5      -     20      0.03
+agy:relay-navigation   agy       project-forge  Inspect the navigation relay  47m  3      -     108     ~0.21
+freehand:relay-origin  freehand  project-forge  Check the relay               47m  3      -     52      0.09
+claude:session-claude  claude    forge          Repair relay                  2h   4      1     40      0.03!
+codex:session-codex    codex     forge          Add JSON output               5h   2      -     105     ~0.15
+PAGE	returned=5	total=5	has_more=false	next_offset=5

@@ -2096,3 +2096,26 @@ func TestAgeTickRefreshesRelativeAge(t *testing.T) {
 		t.Fatalf("ticked view missing updated age:\n%s", m.View())
 	}
 }
+
+func TestModelCellKeepsPricingMarkers(t *testing.T) {
+	const selected = "gemini-4-hydrogen-tiered-high"
+	session := &model.Session{
+		Agent: model.AgentAgy, Models: []string{selected, "gemini-4-neon"},
+		Cost: model.Cost{MissingPricingModels: []string{selected}},
+	}
+	if got := shortModelName(selected); got != selected {
+		t.Fatalf("shortModelName(%q) = %q, want the full Gemini model name", selected, got)
+	}
+	columns := []listColumn{{kind: columnModel, width: listModelWidth}}
+	row := renderSessionPanelLine(session, time.Time{}, columns, listModelWidth+listCursorWidth, false, newStyles()).plain
+	cell := strings.TrimSpace(row)
+	if ansi.StringWidth(cell) != listModelWidth || !strings.HasPrefix(cell, "gemini-") || !strings.HasSuffix(cell, " +1!") {
+		t.Fatalf("model cell = %q, want the Gemini prefix and +1!", cell)
+	}
+	nestedColumns := []listColumn{{kind: columnModel, width: 9}}
+	nested := subagentRow(flattenedSubagent{s: session}, time.Time{}, nestedColumns, selectedModelLabel(session, session.Cost), 0, "")
+	if ansi.StringWidth(nested) != 9 || !strings.HasPrefix(nested, "gemi") || !strings.HasSuffix(nested, " +1!") {
+		t.Fatalf("subagent model cell = %q, want the same markers at 9 cells", nested)
+	}
+
+}

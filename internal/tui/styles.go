@@ -66,6 +66,7 @@ var themes = map[string]Theme{
 		AgentColors: map[model.AgentKind]string{
 			model.AgentClaude:   "#D19A66",
 			model.AgentCodex:    "#61AFEF",
+			model.AgentAgy:      "#C678DD",
 			model.AgentFreeHand: "#98C379",
 		},
 		Muted: "#8A94A6", Estimated: "#8A94A6", Accent: "#61AFEF", KeyHint: "#98C379", DiffAdd: "#98C379", DiffRemove: "#E06C75",
@@ -77,6 +78,7 @@ var themes = map[string]Theme{
 		AgentColors: map[model.AgentKind]string{
 			model.AgentClaude:   "#88C0D0",
 			model.AgentCodex:    "#81A1C1",
+			model.AgentAgy:      "#B48EAD",
 			model.AgentFreeHand: "#A3BE8C",
 		},
 		Muted: "#8590A8", Estimated: "#8590A8", Accent: "#88C0D0", KeyHint: "#A3BE8C", DiffAdd: "#A3BE8C", DiffRemove: "#BF616A",
@@ -88,6 +90,7 @@ var themes = map[string]Theme{
 		AgentColors: map[model.AgentKind]string{
 			model.AgentClaude:   "#BD93F9",
 			model.AgentCodex:    "#8BE9FD",
+			model.AgentAgy:      "#FF79C6",
 			model.AgentFreeHand: "#50FA7B",
 		},
 		Muted: "#7A85B8", Estimated: "#7A85B8", Accent: "#50FA7B", KeyHint: "#FFB86C", DiffAdd: "#7FB894", DiffRemove: "#E86A6A",

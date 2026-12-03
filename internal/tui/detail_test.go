@@ -1393,7 +1393,7 @@ func TestSubagentRowsRenderSortedTreeGuides(t *testing.T) {
 	}
 	columns := []listColumn{{kind: columnTitle, width: 40}}
 	for index, want := range wants {
-		row := subagentRow(flattened[index], time.Time{}, columns, "", 0, "")
+		row := subagentRow(flattened[index], time.Time{}, columns, modelLabel{}, 0, "")
 		if got := strings.TrimRight(row, " "); got != want {
 			t.Errorf("row %d title = %q, want %q", index, got, want)
 		}
@@ -1882,7 +1882,7 @@ func TestSubagentColumnsStayAlignedAtNarrowWidths(t *testing.T) {
 				t.Fatalf("columns = %#v, want %#v", columns, test.want)
 			}
 			header := subagentHeader(columns, sortState{}, listColumnKind(-1), newStyles()).plain
-			row := subagentRow(item, time.Time{}, columns, "gpt-5.6", 0, "~$0.75")
+			row := subagentRow(item, time.Time{}, columns, modelLabel{name: "gpt-5.6"}, 0, "~$0.75")
 			if got := ansi.StringWidth(header); got != test.width {
 				t.Errorf("header width = %d, want %d: %q", got, test.width, header)
 			}
@@ -1987,7 +1987,7 @@ func TestDeepSubagentRowKeepsAgentIdentity(t *testing.T) {
 	titleStart := columns[0].width + 1
 	depthElevenRow := subagentRow(
 		items[11],
-		time.Time{}, columns, "gpt-5.6", 0, "~$0.75",
+		time.Time{}, columns, modelLabel{name: "gpt-5.6"}, 0, "~$0.75",
 	)
 	depthElevenTitle := ansi.Cut(depthElevenRow, titleStart, titleStart+columns[1].width)
 	if wantPrefix := strings.Repeat(" ", 30) + "└─ "; !strings.HasPrefix(depthElevenTitle, wantPrefix) {
@@ -1996,7 +1996,7 @@ func TestDeepSubagentRowKeepsAgentIdentity(t *testing.T) {
 	for index, wantPrefix := range []string{"…├─ ", "…└─ "} {
 		row := subagentRow(
 			items[12+index],
-			time.Time{}, columns, "gpt-5.6", 0, "~$0.75",
+			time.Time{}, columns, modelLabel{name: "gpt-5.6"}, 0, "~$0.75",
 		)
 		agentCell := ansi.Cut(row, 0, columns[0].width)
 		if got := strings.TrimSpace(agentCell); got != "codex" {

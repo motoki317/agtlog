@@ -1,0 +1,234 @@
+{
+  "schema_version": 2,
+  "command": "show",
+  "session": {
+    "ref": "agy:relay-navigation",
+    "agent": "agy",
+    "project": "project-forge",
+    "cwd": "/home/user/project-forge",
+    "title": "Inspect the navigation relay",
+    "git_branch": "",
+    "models": [
+      "gemini-4-hydrogen-high",
+      "gemini-4-hydrogen-tiered-high"
+    ],
+    "started_at": "2026-08-05T01:24:12Z",
+    "updated_at": "2026-08-05T01:24:15Z",
+    "messages": 2,
+    "turns": 3,
+    "subagents": 0,
+    "has_error": false,
+    "tokens": {
+      "uncached_input": 40,
+      "output": 16,
+      "cache_write": 0,
+      "cache_read": 52,
+      "total": 108
+    },
+    "cost": {
+      "usd": 0.20600000000000002,
+      "complete": true,
+      "estimated": true,
+      "missing_pricing": []
+    },
+    "path": "testdata/corpus/agy/brain/relay-navigation/.system_generated/logs/transcript_full.jsonl"
+  },
+  "subagent_refs": [],
+  "totals": {
+    "turns": {
+      "self": 3,
+      "descendants": 0,
+      "total": 3
+    },
+    "tokens": {
+      "self": {
+        "uncached_input": 40,
+        "output": 16,
+        "cache_write": 0,
+        "cache_read": 52,
+        "total": 108
+      },
+      "descendants": {
+        "uncached_input": 0,
+        "output": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "total": 0
+      },
+      "total": {
+        "uncached_input": 40,
+        "output": 16,
+        "cache_write": 0,
+        "cache_read": 52,
+        "total": 108
+      }
+    },
+    "cost": {
+      "self": {
+        "usd": 0.20600000000000002,
+        "complete": true,
+        "estimated": true,
+        "missing_pricing": []
+      },
+      "descendants": {
+        "usd": 0,
+        "complete": true,
+        "estimated": false,
+        "missing_pricing": []
+      },
+      "total": {
+        "usd": 0.20600000000000002,
+        "complete": true,
+        "estimated": true,
+        "missing_pricing": []
+      }
+    }
+  },
+  "events": [
+    {
+      "index": 0,
+      "timestamp": "2026-08-05T01:24:12Z",
+      "kind": "user",
+      "text": "Check the navigation relay.",
+      "model": "",
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/agy/brain/relay-navigation/.system_generated/logs/transcript_full.jsonl",
+        "offset": 0,
+        "length": 197
+      }
+    },
+    {
+      "index": 1,
+      "timestamp": "2026-08-05T01:24:13Z",
+      "kind": "thinking",
+      "text": "Read relay state first.",
+      "model": "gemini-4-hydrogen-high",
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/agy/brain/relay-navigation/.system_generated/logs/transcript_full.jsonl",
+        "offset": 198,
+        "length": 276
+      }
+    },
+    {
+      "index": 2,
+      "timestamp": "2026-08-05T01:24:13Z",
+      "kind": "tool-call",
+      "text": "read_sensor({\"sensor\":\"navigation\"})",
+      "model": "gemini-4-hydrogen-high",
+      "tool": {
+        "name": "read_sensor",
+        "call_id": "1:0",
+        "summary": "Error",
+        "input": "{\"sensor\":\"navigation\"}",
+        "diff": "",
+        "output": "Sensor is offline\nNo signal",
+        "duration_ms": 0
+      },
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/agy/brain/relay-navigation/.system_generated/logs/transcript_full.jsonl",
+        "offset": 198,
+        "length": 276
+      }
+    },
+    {
+      "index": 3,
+      "timestamp": "2026-08-05T01:24:13Z",
+      "kind": "usage",
+      "text": "Model call",
+      "model": "gemini-4-hydrogen-high",
+      "usage": {
+        "uncached_input": 32,
+        "output": 6,
+        "cache_write": 0,
+        "cache_read": 12,
+        "flow": 38,
+        "context": 44
+      },
+      "cost": {
+        "usd": 0.099,
+        "complete": true,
+        "estimated": false
+      },
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/agy/brain/relay-navigation/.system_generated/logs/transcript_full.jsonl",
+        "offset": 198,
+        "length": 276
+      }
+    },
+    {
+      "index": 4,
+      "timestamp": "2026-08-05T01:24:14Z",
+      "kind": "tool-result",
+      "text": "Error",
+      "model": "",
+      "tool": {
+        "name": "read_sensor",
+        "call_id": "1:0",
+        "summary": "",
+        "input": "",
+        "diff": "",
+        "output": "",
+        "duration_ms": 0
+      },
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/agy/brain/relay-navigation/.system_generated/logs/transcript_full.jsonl",
+        "offset": 475,
+        "length": 136
+      }
+    },
+    {
+      "index": 5,
+      "timestamp": "2026-08-05T01:24:15Z",
+      "kind": "assistant-text",
+      "text": "The relay sensor is offline.",
+      "model": "gemini-4-hydrogen-tiered-high",
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/agy/brain/relay-navigation/.system_generated/logs/transcript_full.jsonl",
+        "offset": 612,
+        "length": 218
+      }
+    },
+    {
+      "index": 6,
+      "timestamp": "2026-08-05T01:24:15Z",
+      "kind": "usage",
+      "text": "Model call",
+      "model": "gemini-4-hydrogen-tiered-high",
+      "usage": {
+        "uncached_input": 8,
+        "output": 10,
+        "cache_write": 0,
+        "cache_read": 40,
+        "flow": 18,
+        "context": 48
+      },
+      "cost": {
+        "usd": 0.107,
+        "complete": true,
+        "estimated": true
+      },
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/agy/brain/relay-navigation/.system_generated/logs/transcript_full.jsonl",
+        "offset": 612,
+        "length": 218
+      }
+    }
+  ],
+  "page": {
+    "offset": 0,
+    "limit": 0,
+    "returned": 7,
+    "total": 7,
+    "has_more": false,
+    "next_offset": 7,
+    "complete": true
+  },
+  "warnings": []
+}

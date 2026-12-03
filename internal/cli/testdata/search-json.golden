@@ -114,6 +114,72 @@
     },
     {
       "session": {
+        "ref": "agy:relay-navigation",
+        "agent": "agy",
+        "project": "project-forge",
+        "title": "Inspect the navigation relay",
+        "updated_at": "2026-08-05T01:24:15Z"
+      },
+      "event": {
+        "index": 0,
+        "timestamp": "2026-08-05T01:24:12Z",
+        "kind": "user",
+        "tool": ""
+      },
+      "field": "text",
+      "range": [
+        21,
+        26
+      ],
+      "snippet": "Check the navigation relay.",
+      "matches": 1
+    },
+    {
+      "session": {
+        "ref": "agy:relay-navigation",
+        "agent": "agy",
+        "project": "project-forge",
+        "title": "Inspect the navigation relay",
+        "updated_at": "2026-08-05T01:24:15Z"
+      },
+      "event": {
+        "index": 1,
+        "timestamp": "2026-08-05T01:24:13Z",
+        "kind": "thinking",
+        "tool": ""
+      },
+      "field": "text",
+      "range": [
+        5,
+        10
+      ],
+      "snippet": "Read relay state first.",
+      "matches": 1
+    },
+    {
+      "session": {
+        "ref": "agy:relay-navigation",
+        "agent": "agy",
+        "project": "project-forge",
+        "title": "Inspect the navigation relay",
+        "updated_at": "2026-08-05T01:24:15Z"
+      },
+      "event": {
+        "index": 5,
+        "timestamp": "2026-08-05T01:24:15Z",
+        "kind": "assistant-text",
+        "tool": ""
+      },
+      "field": "text",
+      "range": [
+        4,
+        9
+      ],
+      "snippet": "The relay sensor is offline.",
+      "matches": 1
+    },
+    {
+      "session": {
         "ref": "freehand:relay-origin",
         "agent": "freehand",
         "project": "project-forge",
@@ -358,13 +424,13 @@
   "page": {
     "offset": 0,
     "limit": 0,
-    "returned": 16,
+    "returned": 19,
     "has_more": false,
-    "next_offset": 16,
+    "next_offset": 19,
     "complete": true,
-    "total": 16,
-    "sessions_scanned": 5,
-    "sessions_matched": 4
+    "total": 19,
+    "sessions_scanned": 6,
+    "sessions_matched": 5
   },
   "warnings": []
 }

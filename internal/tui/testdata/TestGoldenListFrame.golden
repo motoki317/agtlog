@@ -1,12 +1,12 @@
 ╭─ agtlog ─────────────────────────────────────────────────────────────────────╮
-│3 sessions · 2 projects · $6.01 total · watching 0 roots · theme:mono         │
+│4 sessions · 2 projects · ~$6.03 total · watching 0 roots · theme:mono        │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Sessions ───────────────────────────────────────────────────────────────────╮
 │  AGENT    PROJECT  TITLE                MODEL          AGE TURNS SUBS    COST│
 │› claude   starship Plan the lunar laun… opus-4.8       10m    27    1   $5.23│
+│  agy      starship Inspect the navigat… gemini-4-hyd…  30m     3       ~$0.02│
 │  freehand harbor   Test the relay       gpt-6.1         1h     3        $0.02│
 │  codex    harbor   Chart autonomous ro… gpt-5.6         2h    10        $0.76│
-│                                                                              │
 │                                                                              │
 │                                                                              │
 │                                                                              │

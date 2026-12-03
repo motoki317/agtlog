@@ -34,6 +34,38 @@
       "path": "testdata/corpus/freehand/sessions/relay-fork/log/journal.jsonl"
     },
     {
+      "ref": "agy:relay-navigation",
+      "agent": "agy",
+      "project": "project-forge",
+      "cwd": "/home/user/project-forge",
+      "title": "Inspect the navigation relay",
+      "git_branch": "",
+      "models": [
+        "gemini-4-hydrogen-high",
+        "gemini-4-hydrogen-tiered-high"
+      ],
+      "started_at": "2026-08-05T01:24:12Z",
+      "updated_at": "2026-08-05T01:24:15Z",
+      "messages": 2,
+      "turns": 3,
+      "subagents": 0,
+      "has_error": false,
+      "tokens": {
+        "uncached_input": 40,
+        "output": 16,
+        "cache_write": 0,
+        "cache_read": 52,
+        "total": 108
+      },
+      "cost": {
+        "usd": 0.20600000000000002,
+        "complete": true,
+        "estimated": true,
+        "missing_pricing": []
+      },
+      "path": "testdata/corpus/agy/brain/relay-navigation/.system_generated/logs/transcript_full.jsonl"
+    },
+    {
       "ref": "freehand:relay-origin",
       "agent": "freehand",
       "project": "project-forge",
@@ -132,10 +164,10 @@
   "page": {
     "offset": 0,
     "limit": 0,
-    "returned": 4,
-    "total": 4,
+    "returned": 5,
+    "total": 5,
     "has_more": false,
-    "next_offset": 4
+    "next_offset": 5
   },
   "warnings": []
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
+	"github.com/motoki317/agtlog/internal/source/agy"
 	"github.com/motoki317/agtlog/internal/source/claude"
 	"github.com/motoki317/agtlog/internal/source/codex"
 	"github.com/motoki317/agtlog/internal/source/freehand"
@@ -29,6 +30,7 @@ func TestCommandGoldenOutput(t *testing.T) {
 		{name: "list-text", args: []string{"list", "--all", "--format", "text"}},
 		{name: "show-json", args: []string{"show", "claude:session-claude", "--all"}},
 		{name: "show-text", args: []string{"show", "claude:session-claude", "--all", "--format", "text"}},
+		{name: "show-agy-json", args: []string{"show", "agy:relay-navigation", "--all"}},
 		{name: "show-freehand-json", args: []string{"show", "freehand:relay-origin", "--all"}},
 		{name: "search-json", args: []string{"search", "relay", "--all"}},
 		{name: "search-text", args: []string{"search", "relay", "--all", "--format", "text"}},
@@ -85,14 +87,16 @@ func TestHumanTokensMovesToTheNextUnitWhenRoundingReachesOneThousand(t *testing.
 func goldenRegistry() *source.Registry {
 	cacheRead := 0.0005
 	calculator := cost.NewCalculator(cost.Table{
-		"claude-opus-4-8": {Input: 0.001, Output: 0.002, CacheRead: &cacheRead},
-		"gpt-5.6":         {Input: 0.002, Output: 0.003, CacheRead: &cacheRead},
-		"gpt-6.1-sol":     {Input: 0.002, Output: 0.003, CacheRead: &cacheRead},
+		"claude-opus-4-8":          {Input: 0.001, Output: 0.002, CacheRead: &cacheRead},
+		"gpt-5.6":                  {Input: 0.002, Output: 0.003, CacheRead: &cacheRead},
+		"gpt-6.1-sol":              {Input: 0.002, Output: 0.003, CacheRead: &cacheRead},
+		"gemini/gemini-4-hydrogen": {Input: 0.0015, Output: 0.0075, CacheRead: &cacheRead},
 	})
 	corpus := filepath.Join("testdata", "corpus")
 	return source.NewRegistry([]source.Source{
 		claude.NewSource(claude.NewParser(calculator), []string{filepath.Join(corpus, "claude")}),
 		codex.NewSource(codex.NewParser(calculator, "gpt-5.6"), []string{filepath.Join(corpus, "codex")}),
+		agy.NewSource(calculator, []string{filepath.Join(corpus, "agy", "brain")}),
 		freehand.NewSource(calculator, []string{filepath.Join(corpus, "freehand", "sessions")}),
 	}, source.Options{Workers: 1})
 }

@@ -37,6 +37,11 @@ func TestGoldenListFrame(t *testing.T) {
 			Usage: []model.Usage{{InputTokens: 88_000, OutputTokens: 4_000}}, Cost: model.Cost{USD: 0.76},
 		},
 		{
+			ID: "navigation", Agent: model.AgentAgy, Project: "starship", Title: "Inspect the navigation relay",
+			Models: []string{"gemini-4-hydrogen-tiered-high"}, UpdatedAt: goldenNow.Add(-30 * time.Minute), Messages: 2, ToolCalls: 1,
+			Usage: []model.Usage{{InputTokens: 9_000, OutputTokens: 1_000}}, Cost: model.Cost{USD: 0.02, Estimated: true},
+		},
+		{
 			ID: "relay", Agent: model.AgentFreeHand, Project: "harbor", Title: "Test the relay",
 			Models: []string{"gpt-6.1-sol"}, UpdatedAt: goldenNow.Add(-time.Hour), Messages: 2, ToolCalls: 1,
 			Usage: []model.Usage{{InputTokens: 3_000, OutputTokens: 100}}, Cost: model.Cost{USD: 0.02},

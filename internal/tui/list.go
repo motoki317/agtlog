@@ -72,14 +72,14 @@ type sessionPresentation struct {
 	cost          model.Cost
 	subagentCount int
 	turns         int
-	model         string
+	model         modelLabel
 }
 
 func newSessionPresentation(session *model.Session) sessionPresentation {
 	cost := session.OwnedCost()
 	return sessionPresentation{
 		cost: cost, subagentCount: subagentCount(session),
-		model: shortModelsWithCost(session, cost), turns: session.TotalTurns(),
+		model: selectedModelLabel(session, cost), turns: session.TotalTurns(),
 	}
 }
 
@@ -243,7 +243,7 @@ func sessionCellWithPresentation(session *model.Session, presentation sessionPre
 	case columnTitle:
 		return model.TerminalLine(session.Title, 160)
 	case columnModel:
-		return model.TerminalLine(presentation.model, 96)
+		return presentation.model.fit(column.width)
 	case columnAge:
 		if column.absoluteTime {
 			return formatDetailTime(session.UpdatedAt, sessionSpansMultipleDates(session))
@@ -276,8 +276,22 @@ func shortModels(session *model.Session) string {
 }
 
 func shortModelsWithCost(session *model.Session, cost model.Cost) string {
+	label := selectedModelLabel(session, cost)
+	return label.name + label.markers
+}
+
+type modelLabel struct {
+	name, markers string
+}
+
+func (label modelLabel) fit(width int) string {
+	name := model.TerminalLine(label.name, 96)
+	return ansi.Truncate(name, max(0, width-ansi.StringWidth(label.markers)), "…") + label.markers
+}
+
+func selectedModelLabel(session *model.Session, cost model.Cost) modelLabel {
 	if len(session.Models) == 0 {
-		return "—"
+		return modelLabel{name: "—"}
 	}
 	selected := session.Models[0]
 	if len(session.ModelCosts) > 0 {
@@ -297,17 +311,17 @@ func shortModelsWithCost(session *model.Session, cost model.Cost) string {
 			}
 		}
 	}
-	name := shortModelName(selected)
+	label := modelLabel{name: shortModelName(selected)}
 	if len(session.Models) > 1 {
-		name += fmt.Sprintf(" +%d", len(session.Models)-1)
+		label.markers = fmt.Sprintf(" +%d", len(session.Models)-1)
 	}
 	for _, missing := range cost.MissingPricingModels {
 		if missing == selected || len(session.Models) == 1 {
-			name += "!"
+			label.markers += "!"
 			break
 		}
 	}
-	return name
+	return label
 }
 
 func shortModelName(name string) string {
