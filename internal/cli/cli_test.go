@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/motoki317/agtlog/internal/agents"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
 )
@@ -55,8 +56,9 @@ func TestResolveDirsPrefersExplicitValues(t *testing.T) {
 }
 
 func TestValidateAgentOptions(t *testing.T) {
-	t.Setenv("AGTLOG_CLAUDE_DIRS", "")
-	t.Setenv("AGTLOG_CODEX_DIRS", "")
+	for _, definition := range agents.All() {
+		t.Setenv(definition.DirsEnv(), "")
+	}
 	home := t.TempDir()
 	regularFile := filepath.Join(home, "agent-home.txt")
 	if err := os.WriteFile(regularFile, []byte("not a directory"), 0o600); err != nil {
@@ -205,7 +207,7 @@ func TestListSortsRecursiveTurnsAndPreservesMessages(t *testing.T) {
 		if err := json.Unmarshal(output.Bytes(), &response); err != nil {
 			t.Fatal(err)
 		}
-		if response.SchemaVersion != 1 || len(response.Sessions) != 2 || response.Sessions[0].Ref != "claude:"+test.first {
+		if response.SchemaVersion != 2 || len(response.Sessions) != 2 || response.Sessions[0].Ref != "claude:"+test.first {
 			t.Fatalf("%s %s: %#v", test.sort, test.order, response)
 		}
 		for _, session := range response.Sessions {

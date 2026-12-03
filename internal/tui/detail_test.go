@@ -1285,9 +1285,9 @@ func TestSubagentsTabListsAllDescendantsInPreOrder(t *testing.T) {
 		prefix string
 		cells  []string
 	}{
-		{prefix: "│› claude Scout ridge", cells: []string{"opus-4.8", "~$1.75"}},
-		{prefix: "│  claude └─ Map cavern", cells: []string{"sonnet-4-7", "~$0.75"}},
-		{prefix: "│  codex     └─ Verify cavern", cells: []string{"gpt-5.6", "~$0.25"}},
+		{prefix: "│› claude   Scout ridge", cells: []string{"opus-4.8", "~$1.75"}},
+		{prefix: "│  claude   └─ Map cavern", cells: []string{"sonnet-4-7", "~$0.75"}},
+		{prefix: "│  codex       └─ Verify cavern", cells: []string{"gpt-5.6", "~$0.25"}},
 	}
 	position := 0
 	for _, want := range wants {
@@ -1775,7 +1775,7 @@ func TestSubagentColumnsDropAgeThenTurns(t *testing.T) {
 		width      int
 		age, turns bool
 	}{
-		{60, true, true}, {59, false, true}, {55, false, true}, {54, false, false},
+		{62, true, true}, {61, false, true}, {57, false, true}, {56, false, false},
 	} {
 		columns := subagentColumns(test.width, false)
 		if columnVisible(columnAge, columns) != test.age || columnVisible(columnTurns, columns) != test.turns {
@@ -1792,8 +1792,8 @@ func TestSubagentColumnsAllocateRemainingWidthToTitle(t *testing.T) {
 	var titles []string
 	for _, column := range columns {
 		titles = append(titles, column.title)
-		if column.kind == columnTitle && column.width != 46 {
-			t.Errorf("TITLE width = %d, want 46", column.width)
+		if column.kind == columnTitle && column.width != 44 {
+			t.Errorf("TITLE width = %d, want 44", column.width)
 		}
 	}
 	if want := []string{"AGENT", "TITLE", "MODEL", "TURNS", "COST", "AGE"}; !slices.Equal(titles, want) {
@@ -1865,13 +1865,13 @@ func TestSubagentColumnsStayAlignedAtNarrowWidths(t *testing.T) {
 	}{
 		{width: 21, want: []listColumn{
 			{kind: columnAgent, title: "AGENT", width: listAgentWidth},
-			{kind: columnTitle, title: "TITLE", width: 6},
+			{kind: columnTitle, title: "TITLE", width: 4},
 			{kind: columnCost, title: "COST", width: listCostWidth, right: true},
 		}},
 		{width: 33, want: []listColumn{
 			{kind: columnAgent, title: "AGENT", width: listAgentWidth},
 			{kind: columnTitle, title: "TITLE", width: 4},
-			{kind: columnModel, title: "MODEL", width: listModelWidth},
+			{kind: columnModel, title: "MODEL", width: 11},
 			{kind: columnCost, title: "COST", width: listCostWidth, right: true},
 		}},
 	}

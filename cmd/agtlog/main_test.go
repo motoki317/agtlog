@@ -158,8 +158,10 @@ func setRegistryEnvironment(t *testing.T, home string) {
 	t.Setenv("HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, "claude-base"))
 	t.Setenv("CODEX_HOME", "")
+	t.Setenv("FREEHAND_HOME", "")
 	t.Setenv("AGTLOG_CLAUDE_DIRS", "")
 	t.Setenv("AGTLOG_CODEX_DIRS", "")
+	t.Setenv("AGTLOG_FREEHAND_DIRS", "")
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
 	t.Setenv("XDG_CONFIG_HOME", "")
 }
@@ -261,6 +263,7 @@ func TestDefaultRegistryResolvesFlagsBeforeEnvironmentPerAgent(t *testing.T) {
 		filepath.Join(claudeFlag, "projects"),
 		filepath.Join(codexBase, "sessions"),
 		filepath.Join(codexEnv, "sessions"),
+		filepath.Join(home, ".freehand", "sessions"),
 	}
 	if got := registry.Roots(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("registry roots = %v, want %v", got, want)

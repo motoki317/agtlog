@@ -545,11 +545,15 @@ func (m Model) sessionsPanel(height int) string {
 		plain := fitPlain("No sessions found.", innerWidth, false)
 		content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
 		if len(m.sessions) == 0 && rowCapacity > 1 {
-			var homes []string
-			for _, definition := range agents.All() {
-				homes = append(homes, "~/"+definition.DefaultHome)
+			if rowCapacity > 2 {
+				var homes []string
+				for _, definition := range agents.All() {
+					homes = append(homes, "~/"+definition.DefaultHome)
+				}
+				plain := fitPlain("Default homes: "+strings.Join(homes, ", ")+".", innerWidth, false)
+				content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
 			}
-			plain := fitPlain("Check "+strings.Join(homes, ", ")+", or configured agent roots; press ? for keys.", innerWidth, false)
+			plain := fitPlain("Add homes with --<agent>-dir or AGTLOG_<AGENT>_DIRS. Press ? for keys.", innerWidth, false)
 			content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
 		}
 	}

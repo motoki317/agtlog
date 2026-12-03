@@ -1,7 +1,227 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "search",
   "hits": [
+    {
+      "session": {
+        "ref": "freehand:relay-fork",
+        "agent": "freehand",
+        "project": "project-forge",
+        "title": "Check the relay (branch)",
+        "updated_at": "2026-08-05T01:25:04Z"
+      },
+      "event": {
+        "index": 0,
+        "timestamp": "2026-08-05T01:24:00Z",
+        "kind": "user",
+        "tool": ""
+      },
+      "field": "text",
+      "range": [
+        16,
+        21
+      ],
+      "snippet": "Check the lunar relay.",
+      "matches": 1
+    },
+    {
+      "session": {
+        "ref": "freehand:relay-fork",
+        "agent": "freehand",
+        "project": "project-forge",
+        "title": "Check the relay (branch)",
+        "updated_at": "2026-08-05T01:25:04Z"
+      },
+      "event": {
+        "index": 2,
+        "timestamp": "2026-08-05T01:24:02Z",
+        "kind": "tool-call",
+        "tool": "bash"
+      },
+      "field": "text",
+      "range": [
+        9,
+        14
+      ],
+      "snippet": "bash(cat relay-status.txt)",
+      "matches": 1
+    },
+    {
+      "session": {
+        "ref": "freehand:relay-fork",
+        "agent": "freehand",
+        "project": "project-forge",
+        "title": "Check the relay (branch)",
+        "updated_at": "2026-08-05T01:25:04Z"
+      },
+      "event": {
+        "index": 2,
+        "timestamp": "2026-08-05T01:24:02Z",
+        "kind": "tool-call",
+        "tool": "bash"
+      },
+      "field": "tool.input",
+      "range": [
+        4,
+        9
+      ],
+      "snippet": "cat relay-status.txt",
+      "matches": 1
+    },
+    {
+      "session": {
+        "ref": "freehand:relay-fork",
+        "agent": "freehand",
+        "project": "project-forge",
+        "title": "Check the relay (branch)",
+        "updated_at": "2026-08-05T01:25:04Z"
+      },
+      "event": {
+        "index": 4,
+        "timestamp": "2026-08-05T01:24:04Z",
+        "kind": "assistant-text",
+        "tool": ""
+      },
+      "field": "text",
+      "range": [
+        4,
+        9
+      ],
+      "snippet": "The relay is active.",
+      "matches": 1
+    },
+    {
+      "session": {
+        "ref": "freehand:relay-fork",
+        "agent": "freehand",
+        "project": "project-forge",
+        "title": "Check the relay (branch)",
+        "updated_at": "2026-08-05T01:25:04Z"
+      },
+      "event": {
+        "index": 7,
+        "timestamp": "2026-08-05T01:25:00Z",
+        "kind": "user",
+        "tool": ""
+      },
+      "field": "text",
+      "range": [
+        6,
+        11
+      ],
+      "snippet": "Check relay telemetry again.",
+      "matches": 1
+    },
+    {
+      "session": {
+        "ref": "freehand:relay-origin",
+        "agent": "freehand",
+        "project": "project-forge",
+        "title": "Check the relay",
+        "updated_at": "2026-08-05T01:24:05Z"
+      },
+      "event": {
+        "index": 0,
+        "timestamp": "2026-08-05T01:24:00Z",
+        "kind": "user",
+        "tool": ""
+      },
+      "field": "text",
+      "range": [
+        16,
+        21
+      ],
+      "snippet": "Check the lunar relay.",
+      "matches": 1
+    },
+    {
+      "session": {
+        "ref": "freehand:relay-origin",
+        "agent": "freehand",
+        "project": "project-forge",
+        "title": "Check the relay",
+        "updated_at": "2026-08-05T01:24:05Z"
+      },
+      "event": {
+        "index": 2,
+        "timestamp": "2026-08-05T01:24:02Z",
+        "kind": "tool-call",
+        "tool": "bash"
+      },
+      "field": "text",
+      "range": [
+        9,
+        14
+      ],
+      "snippet": "bash(cat relay-status.txt)",
+      "matches": 1
+    },
+    {
+      "session": {
+        "ref": "freehand:relay-origin",
+        "agent": "freehand",
+        "project": "project-forge",
+        "title": "Check the relay",
+        "updated_at": "2026-08-05T01:24:05Z"
+      },
+      "event": {
+        "index": 2,
+        "timestamp": "2026-08-05T01:24:02Z",
+        "kind": "tool-call",
+        "tool": "bash"
+      },
+      "field": "tool.input",
+      "range": [
+        4,
+        9
+      ],
+      "snippet": "cat relay-status.txt",
+      "matches": 1
+    },
+    {
+      "session": {
+        "ref": "freehand:relay-origin",
+        "agent": "freehand",
+        "project": "project-forge",
+        "title": "Check the relay",
+        "updated_at": "2026-08-05T01:24:05Z"
+      },
+      "event": {
+        "index": 2,
+        "timestamp": "2026-08-05T01:24:02Z",
+        "kind": "tool-call",
+        "tool": "bash"
+      },
+      "field": "tool.output",
+      "range": [
+        0,
+        5
+      ],
+      "snippet": "Relay online\n",
+      "matches": 1
+    },
+    {
+      "session": {
+        "ref": "freehand:relay-origin",
+        "agent": "freehand",
+        "project": "project-forge",
+        "title": "Check the relay",
+        "updated_at": "2026-08-05T01:24:05Z"
+      },
+      "event": {
+        "index": 4,
+        "timestamp": "2026-08-05T01:24:04Z",
+        "kind": "assistant-text",
+        "tool": ""
+      },
+      "field": "text",
+      "range": [
+        4,
+        9
+      ],
+      "snippet": "The relay is active.",
+      "matches": 1
+    },
     {
       "session": {
         "ref": "claude:session-claude",
@@ -138,13 +358,13 @@
   "page": {
     "offset": 0,
     "limit": 0,
-    "returned": 6,
+    "returned": 16,
     "has_more": false,
-    "next_offset": 6,
+    "next_offset": 16,
     "complete": true,
-    "total": 6,
-    "sessions_scanned": 3,
-    "sessions_matched": 2
+    "total": 16,
+    "sessions_scanned": 5,
+    "sessions_matched": 4
   },
   "warnings": []
 }

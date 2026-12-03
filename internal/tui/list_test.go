@@ -41,15 +41,24 @@ func TestEmptyListExplainsWhereToFindSessions(t *testing.T) {
 			t.Fatalf("empty list line width = %d, want <= 80: %q", width, line)
 		}
 	}
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 20})
-	wideView := ansi.Strip(updated.(Model).View())
-	if !strings.Contains(wideView, "press ? for keys") {
-		t.Fatalf("empty list missing keys hint:\n%s", wideView)
-	}
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
+	narrowView := ansi.Strip(updated.(Model).View())
+	const actions = "Add homes with --<agent>-dir or AGTLOG_<AGENT>_DIRS. Press ? for keys."
+	var homes []string
 	for _, definition := range agents.All() {
-		if !strings.Contains(wideView, "~/"+definition.DefaultHome) {
-			t.Fatalf("empty list missing home for %s:\n%s", definition.Kind, wideView)
+		homes = append(homes, "~/"+definition.DefaultHome)
+	}
+	defaultHomes := "Default homes: " + strings.Join(homes, ", ") + "."
+	for _, hint := range []string{defaultHomes, actions} {
+		if ansi.StringWidth(hint) > 78 || !strings.Contains(narrowView, hint) {
+			t.Fatalf("empty list missing full hint %q at 80 columns:\n%s", hint, narrowView)
 		}
+	}
+
+	short, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 9})
+	shortView := ansi.Strip(short.(Model).View())
+	if strings.Contains(shortView, defaultHomes) || !strings.Contains(shortView, actions) {
+		t.Fatalf("empty list with two rows must show the actions line:\n%s", shortView)
 	}
 }
 
@@ -521,10 +530,10 @@ func TestListColumnsFillWidthAndDropLowValueFieldsInOrder(t *testing.T) {
 		width int
 		want  []listColumnKind
 	}{
-		{width: 74, want: []listColumnKind{columnAgent, columnProject, columnTitle, columnModel, columnAge, columnTurns, columnSubagents, columnCost}},
-		{width: 73, want: []listColumnKind{columnAgent, columnProject, columnTitle, columnAge, columnTurns, columnSubagents, columnCost}},
-		{width: 59, want: []listColumnKind{columnAgent, columnProject, columnTitle, columnAge, columnSubagents, columnCost}},
-		{width: 53, want: []listColumnKind{columnAgent, columnProject, columnTitle, columnAge, columnCost}},
+		{width: 76, want: []listColumnKind{columnAgent, columnProject, columnTitle, columnModel, columnAge, columnTurns, columnSubagents, columnCost}},
+		{width: 75, want: []listColumnKind{columnAgent, columnProject, columnTitle, columnAge, columnTurns, columnSubagents, columnCost}},
+		{width: 61, want: []listColumnKind{columnAgent, columnProject, columnTitle, columnAge, columnSubagents, columnCost}},
+		{width: 55, want: []listColumnKind{columnAgent, columnProject, columnTitle, columnAge, columnCost}},
 		{width: 48, want: []listColumnKind{columnAgent, columnTitle, columnAge, columnCost}},
 		{width: 39, want: []listColumnKind{columnAgent, columnTitle, columnCost}},
 	}
@@ -548,6 +557,21 @@ func TestListColumnsFillWidthAndDropLowValueFieldsInOrder(t *testing.T) {
 	for index := range want {
 		if narrow[index].kind != want[index] {
 			t.Fatalf("narrow column %d = %v, want %v", index, narrow[index].kind, want[index])
+		}
+	}
+}
+
+func TestFreeHandListFitsNarrowWidth(t *testing.T) {
+	const width = 38
+	m := NewModel([]*model.Session{{Agent: model.AgentFreeHand, ID: "relay", Title: "Check the lunar relay"}}, nil)
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: width, Height: 12})
+	view := updated.(Model).View()
+	if !strings.Contains(view, "freehand") {
+		t.Fatalf("narrow list hid FreeHand: %s", view)
+	}
+	for _, line := range strings.Split(view, "\n") {
+		if got := ansi.StringWidth(line); got > width {
+			t.Fatalf("line is %d cells wide, want at most %d: %q", got, width, line)
 		}
 	}
 }

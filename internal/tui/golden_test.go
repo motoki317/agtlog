@@ -36,6 +36,11 @@ func TestGoldenListFrame(t *testing.T) {
 			Models: []string{"gpt-5.6-sol"}, UpdatedAt: goldenNow.Add(-2 * time.Hour), Messages: 8, ToolCalls: 2,
 			Usage: []model.Usage{{InputTokens: 88_000, OutputTokens: 4_000}}, Cost: model.Cost{USD: 0.76},
 		},
+		{
+			ID: "relay", Agent: model.AgentFreeHand, Project: "harbor", Title: "Test the relay",
+			Models: []string{"gpt-6.1-sol"}, UpdatedAt: goldenNow.Add(-time.Hour), Messages: 2, ToolCalls: 1,
+			Usage: []model.Usage{{InputTokens: 3_000, OutputTokens: 100}}, Cost: model.Cost{USD: 0.02},
+		},
 	}
 	m := newModelWithClock(sessions, nil, func() time.Time { return goldenNow })
 	tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(80, 16))

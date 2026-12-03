@@ -10,6 +10,7 @@ import (
 	"github.com/motoki317/agtlog/internal/source"
 	"github.com/motoki317/agtlog/internal/source/claude"
 	"github.com/motoki317/agtlog/internal/source/codex"
+	"github.com/motoki317/agtlog/internal/source/freehand"
 )
 
 type Definition struct {
@@ -34,6 +35,13 @@ var table = [...]Definition{
 		DefaultHome: codex.DefaultHome, homeEnv: "CODEX_HOME", roots: codex.Roots,
 		NewSource: func(calculator cost.Calculator, roots []string) source.Source {
 			return codex.NewSource(codex.NewParser(calculator, "gpt-5"), roots)
+		},
+	},
+	{
+		Kind: model.AgentFreeHand, Label: "FreeHand",
+		DefaultHome: freehand.DefaultHome, homeEnv: "FREEHAND_HOME", roots: freehand.Roots,
+		NewSource: func(calculator cost.Calculator, roots []string) source.Source {
+			return freehand.NewSource(calculator, roots)
 		},
 	},
 }

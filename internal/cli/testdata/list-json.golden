@@ -1,7 +1,69 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "list",
   "sessions": [
+    {
+      "ref": "freehand:relay-fork",
+      "agent": "freehand",
+      "project": "project-forge",
+      "cwd": "/home/user/project-forge",
+      "title": "Check the relay (branch)",
+      "git_branch": "",
+      "models": [
+        "gpt-6.1-sol"
+      ],
+      "started_at": "2026-08-05T01:25:00Z",
+      "updated_at": "2026-08-05T01:25:04Z",
+      "messages": 3,
+      "turns": 5,
+      "subagents": 0,
+      "has_error": true,
+      "tokens": {
+        "uncached_input": 8,
+        "output": 4,
+        "cache_write": 0,
+        "cache_read": 8,
+        "total": 20
+      },
+      "cost": {
+        "usd": 0.032,
+        "complete": true,
+        "estimated": false,
+        "missing_pricing": []
+      },
+      "path": "testdata/corpus/freehand/sessions/relay-fork/log/journal.jsonl"
+    },
+    {
+      "ref": "freehand:relay-origin",
+      "agent": "freehand",
+      "project": "project-forge",
+      "cwd": "/home/user/project-forge",
+      "title": "Check the relay",
+      "git_branch": "",
+      "models": [
+        "gpt-6.1-sol"
+      ],
+      "started_at": "2026-08-05T01:24:00Z",
+      "updated_at": "2026-08-05T01:24:05Z",
+      "messages": 2,
+      "turns": 3,
+      "subagents": 0,
+      "has_error": false,
+      "tokens": {
+        "uncached_input": 16,
+        "output": 12,
+        "cache_write": 4,
+        "cache_read": 20,
+        "total": 52
+      },
+      "cost": {
+        "usd": 0.088,
+        "complete": true,
+        "estimated": false,
+        "missing_pricing": []
+      },
+      "path": "testdata/corpus/freehand/sessions/relay-origin/log/journal.jsonl"
+    },
     {
       "ref": "claude:session-claude",
       "agent": "claude",
@@ -70,10 +132,10 @@
   "page": {
     "offset": 0,
     "limit": 0,
-    "returned": 2,
-    "total": 2,
+    "returned": 4,
+    "total": 4,
     "has_more": false,
-    "next_offset": 2
+    "next_offset": 4
   },
   "warnings": []
 }
