@@ -71,13 +71,16 @@ Each timeline role has its own label color, so a reader tells who acted at a gla
 
 | Row | Label color |
 | --- | --- |
-| Agent reply (`claude:`, `codex:`) | The agent's color |
+| Agent reply (`claude:`, `codex:`, `agy:`, `freehand:`) | The agent's color |
 | Typed prompt (`you:`) | The key-hint color, bold |
 | Tool call (`⚙`) | The header color, bold |
 | Subagent, Workflow, or advisor (`⑃`) | The accent color |
 | Harness turn (`harness:`) and thinking | Muted |
 
 The `you:` and tool labels reuse the key-hint and header colors, so the theme needs no extra roles.
+
+Every color theme gives each agent a color that no other agent shares, and a test fails if a theme
+lacks one.
 
 Secondary text uses the muted color, not the faint attribute, because terminals render faint
 inconsistently. Typed prompts use the user-prompt background. Harness, compaction, system, and
@@ -102,7 +105,7 @@ separate rows. Their turns and cost are included recursively in the parent row.
 
 | Column | Content | First `⇧O` press |
 | --- | --- | --- |
-| `AGENT` | `claude` or `codex` | A→Z |
+| `AGENT` | `claude`, `codex`, `agy`, or `freehand` | A→Z |
 | `PROJECT` | Basename of the working directory | A→Z |
 | `TITLE` | Agent title or first useful user prompt | A→Z |
 | `MODEL` | Costliest own model, `+N` other models, and the `!` marker | A→Z |
@@ -222,9 +225,9 @@ Overview places an Activity table first, then the own-model cost blocks, then th
 
 Activity shows `TURNS`, `TOKENS`, and `COST` for `own`, `subagents`, and `total`. A session without
 subagents shows only `own`. Cost uses the same owned split as the header, and tokens subtract the
-same replayed Claude requests. Under width pressure, Activity drops `TOKENS`. Below Activity, replay
-attribution appears when the session replays requests that an earlier session owns, and
-unattributed Codex usage appears when a counter segment could not be split.
+same replayed requests. Under width pressure, Activity drops `TOKENS`. Below Activity, replay
+attribution appears when the session replays requests that an earlier session owns, and unattributed
+Codex usage appears when a counter segment could not be split.
 
 Each own-model block shows the model's full display name and pricing markers, then its rate lines,
 logged-cost overrides, replayed amounts, and subtotal. A model without a usable price shows
