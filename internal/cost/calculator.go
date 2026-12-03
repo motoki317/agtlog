@@ -68,6 +68,10 @@ func (c Calculator) ApplySessionAgy(session *model.Session) {
 	applySession(session, c.priceAgyRequest)
 }
 
+func (c Calculator) PriceAgyRequest(usage model.Usage) (model.Cost, model.CostBreakdown, bool) {
+	return c.priceAgyRequest(usage, true)
+}
+
 func (c Calculator) priceAgyRequest(usage model.Usage, tiered bool) (model.Cost, model.CostBreakdown, bool) {
 	return c.priceWithResolver(usage, tiered, false, c.table.ResolveAgy)
 }

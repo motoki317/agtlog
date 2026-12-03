@@ -10,6 +10,7 @@ type AgentKind string
 const (
 	AgentClaude   AgentKind = "claude"
 	AgentCodex    AgentKind = "codex"
+	AgentAgy      AgentKind = "agy"
 	AgentFreeHand AgentKind = "freehand"
 )
 

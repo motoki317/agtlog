@@ -11,6 +11,10 @@ func StatRegular(root *os.Root, name string) (fs.FileInfo, error) {
 	return statRegular(root.Stat, name)
 }
 
+func StatRegularEntry(root *os.Root, name string) (fs.FileInfo, error) {
+	return statRegular(root.Lstat, name)
+}
+
 func statRegular(stat func(string) (fs.FileInfo, error), name string) (fs.FileInfo, error) {
 	info, err := stat(name)
 	if err != nil {
@@ -24,6 +28,10 @@ func statRegular(stat func(string) (fs.FileInfo, error), name string) (fs.FileIn
 
 func OpenRegular(root *os.Root, name string) (*os.File, fs.FileInfo, error) {
 	return openRegular(root, name, root.Stat)
+}
+
+func OpenRegularEntry(root *os.Root, name string) (*os.File, fs.FileInfo, error) {
+	return openRegular(root, name, root.Lstat)
 }
 
 func openRegular(root *os.Root, name string, stat func(string) (fs.FileInfo, error)) (*os.File, fs.FileInfo, error) {
