@@ -62,11 +62,11 @@ Prices come from a LiteLLM snapshot that is built into agtlog. If the price cach
 older than a day, agtlog downloads the current table from `raw.githubusercontent.com` in the
 background, and the new prices apply from the next launch.
 
-LiteLLM has no rates yet for the Gemini 4 models that agy uses, so agtlog also embeds their rates
-from Google's pricing page. You can add fallback rates, or override the built-in ones, in
-`$XDG_CONFIG_HOME/agtlog/fallback-pricing.json`, or in `~/.config/agtlog/fallback-pricing.json`
-when `XDG_CONFIG_HOME` is unset. The file uses LiteLLM's format, rates are in USD per token, and
-each entry needs `input_cost_per_token` and `output_cost_per_token`:
+agtlog also embeds fallback rates from Google's pricing page for the Gemini 4 models that agy uses.
+You can add fallback rates, or override the built-in ones, in
+`$XDG_CONFIG_HOME/agtlog/fallback-pricing.json`, or in `~/.config/agtlog/fallback-pricing.json` when
+`XDG_CONFIG_HOME` is unset. The file uses LiteLLM's format, rates are in USD per token, and each
+entry needs `input_cost_per_token` and `output_cost_per_token`:
 
 ```json
 {

@@ -6,9 +6,9 @@ status: "accepted"
 
 # Context
 
-The [cost model](./20260719-cost-model.md) takes every rate from LiteLLM. LiteLLM lists no
-Gemini 4 model, so every agy request would be unpriced. agy logs model names such as
-`gemini-4-hydrogen-high` and `gemini-4-hydrogen-tiered-high`: a model family, sometimes an
+The [cost model](./20260719-cost-model.md) takes every rate from LiteLLM. On 2026-12-03, LiteLLM
+listed no Gemini 4 model, so every agy request would have been unpriced. agy logs model names such
+as `gemini-4-hydrogen-high` and `gemini-4-hydrogen-tiered-high`: a model family, sometimes an
 undocumented variant, and a thinking level. Google's pricing page lists one rate per family and
 bills thinking as output.
 
@@ -49,6 +49,12 @@ An agy model resolves in these steps:
    cost as estimated with `~` and names the stand-in, as for a Codex stand-in. For example,
    `gemini-4-hydrogen-tiered` prices as `gemini-4-hydrogen`.
 4. Otherwise the model is unpriced and marked with `!`.
+
+# Consequences
+
+The LiteLLM snapshot of 2026-12-04 lists all four Gemini 4 families at the built-in rates, so
+LiteLLM's entries price agy requests. A built-in entry applies again only if LiteLLM drops its
+family.
 
 # Alternatives
 
