@@ -8,8 +8,9 @@ import (
 type AgentKind string
 
 const (
-	AgentClaude AgentKind = "claude"
-	AgentCodex  AgentKind = "codex"
+	AgentClaude   AgentKind = "claude"
+	AgentCodex    AgentKind = "codex"
+	AgentFreeHand AgentKind = "freehand"
 )
 
 type Usage struct {
