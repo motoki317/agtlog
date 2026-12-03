@@ -198,7 +198,7 @@ func TestDefaultRegistryDiscoversDefaultAndExtraCodexHomes(t *testing.T) {
 	writeCodexSession(t, extraHome, "session-archive")
 	extraBefore := snapshotTree(t, extraHome)
 
-	registry, err := defaultRegistry(context.Background(), cliOptions{agent: "codex", offline: true, codexDirs: []string{extraHome}})
+	registry, err := defaultRegistry(context.Background(), cliOptions{agent: "codex", offline: true, agentDirs: machinecli.AgentDirs{model.AgentCodex: {extraHome}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestDefaultRegistryResolvesFlagsBeforeEnvironmentPerAgent(t *testing.T) {
 	t.Setenv("AGTLOG_CLAUDE_DIRS", claudeEnv)
 	t.Setenv("AGTLOG_CODEX_DIRS", codexEnv)
 
-	registry, err := defaultRegistry(context.Background(), cliOptions{offline: true, claudeDirs: []string{claudeFlag}})
+	registry, err := defaultRegistry(context.Background(), cliOptions{offline: true, agentDirs: machinecli.AgentDirs{model.AgentClaude: {claudeFlag}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +310,7 @@ func TestDefaultRegistryCollapsesMirroredClaudeHomes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	registry, err := defaultRegistry(context.Background(), cliOptions{agent: "claude", offline: true, claudeDirs: []string{first, second}})
+	registry, err := defaultRegistry(context.Background(), cliOptions{agent: "claude", offline: true, agentDirs: machinecli.AgentDirs{model.AgentClaude: {first, second}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +357,7 @@ func TestMirroredCodexSidecarsStayOneGraphAcrossFrontends(t *testing.T) {
 
 	discover := func(dirs []string) ([]*model.Session, string) {
 		t.Helper()
-		registry, err := defaultRegistry(context.Background(), cliOptions{agent: "codex", offline: true, codexDirs: dirs})
+		registry, err := defaultRegistry(context.Background(), cliOptions{agent: "codex", offline: true, agentDirs: machinecli.AgentDirs{model.AgentCodex: dirs}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -543,7 +543,7 @@ func TestDefaultRegistryConfiguredRootKeepsCacheSafety(t *testing.T) {
 	}
 	t.Setenv("XDG_CACHE_HOME", xdgRoot)
 
-	_, err := defaultRegistry(context.Background(), cliOptions{refreshPrices: true, codexDirs: []string{configuredHome}})
+	_, err := defaultRegistry(context.Background(), cliOptions{refreshPrices: true, agentDirs: machinecli.AgentDirs{model.AgentCodex: {configuredHome}}})
 	if err == nil || !strings.Contains(err.Error(), "overlaps an agent log or configuration directory") {
 		t.Fatalf("defaultRegistry() error = %v, want unsafe configured-root cache error", err)
 	}
@@ -737,12 +737,12 @@ func TestParseOptionsReadsOfflineRefreshWatchAndAgentSelection(t *testing.T) {
 		{
 			name: "existing options",
 			args: []string{"--offline", "--no-watch", "--agent", "codex", "--theme", "nord"},
-			want: cliOptions{offline: true, noWatch: true, agent: "codex", theme: "nord"},
+			want: cliOptions{offline: true, noWatch: true, agent: "codex", theme: "nord", agentDirs: machinecli.AgentDirs{}},
 		},
 		{
 			name: "refresh prices",
 			args: []string{"--refresh-prices"},
-			want: cliOptions{refreshPrices: true},
+			want: cliOptions{refreshPrices: true, agentDirs: machinecli.AgentDirs{}},
 		},
 	}
 
@@ -773,8 +773,9 @@ func TestParseOptionsAccumulatesAgentDirectories(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(options.claudeDirs, []string{claudeA, claudeB}) || !reflect.DeepEqual(options.codexDirs, []string{codexHome}) {
-		t.Fatalf("parseOptions() directories = %v, %v", options.claudeDirs, options.codexDirs)
+	want := machinecli.AgentDirs{model.AgentClaude: {claudeA, claudeB}, model.AgentCodex: {codexHome}}
+	if !reflect.DeepEqual(options.agentDirs, want) {
+		t.Fatalf("parseOptions() directories = %v, want %v", options.agentDirs, want)
 	}
 }
 
@@ -953,7 +954,7 @@ func TestExecuteApplicationPassesOptionsToRegistryFactory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("executeApplication() error = %v", err)
 	}
-	wantOptions := cliOptions{refreshPrices: true, noWatch: true, agent: "codex", claudeDirs: []string{claudeHome}, codexDirs: []string{codexHome}}
+	wantOptions := cliOptions{refreshPrices: true, noWatch: true, agent: "codex", agentDirs: machinecli.AgentDirs{model.AgentClaude: {claudeHome}, model.AgentCodex: {codexHome}}}
 	if receivedCtx != appCtx || !reflect.DeepEqual(receivedOptions, wantOptions) || !runnerCalled {
 		t.Fatalf("factory context matches = %v, options = %#v, want %#v, runner called = %v", receivedCtx == appCtx, receivedOptions, wantOptions, runnerCalled)
 	}

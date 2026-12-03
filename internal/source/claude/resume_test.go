@@ -36,7 +36,7 @@ func TestPartCacheChunkedFixtureParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Run("generated/queued-commands", func(t *testing.T) {
-		assertChunkedPartsParity(t, []byte(strings.Join(queuedCommandFixtureLines(), "\n")+"\n"))
+		assertChunkedPartsParity(t, []byte(strings.Join(QueuedCommandFixtureLines(), "\n")+"\n"))
 	})
 }
 

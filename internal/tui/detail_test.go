@@ -1732,7 +1732,7 @@ func TestSubagentsRowAppliesCellStylesAfterFitting(t *testing.T) {
 	styled := detail.styleLine(detail.rendered[detail.renderedStarts[index]].text, line, false, true)
 
 	for name, want := range map[string]string{
-		"agent": styleSet.codex.Render("codex"),
+		"agent": styleSet.agentStyle(model.AgentCodex).Render("codex"),
 		"turns": styleSet.muted.Render("   14"),
 		"cost":  styleSet.estimated.Render(formatCost(selected.TotalCost())),
 	} {
@@ -2018,7 +2018,7 @@ func TestAssistantLineColorsOnlyTheAgentLabel(t *testing.T) {
 	plain := "  codex: ordinary prose"
 
 	got := detail.styleLine(plain, detailLine{label: "codex:", role: detailAssistant, agent: model.AgentCodex}, false, true)
-	want := styleSet.row.Render("  ") + styleSet.codex.Render("codex:") + styleSet.row.Render(" ordinary prose")
+	want := styleSet.row.Render("  ") + styleSet.agentStyle(model.AgentCodex).Render("codex:") + styleSet.row.Render(" ordinary prose")
 	if got != want {
 		t.Fatalf("assistant line styling = %q, want only the label agent-colored as %q", got, want)
 	}

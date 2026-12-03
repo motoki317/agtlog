@@ -1073,7 +1073,7 @@ func (d *detailState) headerPanelLines() []panelLine {
 	}
 	lines := []panelLine{
 		{plain: plainLines[0], styled: d.styles.emphasis.Render(plainLines[0])},
-		{plain: plainLines[1], styled: d.agentStyle(session.Agent).Render(plainLines[1])},
+		{plain: plainLines[1], styled: d.styles.agentStyle(session.Agent).Render(plainLines[1])},
 		{plain: plainLines[2], styled: d.styles.emphasis.Render(plainLines[2])},
 	}
 	return lines
@@ -1190,7 +1190,7 @@ func (d *detailState) labelStyle(detail detailLine) lipgloss.Style {
 	base := d.roleBaseStyle(detail.role)
 	switch detail.role {
 	case detailAssistant:
-		return d.agentStyle(detail.agent)
+		return d.styles.agentStyle(detail.agent)
 	case detailUserPrompt:
 		return base.Foreground(d.styles.keyHint.GetForeground()).Bold(true)
 	case detailSystemPrompt:
@@ -1224,16 +1224,6 @@ func styleDetailRole(styleSet styles, role detailRole, line string) string {
 		return styleSet.muted.Render(line)
 	}
 	return styleSet.row.Render(line)
-}
-
-func (d *detailState) agentStyle(agent model.AgentKind) lipgloss.Style {
-	if agent == model.AgentClaude {
-		return d.styles.claude
-	}
-	if agent == model.AgentCodex {
-		return d.styles.codex
-	}
-	return d.styles.row
 }
 
 func detailModels(session *model.Session) string {

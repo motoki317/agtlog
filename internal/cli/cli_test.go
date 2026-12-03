@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"io"
 	"os"
 	"path/filepath"
@@ -36,26 +35,6 @@ func (registry *fakeRegistry) LoadDetail(_ context.Context, session *model.Sessi
 	return nil
 }
 
-func TestDirListAccumulatesValues(t *testing.T) {
-	var dirs DirList
-	if err := dirs.Set("home-a"); err != nil {
-		t.Fatal(err)
-	}
-	if err := dirs.Set("home-b"); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := []string(dirs), []string{"home-a", "home-b"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("DirList = %v, want %v", got, want)
-	}
-	if _, ok := any(&dirs).(interface{ IsBoolFlag() bool }); ok {
-		t.Fatal("DirList implements IsBoolFlag")
-	}
-	var value flag.Value = &dirs
-	if value.String() == "" {
-		t.Fatal("DirList.String() is empty after Set")
-	}
-}
-
 func TestParseDirListUsesPlatformSeparator(t *testing.T) {
 	separator := string(os.PathListSeparator)
 	got := ParseDirList(strings.Join([]string{" home-a ", "", "archive,home", "  "}, separator))
@@ -75,7 +54,9 @@ func TestResolveDirsPrefersExplicitValues(t *testing.T) {
 	}
 }
 
-func TestValidateAgentDirs(t *testing.T) {
+func TestValidateAgentOptions(t *testing.T) {
+	t.Setenv("AGTLOG_CLAUDE_DIRS", "")
+	t.Setenv("AGTLOG_CODEX_DIRS", "")
 	home := t.TempDir()
 	regularFile := filepath.Join(home, "agent-home.txt")
 	if err := os.WriteFile(regularFile, []byte("not a directory"), 0o600); err != nil {
@@ -84,26 +65,25 @@ func TestValidateAgentDirs(t *testing.T) {
 	missing := filepath.Join(home, "missing-home")
 
 	tests := []struct {
-		name       string
-		agent      string
-		claudeDirs []string
-		codexDirs  []string
-		want       string
+		name  string
+		agent string
+		dirs  AgentDirs
+		want  string
 	}{
-		{name: "missing Claude home", claudeDirs: []string{missing}, want: "claude home does not exist: " + missing},
-		{name: "Codex home is file", codexDirs: []string{regularFile}, want: "codex home is not a directory: " + regularFile},
-		{name: "fresh homes", claudeDirs: []string{home}, codexDirs: []string{home}},
-		{name: "Claude filter ignores Codex", agent: "claude", claudeDirs: []string{home}, codexDirs: []string{missing}},
-		{name: "Codex filter ignores Claude", agent: "codex", claudeDirs: []string{missing}, codexDirs: []string{home}},
+		{name: "missing Claude home", dirs: AgentDirs{model.AgentClaude: {missing}}, want: "claude home does not exist: " + missing},
+		{name: "Codex home is file", dirs: AgentDirs{model.AgentCodex: {regularFile}}, want: "codex home is not a directory: " + regularFile},
+		{name: "fresh homes", dirs: AgentDirs{model.AgentClaude: {home}, model.AgentCodex: {home}}},
+		{name: "Claude filter ignores Codex", agent: "claude", dirs: AgentDirs{model.AgentClaude: {home}, model.AgentCodex: {missing}}},
+		{name: "Codex filter ignores Claude", agent: "codex", dirs: AgentDirs{model.AgentClaude: {missing}, model.AgentCodex: {home}}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			err := ValidateAgentDirs(test.agent, test.claudeDirs, test.codexDirs)
+			err := ValidateAgentOptions(test.agent, test.dirs)
 			if test.want == "" && err != nil {
-				t.Fatalf("ValidateAgentDirs() error = %v", err)
+				t.Fatalf("ValidateAgentOptions() error = %v", err)
 			}
 			if test.want != "" && (err == nil || err.Error() != test.want) {
-				t.Fatalf("ValidateAgentDirs() error = %v, want %q", err, test.want)
+				t.Fatalf("ValidateAgentOptions() error = %v, want %q", err, test.want)
 			}
 		})
 	}
@@ -120,22 +100,19 @@ func TestCommonAgentDirectoryFlagsReachRegistryOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{claudeHome, claudeHome}; !reflect.DeepEqual(got.ClaudeDirs, want) {
-		t.Fatalf("ClaudeDirs = %v, want %v", got.ClaudeDirs, want)
-	}
-	if want := []string{codexHome}; !reflect.DeepEqual(got.CodexDirs, want) {
-		t.Fatalf("CodexDirs = %v, want %v", got.CodexDirs, want)
+	if want := (AgentDirs{model.AgentClaude: {claudeHome, claudeHome}, model.AgentCodex: {codexHome}}); !reflect.DeepEqual(got.AgentDirs, want) {
+		t.Fatalf("AgentDirs = %v, want %v", got.AgentDirs, want)
 	}
 }
 
 func TestAgentDirectoryFlagsPreserveShowAndSearchOperands(t *testing.T) {
 	home := t.TempDir()
 	show, ref, err := parseShowOptions([]string{"--claude-dir", home, "session-alpha"}, io.Discard)
-	if err != nil || ref != "session-alpha" || !reflect.DeepEqual([]string(show.common.claudeDirs), []string{home}) {
+	if err != nil || ref != "session-alpha" || !reflect.DeepEqual(show.common.agentDirs[model.AgentClaude], []string{home}) {
 		t.Fatalf("parseShowOptions() = %#v, %q, %v", show, ref, err)
 	}
 	search, pattern, err := parseSearchOptions([]string{"lunar", "--codex-dir", home}, io.Discard)
-	if err != nil || pattern != "lunar" || !reflect.DeepEqual([]string(search.common.codexDirs), []string{home}) {
+	if err != nil || pattern != "lunar" || !reflect.DeepEqual(search.common.agentDirs[model.AgentCodex], []string{home}) {
 		t.Fatalf("parseSearchOptions() = %#v, %q, %v", search, pattern, err)
 	}
 }

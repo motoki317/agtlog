@@ -12,17 +12,17 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"sync/atomic"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/motoki317/agtlog/internal/agents"
 	machinecli "github.com/motoki317/agtlog/internal/cli"
 	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
-	"github.com/motoki317/agtlog/internal/source/claude"
-	"github.com/motoki317/agtlog/internal/source/codex"
 	"github.com/motoki317/agtlog/internal/tui"
 	"golang.org/x/term"
 )
@@ -67,16 +67,17 @@ func defaultRegistry(ctx context.Context, options cliOptions) (*source.Registry,
 		return nil, err
 	}
 	cacheDir := defaultCacheDir(home, os.Getenv("XDG_CACHE_HOME"))
-	claudeDirs := machinecli.ResolveDirs(options.claudeDirs, os.Getenv("AGTLOG_CLAUDE_DIRS"))
-	codexDirs := machinecli.ResolveDirs(options.codexDirs, os.Getenv("AGTLOG_CODEX_DIRS"))
-	claudeRoots := claude.Roots(home, os.Getenv("CLAUDE_CONFIG_DIR"), claudeDirs)
-	codexRoots := codex.Roots(home, os.Getenv("CODEX_HOME"), codexDirs)
-	logRoots := append(append([]string(nil), claudeRoots...), codexRoots...)
+	definitions := agents.All()
+	roots := make(map[model.AgentKind][]string, len(definitions))
 	// agtlog never writes to agent log or configuration directories, so the cache
 	// must not overlap a log root or the agent home above it.
-	cacheRoots := make([]string, 0, 2*len(logRoots))
-	for _, root := range logRoots {
-		cacheRoots = append(cacheRoots, root, filepath.Dir(root))
+	var cacheRoots []string
+	for _, definition := range definitions {
+		logRoots := definition.Roots(home, options.agentDirs.Resolve(definition))
+		roots[definition.Kind] = logRoots
+		for _, root := range logRoots {
+			cacheRoots = append(cacheRoots, root, filepath.Dir(root))
+		}
 	}
 	if resolved, ok := source.ResolveCacheDir(cacheDir, cacheRoots); ok {
 		cacheDir = resolved
@@ -97,17 +98,10 @@ func defaultRegistry(ctx context.Context, options cliOptions) (*source.Registry,
 	}
 	calculator := cost.NewCalculator(table)
 	var adapters []source.Source
-	if options.agent == "" || options.agent == string(model.AgentClaude) {
-		adapters = append(adapters, claude.NewSource(
-			claude.NewParser(calculator),
-			claudeRoots,
-		))
-	}
-	if options.agent == "" || options.agent == string(model.AgentCodex) {
-		adapters = append(adapters, codex.NewSource(
-			codex.NewParser(calculator, "gpt-5"),
-			codexRoots,
-		))
+	for _, definition := range definitions {
+		if options.agent == "" || options.agent == string(definition.Kind) {
+			adapters = append(adapters, definition.NewSource(calculator, roots[definition.Kind]))
+		}
 	}
 	return source.NewRegistry(adapters, source.Options{CacheDir: cacheDir}), nil
 }
@@ -133,8 +127,7 @@ type cliOptions struct {
 	noWatch       bool
 	agent         string
 	theme         string
-	claudeDirs    []string
-	codexDirs     []string
+	agentDirs     machinecli.AgentDirs
 }
 
 type discoveryProgress struct {
@@ -324,20 +317,24 @@ func parseOptions(args []string, output io.Writer) (cliOptions, error) {
 	offline := flags.Bool("offline", false, "skip the background price refresh")
 	refreshPrices := flags.Bool("refresh-prices", false, "refresh cached prices before starting")
 	noWatch := flags.Bool("no-watch", false, "disable live session following")
-	agent := flags.String("agent", "", "limit sessions to claude or codex")
+	agent := flags.String("agent", "", machinecli.AgentFlagUsage())
 	theme := flags.String("theme", "", "color theme: default, nord, or dracula")
-	var claudeDirs, codexDirs machinecli.DirList
-	flags.Var(&claudeDirs, "claude-dir", "additional Claude home directory (repeatable)")
-	flags.Var(&codexDirs, "codex-dir", "additional Codex home directory (repeatable)")
+	agentDirs := machinecli.AddAgentDirFlags(flags)
 	flags.Usage = func() {
-		_, _ = fmt.Fprintln(output, "Usage: agtlog [--offline] [--refresh-prices] [--no-watch] [--agent claude|codex] [--claude-dir PATH] [--codex-dir PATH] [--theme default|nord|dracula] [--version]")
+		definitions := agents.All()
+		var homeFlags []string
+		for _, definition := range definitions {
+			homeFlags = append(homeFlags, "[--"+definition.DirFlag()+" PATH]")
+		}
+		_, _ = fmt.Fprintf(output, "Usage: agtlog [--offline] [--refresh-prices] [--no-watch] [--agent %s] %s [--theme default|nord|dracula] [--version]\n", agents.Kinds("|"), strings.Join(homeFlags, " "))
 		_, _ = fmt.Fprintln(output, "       agtlog list [flags]")
 		_, _ = fmt.Fprintln(output, "       agtlog show <selector> [flags]")
 		_, _ = fmt.Fprintln(output, "       agtlog search <pattern> [flags]")
 		_, _ = fmt.Fprintln(output, "       agtlog <command> --help")
-		_, _ = fmt.Fprintln(output, "  --agent           limit sessions to claude or codex")
-		_, _ = fmt.Fprintln(output, "  --claude-dir      additional Claude home (repeatable, overrides AGTLOG_CLAUDE_DIRS)")
-		_, _ = fmt.Fprintln(output, "  --codex-dir       additional Codex home (repeatable, overrides AGTLOG_CODEX_DIRS)")
+		_, _ = fmt.Fprintln(output, "  --agent           "+machinecli.AgentFlagUsage())
+		for _, definition := range definitions {
+			_, _ = fmt.Fprintf(output, "  %-18sadditional %s home (repeatable, overrides %s)\n", "--"+definition.DirFlag(), definition.Label, definition.DirsEnv())
+		}
 		_, _ = fmt.Fprintln(output, "                    AGTLOG_*_DIRS values use the same list separator as PATH")
 		_, _ = fmt.Fprintln(output, "  --no-watch        disable live session following")
 		_, _ = fmt.Fprintln(output, "  --offline         skip the background price refresh")
@@ -361,20 +358,14 @@ func parseOptions(args []string, output io.Writer) (cliOptions, error) {
 		flags.Usage()
 		return cliOptions{}, fmt.Errorf("--offline and --refresh-prices cannot be used together")
 	}
-	if *agent != "" && *agent != string(model.AgentClaude) && *agent != string(model.AgentCodex) {
-		flags.Usage()
-		return cliOptions{}, fmt.Errorf("invalid agent %q: use claude or codex", *agent)
-	}
-	resolvedClaudeDirs := machinecli.ResolveDirs(claudeDirs, os.Getenv("AGTLOG_CLAUDE_DIRS"))
-	resolvedCodexDirs := machinecli.ResolveDirs(codexDirs, os.Getenv("AGTLOG_CODEX_DIRS"))
-	if err := machinecli.ValidateAgentDirs(*agent, resolvedClaudeDirs, resolvedCodexDirs); err != nil {
+	if err := machinecli.ValidateAgentOptions(*agent, agentDirs); err != nil {
 		flags.Usage()
 		return cliOptions{}, err
 	}
 	return cliOptions{
 		showVersion: *showVersion, offline: *offline, refreshPrices: *refreshPrices,
 		noWatch: *noWatch, agent: *agent, theme: *theme,
-		claudeDirs: append([]string(nil), claudeDirs...), codexDirs: append([]string(nil), codexDirs...),
+		agentDirs: agentDirs,
 	}, nil
 }
 
@@ -391,7 +382,7 @@ func executeApplication(ctx context.Context, args []string, input io.Reader, out
 		return machinecli.Execute(ctx, args, output, diagnostics, func(ctx context.Context, options machinecli.Options) (machinecli.Registry, error) {
 			return factory(ctx, cliOptions{
 				offline: options.Offline, refreshPrices: options.RefreshPrices, agent: options.Agent,
-				claudeDirs: options.ClaudeDirs, codexDirs: options.CodexDirs,
+				agentDirs: options.AgentDirs,
 			})
 		})
 	}

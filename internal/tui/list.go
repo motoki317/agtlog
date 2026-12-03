@@ -10,11 +10,11 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/motoki317/agtlog/internal/agents"
 	"github.com/motoki317/agtlog/internal/model"
 )
 
 const (
-	listAgentWidth     = 6
 	listProjectWidth   = 8
 	listProjectCap     = 18
 	listTitleWidth     = 20
@@ -27,6 +27,14 @@ const (
 	listCostWidth      = 7
 	listCursorWidth    = 2
 )
+
+var listAgentWidth = func() int {
+	width := 6
+	for _, definition := range agents.All() {
+		width = max(width, ansi.StringWidth(string(definition.Kind)))
+	}
+	return width
+}()
 
 type listColumnKind int
 
@@ -537,7 +545,11 @@ func (m Model) sessionsPanel(height int) string {
 		plain := fitPlain("No sessions found.", innerWidth, false)
 		content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
 		if len(m.sessions) == 0 && rowCapacity > 1 {
-			plain := fitPlain("Check ~/.claude, ~/.codex, or configured agent roots; press ? for keys.", innerWidth, false)
+			var homes []string
+			for _, definition := range agents.All() {
+				homes = append(homes, "~/"+definition.DefaultHome)
+			}
+			plain := fitPlain("Check "+strings.Join(homes, ", ")+", or configured agent roots; press ? for keys.", innerWidth, false)
 			content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
 		}
 	}
@@ -546,7 +558,7 @@ func (m Model) sessionsPanel(height int) string {
 		content = append(content, panelLine{plain: plain, styled: m.styles.row.Render(plain)})
 	}
 	title := "Sessions"
-	if m.filter.Value() != "" || m.agent != agentAll {
+	if m.filter.Value() != "" || m.agent != "" {
 		title += " · filtered"
 	}
 	hint := ""
@@ -626,12 +638,7 @@ func renderSessionPanelLine(session *model.Session, now time.Time, columns []lis
 func styleSessionCell(cell string, session *model.Session, presentation sessionPresentation, column listColumn, styles styles) string {
 	switch column.kind {
 	case columnAgent:
-		switch session.Agent {
-		case model.AgentClaude:
-			return styles.claude.Render(cell)
-		case model.AgentCodex:
-			return styles.codex.Render(cell)
-		}
+		return styles.agentStyle(session.Agent).Render(cell)
 	case columnAge, columnTurns:
 		return styles.muted.Render(cell)
 	case columnSubagents:
@@ -677,12 +684,8 @@ func (m Model) listSummary() string {
 	if m.sortState.active {
 		state += " · sort:" + sortColumnLabel(m.sortState.kind) + sortArrow(m.sortState)
 	}
-	if m.agent != agentAll {
-		label := "claude"
-		if m.agent == agentCodex {
-			label = "codex"
-		}
-		state += " · agent:" + label
+	if m.agent != "" {
+		state += " · agent:" + string(m.agent)
 	}
 	if m.status != "" {
 		state += " · " + m.status

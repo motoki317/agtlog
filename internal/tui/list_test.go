@@ -12,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/motoki317/agtlog/internal/agents"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
 	"github.com/muesli/termenv"
@@ -30,15 +31,24 @@ func renderSessionRow(session *model.Session, now time.Time, columns []listColum
 }
 
 func TestEmptyListExplainsWhereToFindSessions(t *testing.T) {
-	view := NewModel(nil, nil).View()
-	for _, text := range []string{"No sessions found", "~/.claude", "~/.codex", "press ? for keys"} {
-		if !strings.Contains(view, text) {
-			t.Fatalf("empty list missing %q:\n%s", text, view)
-		}
+	m := NewModel(nil, nil)
+	view := m.View()
+	if !strings.Contains(view, "No sessions found") {
+		t.Fatalf("empty list missing status:\n%s", view)
 	}
 	for _, line := range strings.Split(view, "\n") {
 		if width := ansi.StringWidth(line); width > 80 {
 			t.Fatalf("empty list line width = %d, want <= 80: %q", width, line)
+		}
+	}
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 20})
+	wideView := ansi.Strip(updated.(Model).View())
+	if !strings.Contains(wideView, "press ? for keys") {
+		t.Fatalf("empty list missing keys hint:\n%s", wideView)
+	}
+	for _, definition := range agents.All() {
+		if !strings.Contains(wideView, "~/"+definition.DefaultHome) {
+			t.Fatalf("empty list missing home for %s:\n%s", definition.Kind, wideView)
 		}
 	}
 }
@@ -974,22 +984,35 @@ func TestListColumnFocusTracksVisibleColumnsAcrossResize(t *testing.T) {
 	}
 }
 
-func TestAgentFilterCyclesAllClaudeCodex(t *testing.T) {
-	m := NewModel([]*model.Session{
-		{ID: "claude", Agent: model.AgentClaude},
-		{ID: "codex", Agent: model.AgentCodex},
-	}, nil)
-	for step, want := range []string{"claude", "codex", ""} {
-		updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
-		m = updated.(Model)
-		if want == "" {
-			if len(m.visible) != 2 {
-				t.Fatalf("step %d visible = %#v, want all", step, m.visible)
-			}
-		} else if len(m.visible) != 1 || m.visible[0].ID != want {
-			t.Fatalf("step %d visible = %#v, want %s", step, m.visible, want)
+func TestAgentFilterCyclesInTableOrder(t *testing.T) {
+	definitions := agents.All()
+	var sessions []*model.Session
+	for _, definition := range definitions {
+		sessions = append(sessions, &model.Session{ID: string(definition.Kind), Agent: definition.Kind})
+	}
+	initial := NewModel(sessions, nil)
+	resized, _ := initial.Update(tea.WindowSizeMsg{Width: 160, Height: 20})
+	m := resized.(Model)
+	assertAll := func() {
+		t.Helper()
+		if view := ansi.Strip(m.View()); len(m.visible) != len(sessions) || strings.Contains(view, " · agent:") {
+			t.Fatalf("all agents view:\n%s", view)
 		}
 	}
+	assertAll()
+	for _, definition := range definitions {
+		updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+		m = updated.(Model)
+		if len(m.visible) != 1 || m.visible[0].Agent != definition.Kind {
+			t.Fatalf("visible = %#v, want only %s", m.visible, definition.Kind)
+		}
+		if view := ansi.Strip(m.View()); !strings.Contains(view, " · agent:"+string(definition.Kind)) {
+			t.Fatalf("view missing agent %s:\n%s", definition.Kind, view)
+		}
+	}
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	m = updated.(Model)
+	assertAll()
 }
 
 func TestShortModelsUsesCostliestModel(t *testing.T) {

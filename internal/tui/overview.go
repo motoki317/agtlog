@@ -548,7 +548,7 @@ func (d *detailState) styleSubagentLine(line string, detail detailLine) string {
 	}
 	agent := model.TerminalLine(string(session.Agent), 32)
 	if start := strings.Index(line, agent); start >= 0 {
-		cells = append(cells, styleCell{start: start, end: start + len(agent), style: d.agentStyle(session.Agent)})
+		cells = append(cells, styleCell{start: start, end: start + len(agent), style: d.styles.agentStyle(session.Agent)})
 	}
 	if start := strings.LastIndex(line, cost); start >= 0 {
 		style := d.styles.row

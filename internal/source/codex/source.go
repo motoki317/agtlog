@@ -12,6 +12,7 @@ import (
 	"sort"
 
 	"github.com/motoki317/agtlog/internal/model"
+	sourceinternal "github.com/motoki317/agtlog/internal/source/internal"
 )
 
 type Source struct {
@@ -20,20 +21,22 @@ type Source struct {
 }
 
 func NewSource(parser Parser, roots []string) Source {
-	return Source{parser: parser, roots: normalizeRoots(roots)}
+	return Source{parser: parser, roots: sourceinternal.NormalizeRoots(roots, nil)}
 }
+
+const DefaultHome = ".codex"
 
 func Roots(home, codexHome string, extra []string) []string {
 	var roots []string
 	if codexHome != "" {
 		roots = append(roots, filepath.Join(codexHome, "sessions"))
 	} else {
-		roots = append(roots, filepath.Join(home, ".codex", "sessions"))
+		roots = append(roots, filepath.Join(home, DefaultHome, "sessions"))
 	}
 	for _, dir := range extra {
 		roots = append(roots, filepath.Join(dir, "sessions"))
 	}
-	return normalizeRoots(roots)
+	return sourceinternal.NormalizeRoots(roots, nil)
 }
 
 func (s Source) Agent() model.AgentKind {
@@ -79,26 +82,6 @@ func (s Source) Discover(ctx context.Context) ([]string, error) {
 	}
 	sort.Strings(paths)
 	return paths, nil
-}
-
-func normalizeRoots(roots []string) []string {
-	seen := make(map[string]bool)
-	normalized := make([]string, 0, len(roots))
-	for _, root := range roots {
-		root = filepath.Clean(root)
-		if canonical, err := filepath.EvalSymlinks(root); err == nil {
-			root = canonical
-		}
-		key := root
-		if absolute, err := filepath.Abs(root); err == nil {
-			key = absolute
-		}
-		if !seen[key] {
-			seen[key] = true
-			normalized = append(normalized, root)
-		}
-	}
-	return normalized
 }
 
 func (s Source) Parse(path string) (*model.Session, error) {

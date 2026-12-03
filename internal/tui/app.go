@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/motoki317/agtlog/internal/agents"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
 	"github.com/sahilm/fuzzy"
@@ -31,7 +32,7 @@ type Model struct {
 	filtering       bool
 	sortState       sortState
 	columnFocus     listColumnKind
-	agent           agentFilter
+	agent           model.AgentKind
 	screen          screen
 	detail          detailScreen
 	detailStack     []detailScreen
@@ -81,14 +82,6 @@ const refreshingStatus = "refreshing…"
 const (
 	screenList screen = iota
 	screenDetail
-)
-
-type agentFilter int
-
-const (
-	agentAll agentFilter = iota
-	agentClaude
-	agentCodex
 )
 
 func NewModel(sessions []*model.Session, registry *source.Registry) Model {
@@ -429,7 +422,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if key, ok := msg.(tea.KeyMsg); ok && !m.filtering && key.String() == "a" {
-		m.agent = (m.agent + 1) % 3
+		m.agent = agents.Next(m.agent)
 		m.rebuildList()
 		return m, nil
 	}
@@ -1357,7 +1350,7 @@ func (m *Model) clampListOffset() {
 func (m *Model) applyFilter() {
 	candidates := make([]*model.Session, 0, len(m.sessions))
 	for _, session := range m.sessions {
-		if (m.agent == agentClaude && session.Agent != model.AgentClaude) || (m.agent == agentCodex && session.Agent != model.AgentCodex) {
+		if m.agent != "" && session.Agent != m.agent {
 			continue
 		}
 		candidates = append(candidates, session)

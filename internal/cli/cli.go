@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/motoki317/agtlog/internal/agents"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
 )
@@ -61,19 +62,29 @@ type Options struct {
 	Offline       bool
 	RefreshPrices bool
 	Agent         string
-	ClaudeDirs    []string
-	CodexDirs     []string
+	AgentDirs     AgentDirs
 }
 
-type DirList []string
+type AgentDirs map[model.AgentKind][]string
 
-func (d *DirList) String() string {
-	return strings.Join(*d, string(os.PathListSeparator))
+func AgentFlagUsage() string {
+	return "limit sessions to " + agents.Kinds(" or ")
 }
 
-func (d *DirList) Set(value string) error {
-	*d = append(*d, value)
-	return nil
+func AddAgentDirFlags(flags *flag.FlagSet) AgentDirs {
+	dirs := make(AgentDirs)
+	for _, definition := range agents.All() {
+		usage := fmt.Sprintf("additional %s home (repeatable, overrides %s path list)", definition.Label, definition.DirsEnv())
+		flags.Func(definition.DirFlag(), usage, func(value string) error {
+			dirs[definition.Kind] = append(dirs[definition.Kind], value)
+			return nil
+		})
+	}
+	return dirs
+}
+
+func (dirs AgentDirs) Resolve(definition agents.Definition) []string {
+	return ResolveDirs(dirs[definition.Kind], os.Getenv(definition.DirsEnv()))
 }
 
 func ParseDirList(value string) []string {
@@ -93,21 +104,22 @@ func ResolveDirs(explicit []string, environment string) []string {
 	return ParseDirList(environment)
 }
 
-func ValidateAgentDirs(agent string, claudeDirs, codexDirs []string) error {
-	if agent == "" || agent == string(model.AgentClaude) {
-		if err := validateDirs("claude", claudeDirs); err != nil {
-			return err
-		}
+func ValidateAgentOptions(agent string, dirs AgentDirs) error {
+	if agent != "" && !agents.Contains(model.AgentKind(agent)) {
+		return fmt.Errorf("invalid agent %q: use %s", agent, agents.Kinds(" or "))
 	}
-	if agent == "" || agent == string(model.AgentCodex) {
-		if err := validateDirs("codex", codexDirs); err != nil {
+	for _, definition := range agents.All() {
+		if agent != "" && agent != string(definition.Kind) {
+			continue
+		}
+		if err := validateDirs(definition.Kind, dirs.Resolve(definition)); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func validateDirs(agent string, dirs []string) error {
+func validateDirs(agent model.AgentKind, dirs []string) error {
 	for _, dir := range dirs {
 		info, err := os.Stat(dir)
 		if errors.Is(err, os.ErrNotExist) {
@@ -147,8 +159,7 @@ type commonOptions struct {
 	refreshPrices bool
 	agent         string
 	format        string
-	claudeDirs    DirList
-	codexDirs     DirList
+	agentDirs     AgentDirs
 }
 
 func IsCommand(value string) bool {
@@ -192,22 +203,16 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer, facto
 func addCommonFlags(flags *flag.FlagSet, options *commonOptions) {
 	flags.BoolVar(&options.offline, "offline", false, "use only cached and embedded prices (the subcommand default)")
 	flags.BoolVar(&options.refreshPrices, "refresh-prices", false, "refresh cached prices before running")
-	flags.StringVar(&options.agent, "agent", "", "limit sessions to claude or codex")
+	flags.StringVar(&options.agent, "agent", "", AgentFlagUsage())
 	flags.StringVar(&options.format, "format", "json", "output format: json or text")
-	flags.Var(&options.claudeDirs, "claude-dir", "additional Claude home (repeatable, overrides AGTLOG_CLAUDE_DIRS path list)")
-	flags.Var(&options.codexDirs, "codex-dir", "additional Codex home (repeatable, overrides AGTLOG_CODEX_DIRS path list)")
+	options.agentDirs = AddAgentDirFlags(flags)
 }
 
 func (options commonOptions) validate() error {
 	if options.offline && options.refreshPrices {
 		return usageError("--offline and --refresh-prices cannot be used together")
 	}
-	if options.agent != "" && options.agent != string(model.AgentClaude) && options.agent != string(model.AgentCodex) {
-		return usageError(fmt.Sprintf("invalid agent %q: use claude or codex", options.agent))
-	}
-	claudeDirs := ResolveDirs(options.claudeDirs, os.Getenv("AGTLOG_CLAUDE_DIRS"))
-	codexDirs := ResolveDirs(options.codexDirs, os.Getenv("AGTLOG_CODEX_DIRS"))
-	if err := ValidateAgentDirs(options.agent, claudeDirs, codexDirs); err != nil {
+	if err := ValidateAgentOptions(options.agent, options.agentDirs); err != nil {
 		return usageError(err.Error())
 	}
 	if options.format != "json" && options.format != "text" {
@@ -223,8 +228,7 @@ func (options commonOptions) registryOptions() Options {
 		Offline:       !options.refreshPrices,
 		RefreshPrices: options.refreshPrices,
 		Agent:         options.agent,
-		ClaudeDirs:    append([]string(nil), options.claudeDirs...),
-		CodexDirs:     append([]string(nil), options.codexDirs...),
+		AgentDirs:     options.agentDirs,
 	}
 }
 
