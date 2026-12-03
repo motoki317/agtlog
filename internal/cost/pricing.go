@@ -21,6 +21,9 @@ import (
 //go:embed data/litellm-pricing.json
 var embeddedPricing []byte
 
+//go:embed data/fallback-pricing.json
+var embeddedFallbackPricing []byte
+
 const (
 	pricingCacheName = "pricing.json"
 	pricingURL       = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json"
@@ -204,7 +207,20 @@ func storePricingCache(cacheDir string, data []byte) error {
 }
 
 func pricingTable(data []byte) (Table, error) {
-	return decodePricingTable(data, false)
+	table, err := decodePricingTable(data, false)
+	if err != nil {
+		return nil, err
+	}
+	fallback, err := runtimePricingTable(embeddedFallbackPricing)
+	if err != nil {
+		return nil, fmt.Errorf("decode built-in fallback pricing: %w", err)
+	}
+	for name, pricing := range fallback {
+		if _, exists := table[name]; !exists {
+			table[name] = pricing
+		}
+	}
+	return table, nil
 }
 
 func runtimePricingTable(data []byte) (Table, error) {

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/motoki317/agtlog/internal/model"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -30,6 +32,7 @@ func TestEmbeddedTableContainsSupportedModels(t *testing.T) {
 	models := []string{
 		"claude-opus-4-8", "claude-opus-5-5", "claude-fable-5", "claude-fable-5-1", "claude-sonnet-5", "claude-sonnet-5-5",
 		"claude-haiku-5-5", "gpt-5.6", "gpt-5.6-sol", "gpt-6-astra",
+		"gemini/gemini-4-hydrogen",
 		// The Codex parser prices a model without its own entry as gpt-5.
 		"gpt-5",
 	}
@@ -37,6 +40,55 @@ func TestEmbeddedTableContainsSupportedModels(t *testing.T) {
 		if _, ok := table[name]; !ok {
 			t.Errorf("EmbeddedTable() missing %q", name)
 		}
+	}
+}
+
+func TestPricingTableGeminiFallback(t *testing.T) {
+	table, err := pricingTable([]byte(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var metadata map[string]struct {
+		Provider string `json:"litellm_provider"`
+		Mode     string `json:"mode"`
+	}
+	if err := json.Unmarshal(embeddedFallbackPricing, &metadata); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		key     string
+		pricing Pricing
+		cost    float64
+	}{
+		{"gemini/gemini-4-carbon", Pricing{Input: 4e-6, Output: 20e-6, CacheRead: new(2e-7)}, 24.20},
+		{"gemini/gemini-4-argon", Pricing{Input: 4e-6, Output: 20e-6, CacheRead: new(2e-7)}, 24.20},
+		{"gemini/gemini-4-neon", Pricing{Input: 3e-6, Output: 15e-6, CacheRead: new(1.5e-7)}, 18.15},
+		{"gemini/gemini-4-hydrogen", Pricing{Input: 1.5e-6, Output: 7.5e-6, CacheRead: new(7.5e-8)}, 9.075},
+	} {
+		t.Run(test.key, func(t *testing.T) {
+			if entry := metadata[test.key]; entry.Provider != "gemini" || entry.Mode != "chat" {
+				t.Fatalf("LiteLLM metadata = %+v, want provider gemini and mode chat", entry)
+			}
+			if got, ok := table[test.key]; !ok || !reflect.DeepEqual(got, test.pricing) {
+				t.Fatalf("pricing = %+v, present = %v, want %+v", got, ok, test.pricing)
+			}
+			got := NewCalculator(table).Calculate(model.Usage{
+				Model: test.key, InputTokens: 1_000_000, OutputTokens: 1_000_000, CacheReadTokens: 1_000_000,
+			})
+			if math.Abs(got.USD-test.cost) > 1e-9 || got.Estimated || len(got.MissingPricingModels) != 0 {
+				t.Fatalf("cost = %+v, want %v with exact pricing", got, test.cost)
+			}
+		})
+	}
+}
+
+func TestPricingTablePrefersLiteLLMOverGeminiFallback(t *testing.T) {
+	table, err := pricingTable([]byte(`{"gemini/gemini-4-hydrogen":{"input_cost_per_token":0}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := table["gemini/gemini-4-hydrogen"]; !ok || !reflect.DeepEqual(got, Pricing{}) {
+		t.Fatalf("LiteLLM pricing = %+v, present = %v, want zero rate with no fallback fields", got, ok)
 	}
 }
 
@@ -88,7 +140,7 @@ func TestRuntimePricingTableAcceptsEmbeddedSnapshot(t *testing.T) {
 
 func TestRuntimeTableOverlaysCachedModels(t *testing.T) {
 	cacheDir := t.TempDir()
-	cache := `{"claude-opus-4-8":{"input_cost_per_token":42}}`
+	cache := `{"claude-opus-4-8":{"input_cost_per_token":42},"gemini/gemini-4-hydrogen":{"input_cost_per_token":0}}`
 	if err := os.WriteFile(filepath.Join(cacheDir, "pricing.json"), []byte(cache), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -103,11 +155,17 @@ func TestRuntimeTableOverlaysCachedModels(t *testing.T) {
 	if _, ok := table["gpt-5.6"]; !ok {
 		t.Fatal("embedded-only gpt-5.6 pricing was removed by overlay")
 	}
+	if _, ok := table["gemini/gemini-4-neon"]; !ok {
+		t.Fatal("cached overlay removed Gemini 4 Neon pricing")
+	}
+	if got, ok := table["gemini/gemini-4-hydrogen"]; !ok || !reflect.DeepEqual(got, Pricing{}) {
+		t.Fatalf("cached pricing = %+v, present = %v, want zero rate with no fallback fields", got, ok)
+	}
 }
 
 func TestRefreshTableOverlaysFetchedModelsAndStoresPayload(t *testing.T) {
 	cacheDir := t.TempDir()
-	payload := []byte(`{"runtime-model":{"input_cost_per_token":7}}`)
+	payload := []byte(`{"runtime-model":{"input_cost_per_token":7},"gemini/gemini-4-carbon":{"input_cost_per_token":0.125}}`)
 
 	table, err := refreshTable(runtimePricingOptions{
 		ctx:      context.Background(),
@@ -124,6 +182,12 @@ func TestRefreshTableOverlaysFetchedModelsAndStoresPayload(t *testing.T) {
 	}
 	if _, ok := table["gpt-5.6"]; !ok {
 		t.Fatal("embedded-only gpt-5.6 pricing was removed by overlay")
+	}
+	if _, ok := table["gemini/gemini-4-neon"]; !ok {
+		t.Fatal("fetched overlay removed Gemini 4 Neon pricing")
+	}
+	if got := table["gemini/gemini-4-carbon"]; !reflect.DeepEqual(got, Pricing{Input: 0.125}) {
+		t.Fatalf("fetched pricing = %+v, want input rate 0.125 with no fallback fields", got)
 	}
 	cached, err := os.ReadFile(filepath.Join(cacheDir, pricingCacheName))
 	if err != nil {
@@ -412,7 +476,7 @@ func TestRuntimeTableRefreshScheduling(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read refreshed cache: %v", err)
 			}
-			parsed, err := pricingTable(cached)
+			parsed, err := runtimePricingTable(cached)
 			if err != nil || parsed["runtime-model"].Input != 7 {
 				t.Fatalf("refreshed cache = %#v, %v", parsed, err)
 			}
