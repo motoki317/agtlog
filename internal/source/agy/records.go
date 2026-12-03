@@ -2,6 +2,7 @@ package agy
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -34,6 +35,17 @@ type transcriptStep struct {
 type toolCall struct {
 	Name string          `json:"name"`
 	Args json.RawMessage `json:"args"`
+}
+
+type toolCallRef struct {
+	stepIndex int
+	position  int
+	ordinal   int
+	name      string
+}
+
+func toolCallID(stepIndex, position int) string {
+	return fmt.Sprintf("%d:%d", stepIndex, position)
 }
 
 func (step transcriptStep) timestamp() time.Time {

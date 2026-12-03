@@ -3,7 +3,6 @@ package agy
 import (
 	"context"
 	"crypto/sha256"
-	"fmt"
 
 	"github.com/motoki317/agtlog/internal/model"
 )
@@ -27,8 +26,8 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 	defer root.Close()
 
 	var events []model.Event
-	var unanswered []int
-	_, err = readTranscript(ctx, root, session.SourceSize, func(step transcriptStep, line []byte, offset, length int64) {
+	var callEvents []int
+	_, err = readTranscript(ctx, root, session.SourceSize, func(step transcriptStep, answered *toolCallRef, line []byte, offset, length int64) {
 		base := model.Event{
 			Timestamp: step.timestamp(), Model: step.Model,
 			RecordRef: model.RecordRef{Path: session.Path, Offset: offset, Length: length, Digest: sha256.Sum256(line)},
@@ -52,9 +51,9 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 			for index, tool := range step.ToolCalls {
 				call := base
 				call.Kind, call.ToolName, call.ToolInput = model.EventToolCall, tool.Name, string(tool.Args)
-				call.CallID = fmt.Sprintf("%d:%d", step.Index, index)
+				call.CallID = toolCallID(step.Index, index)
 				call.Detail = &model.ToolDetail{Input: call.ToolInput}
-				unanswered = append(unanswered, len(events))
+				callEvents = append(callEvents, len(events))
 				events = append(events, call)
 			}
 			base.Kind, base.Text, base.Usage = model.EventUsage, "Model call", new(step.usage())
@@ -73,9 +72,8 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 					}
 				}
 			}
-			if len(unanswered) > 0 {
-				call := &events[unanswered[0]]
-				unanswered = unanswered[1:]
+			if answered != nil {
+				call := &events[callEvents[answered.ordinal]]
 				base.CallID, base.ToolName = call.CallID, call.ToolName
 				call.ResultSummary, call.Detail.Output = base.Text, output
 			} else {

@@ -139,7 +139,7 @@ func (s Source) ParseContext(ctx context.Context, path string) (*model.Session, 
 
 	usageIndexes := make(map[string]int)
 	var promptSeen bool
-	size, err := readTranscript(ctx, root, 0, func(step transcriptStep, _ []byte, offset, _ int64) {
+	size, err := readTranscript(ctx, root, 0, func(step transcriptStep, _ *toolCallRef, _ []byte, offset, _ int64) {
 		if stamp := step.timestamp(); !stamp.IsZero() {
 			session.ObserveTimestamp(stamp)
 		}
@@ -226,7 +226,7 @@ func (p conversationPath) open() (*os.Root, error) {
 	return brain.OpenRoot(filepath.Base(p.dir))
 }
 
-func readTranscript(ctx context.Context, root *os.Root, size int64, visit func(transcriptStep, []byte, int64, int64)) (int64, error) {
+func readTranscript(ctx context.Context, root *os.Root, size int64, visit func(transcriptStep, *toolCallRef, []byte, int64, int64)) (int64, error) {
 	file, info, err := logfile.OpenRegularEntry(root, transcriptName)
 	if err != nil {
 		return 0, err
@@ -235,11 +235,27 @@ func readTranscript(ctx context.Context, root *os.Root, size int64, visit func(t
 	if size == 0 || size > info.Size() {
 		size = info.Size()
 	}
+	var unanswered []toolCallRef
+	var callCount int
 	err = jsonl.ForEachContextWithOffset(ctx, io.LimitReader(file, size), func(line []byte, offset, length int64) {
 		var step transcriptStep
-		if jsonl.Unmarshal(line, &step) == nil && step.Type != "" {
-			visit(step, line, offset, length)
+		if jsonl.Unmarshal(line, &step) != nil || step.Type == "" {
+			return
 		}
+		var answered *toolCallRef
+		switch step.Type {
+		case plannerResponse:
+			for index, call := range step.ToolCalls {
+				unanswered = append(unanswered, toolCallRef{stepIndex: step.Index, position: index, ordinal: callCount, name: call.Name})
+				callCount++
+			}
+		case genericResult:
+			if len(unanswered) > 0 {
+				answered = &unanswered[0]
+				unanswered = unanswered[1:]
+			}
+		}
+		visit(step, answered, line, offset, length)
 	})
 	return size, err
 }
