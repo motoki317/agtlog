@@ -841,11 +841,23 @@ func TestFetchPricingRejectsNonSuccessStatus(t *testing.T) {
 }
 
 func TestTableResolveUsesProviderQualifiedModel(t *testing.T) {
-	table := Table{"anthropic.model-a": {Input: 1}}
-
-	key, pricing, ok := table.Resolve("model-a")
-	if !ok || key != "anthropic.model-a" || pricing.Input != 1 {
-		t.Fatalf("Resolve() = %q, %#v, %v", key, pricing, ok)
+	table := Table{
+		"anthropic.model-a":        {Input: 1},
+		"gemini/gemini-4-hydrogen": {Input: 2},
+	}
+	for _, test := range []struct {
+		model, key string
+		input      float64
+	}{
+		{"model-a", "anthropic.model-a", 1},
+		{"gemini-4-hydrogen", "gemini/gemini-4-hydrogen", 2},
+	} {
+		t.Run(test.model, func(t *testing.T) {
+			key, pricing, ok := table.Resolve(test.model)
+			if !ok || key != test.key || pricing.Input != test.input {
+				t.Fatalf("Resolve(%q) = %q, %#v, %v, want %q with input rate %v", test.model, key, pricing, ok, test.key, test.input)
+			}
+		})
 	}
 }
 
@@ -867,6 +879,7 @@ func TestCodexResolutionReportsExactness(t *testing.T) {
 		wantExact bool
 	}{
 		{name: "public entry", model: "gpt-5.6", wantKey: "gpt-5.6", wantExact: true},
+		{name: "provider-prefixed log name", model: "openai/gpt-5.6", wantKey: "gpt-5.6", wantExact: true},
 		{name: "own sol entry over base", model: "gpt-5.6-sol", wantKey: "gpt-5.6-sol", wantExact: true},
 		{name: "provider-prefixed entry", model: "gpt-5.5", wantKey: "openai/gpt-5.5", wantExact: true},
 		{name: "codex entry", model: "gpt-5.3-codex", wantKey: "gpt-5.3-codex", wantExact: true},
@@ -882,6 +895,116 @@ func TestCodexResolutionReportsExactness(t *testing.T) {
 			if !ok || key != test.wantKey || exact != test.wantExact {
 				t.Fatalf("ResolveCodex(%q) = %q, exact %t, ok %t; want %q, exact %t, ok true",
 					test.model, key, exact, ok, test.wantKey, test.wantExact)
+			}
+		})
+	}
+}
+
+func TestResolveAgyReportsExactness(t *testing.T) {
+	const hydrogenKey = "gemini/gemini-4-hydrogen"
+	table := Table{
+		hydrogenKey:               {Input: 1},
+		"gemini/gemini-4-neon":    {Input: 2},
+		"openai/gemini-4-neon-xl": {Input: 3},
+		"gemini/gemini-4":         {Input: 4},
+		"gemini/gemini-9":         {Input: 5},
+	}
+	for _, test := range []struct {
+		model, key string
+		exact      bool
+	}{
+		{"gemini-4-hydrogen", hydrogenKey, true},
+		{"gemini-4-hydrogen-minimal", hydrogenKey, true},
+		{"gemini-4-hydrogen-low", hydrogenKey, true},
+		{"gemini-4-hydrogen-medium", hydrogenKey, true},
+		{"gemini-4-hydrogen-high", hydrogenKey, true},
+		{"gemini-4-hydrogen-tiered-high", hydrogenKey, false},
+		{"gemini/gemini-4-hydrogen-tiered-high", hydrogenKey, false},
+		{"gemini-4-hydrogen-ultra", hydrogenKey, false},
+		{"gemini-4-neon-xl-preview-region-high", "openai/gemini-4-neon-xl", false},
+		{"gemini-4-hydro", "", false},
+		{"gemini-4-hydrogenic-high", "", false},
+		{"gemini-4-unknown", "", false},
+		{"gemini-9-unknown", "", false},
+		{"", "", false},
+	} {
+		t.Run(test.model, func(t *testing.T) {
+			key, exact, ok := table.ResolveAgy(test.model)
+			if key != test.key || exact != test.exact || ok != (test.key != "") {
+				t.Fatalf("ResolveAgy(%q) = %q, exact %t, ok %t, want %q, exact %t, ok %t",
+					test.model, key, exact, ok, test.key, test.exact, test.key != "")
+			}
+		})
+	}
+}
+
+func TestLiteLLMPricingWinsAcrossProviderSpellings(t *testing.T) {
+	const modelName = "gemini-4-hydrogen"
+	const qualified = "gemini/" + modelName
+	bareUser := Table{modelName: {Input: 9}}
+	qualifiedUser := Table{qualified: {Input: 9}}
+	qualifiedLiteLLM := []byte(`{"gemini/gemini-4-hydrogen":{"input_cost_per_token":1}}`)
+	bareLiteLLM := []byte(`{"gemini-4-hydrogen":{"input_cost_per_token":1}}`)
+	cached := func(t *testing.T) (Table, error) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, pricingCacheName), qualifiedLiteLLM, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return RuntimeTable(dir, true, bareUser)
+	}
+	refreshed := func(t *testing.T) (Table, error) {
+		return refreshTable(runtimePricingOptions{
+			ctx: t.Context(), cacheDir: t.TempDir(), userPricing: bareUser,
+			fetch: func(context.Context) ([]byte, error) { return qualifiedLiteLLM, nil },
+		})
+	}
+	for _, test := range []struct {
+		name string
+		load func(*testing.T) (Table, error)
+	}{
+		{"embedded qualified", func(*testing.T) (Table, error) { return pricingTable(qualifiedLiteLLM, bareUser) }},
+		{"embedded bare", func(*testing.T) (Table, error) { return pricingTable(bareLiteLLM, qualifiedUser) }},
+		{"cached qualified", cached},
+		{"refreshed qualified", refreshed},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			table, err := test.load(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{modelName, qualified} {
+				if _, price, ok := table.Resolve(name); !ok || price.Input != 1 {
+					t.Errorf("Resolve(%q) = %+v, present %t, want LiteLLM input 1", name, price, ok)
+				}
+			}
+		})
+	}
+}
+
+func TestResolveAgyPrefersUserPricingOverStandIn(t *testing.T) {
+	const full = "gemini-4-hydrogen-tiered-high"
+	const stripped = "gemini-4-hydrogen-tiered"
+	path := filepath.Join(t.TempDir(), "pricing.json")
+	for _, test := range []struct {
+		payload, key string
+	}{
+		{`{"gemini-4-hydrogen-tiered-high":{"input_cost_per_token":0.25,"output_cost_per_token":0},"gemini-4-hydrogen-tiered":{"input_cost_per_token":0.125,"output_cost_per_token":0}}`, full},
+		{`{"gemini-4-hydrogen-tiered":{"input_cost_per_token":0.125,"output_cost_per_token":0}}`, stripped},
+	} {
+		t.Run(test.key, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(test.payload), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			user, err := ReadUserPricing(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			table, err := pricingTable([]byte(`{}`), user)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if key, exact, ok := table.ResolveAgy(full); key != test.key || !exact || !ok {
+				t.Fatalf("ResolveAgy(%q) = %q, exact %t, ok %t, want exact %q", full, key, exact, ok, test.key)
 			}
 		})
 	}

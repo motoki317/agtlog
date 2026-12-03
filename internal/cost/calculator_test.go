@@ -262,6 +262,50 @@ func TestApplySessionCodexRebuildsMetadataInRequestOrder(t *testing.T) {
 	}
 }
 
+func TestApplySessionAgyPricesRequestsAndReportsEstimates(t *testing.T) {
+	const rateKey = "gemini/gemini-4-hydrogen"
+	const exactModel = "gemini-4-hydrogen-high"
+	const estimatedModel = "gemini-4-hydrogen-tiered-high"
+	const missingModel = "gemini-9-unknown"
+	calculator := NewCalculator(Table{
+		rateKey: {Input: 2, Output: 4, CacheRead: new(0.5)},
+	})
+	child := &model.Session{Requests: []model.RequestUsage{{
+		Usage: model.Usage{Model: missingModel, InputTokens: 5},
+		USD:   99,
+	}}}
+	session := &model.Session{
+		Requests: []model.RequestUsage{
+			{Usage: model.Usage{Model: exactModel, InputTokens: 3, OutputTokens: 2, CacheReadTokens: 4}},
+			{Usage: model.Usage{Model: estimatedModel, InputTokens: 5}},
+		},
+		Subagents: []*model.Session{child},
+	}
+	calculator.ApplySessionAgy(session)
+
+	want := model.Cost{USD: 26, Estimated: true, EstimatedRates: []model.EstimatedRate{{
+		Model: estimatedModel, PricingModel: rateKey,
+	}}}
+	if !reflect.DeepEqual(session.Cost, want) {
+		t.Fatalf("session cost = %#v, want %#v", session.Cost, want)
+	}
+	for i, want := range []struct {
+		model string
+		usd   float64
+	}{{exactModel, 16}, {estimatedModel, 10}} {
+		request := session.Requests[i]
+		if request.Usage.Model != want.model || request.USD != want.usd ||
+			session.ModelCosts[want.model] != want.usd || session.ModelCostBreakdowns[want.model].Total() != want.usd {
+			t.Fatalf("request = %#v, costs = %#v, breakdowns = %#v, want %s priced at %v",
+				request, session.ModelCosts, session.ModelCostBreakdowns, want.model, want.usd)
+		}
+	}
+	wantMissing := model.Cost{MissingPricingModels: []string{missingModel}}
+	if !reflect.DeepEqual(child.Cost, wantMissing) || child.Requests[0].USD != 0 || len(child.ModelCostBreakdowns) != 0 {
+		t.Fatalf("unpriced child cost = %#v, requests = %#v, breakdowns = %#v", child.Cost, child.Requests, child.ModelCostBreakdowns)
+	}
+}
+
 type sessionPricingSnapshot struct {
 	Cost                model.Cost
 	ModelCosts          map[string]float64

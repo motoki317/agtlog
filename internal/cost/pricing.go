@@ -30,7 +30,10 @@ const (
 	pricingCacheName = "pricing.json"
 	pricingURL       = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json"
 	maxPricingBytes  = 64 << 20
+	geminiProvider   = "gemini/"
 )
+
+var pricingProviderPrefixes = [...]string{"anthropic.", "anthropic/", "openai/", geminiProvider}
 
 type runtimePricingOptions struct {
 	ctx         context.Context
@@ -87,21 +90,19 @@ func RefreshTable(ctx context.Context, cacheDir string, userPricing Table) (Tabl
 }
 
 func runtimeTable(options runtimePricingOptions) (Table, error) {
-	table, err := EmbeddedTable(options.userPricing)
+	table, err := decodePricingTable(embeddedPricing, decodeEmbeddedPricing)
 	if err != nil {
 		return nil, err
 	}
 	if options.cacheDir == "" {
-		return table, nil
+		return addFallbackPricing(table, options.userPricing)
 	}
 	cachePath := filepath.Join(options.cacheDir, pricingCacheName)
 	cacheValid := false
 	if data, readErr := readPricingFile(cachePath); readErr == nil {
 		if cache, parseErr := runtimePricingTable(data); parseErr == nil {
 			cacheValid = true
-			for name, pricing := range cache {
-				table[name] = pricing
-			}
+			maps.Copy(table, cache)
 		}
 	}
 	if !options.offline && (!cacheValid || pricingCacheNeedsRefresh(cachePath, options.now())) {
@@ -118,14 +119,14 @@ func runtimeTable(options runtimePricingOptions) (Table, error) {
 			_ = storePricingCache(options.cacheDir, data)
 		})
 	}
-	return table, nil
+	return addFallbackPricing(table, options.userPricing)
 }
 
 func refreshTable(options runtimePricingOptions) (Table, error) {
 	if options.cacheDir == "" {
 		return nil, fmt.Errorf("pricing cache directory is empty")
 	}
-	table, err := EmbeddedTable(options.userPricing)
+	table, err := decodePricingTable(embeddedPricing, decodeEmbeddedPricing)
 	if err != nil {
 		return nil, err
 	}
@@ -139,8 +140,10 @@ func refreshTable(options runtimePricingOptions) (Table, error) {
 	if err != nil {
 		return nil, err
 	}
-	for name, pricing := range fetched {
-		table[name] = pricing
+	maps.Copy(table, fetched)
+	table, err = addFallbackPricing(table, options.userPricing)
+	if err != nil {
+		return nil, err
 	}
 	if err := storePricingCache(options.cacheDir, data); err != nil {
 		return nil, err
@@ -238,17 +241,25 @@ func pricingTable(data []byte, userPricing Table) (Table, error) {
 	if err != nil {
 		return nil, err
 	}
+	return addFallbackPricing(table, userPricing)
+}
+
+func addFallbackPricing(liteLLM, userPricing Table) (Table, error) {
 	fallback, err := runtimePricingTable(embeddedFallbackPricing)
 	if err != nil {
 		return nil, fmt.Errorf("decode built-in fallback pricing: %w", err)
 	}
+	maps.DeleteFunc(fallback, func(name string, _ Pricing) bool {
+		_, _, found := userPricing.Resolve(name)
+		return found
+	})
 	maps.Copy(fallback, userPricing)
-	for name, pricing := range fallback {
-		if _, exists := table[name]; !exists {
-			table[name] = pricing
-		}
-	}
-	return table, nil
+	maps.DeleteFunc(fallback, func(name string, _ Pricing) bool {
+		_, _, found := liteLLM.Resolve(name)
+		return found
+	})
+	maps.Copy(liteLLM, fallback)
+	return liteLLM, nil
 }
 
 func runtimePricingTable(data []byte) (Table, error) {
@@ -406,12 +417,20 @@ func pricingCacheNeedsRefresh(path string, now time.Time) bool {
 }
 
 func (t Table) Resolve(modelName string) (string, Pricing, bool) {
-	for _, candidate := range []string{
-		modelName,
-		"anthropic." + modelName,
-		"anthropic/" + modelName,
-		"openai/" + modelName,
-	} {
+	if pricing, ok := t[modelName]; ok {
+		return modelName, pricing, true
+	}
+	for _, prefix := range pricingProviderPrefixes {
+		if bare, found := strings.CutPrefix(modelName, prefix); found {
+			modelName = bare
+			if pricing, ok := t[modelName]; ok {
+				return modelName, pricing, true
+			}
+			break
+		}
+	}
+	for _, prefix := range pricingProviderPrefixes {
+		candidate := prefix + modelName
 		if pricing, ok := t[candidate]; ok {
 			return candidate, pricing, true
 		}
@@ -437,4 +456,38 @@ func (t Table) ResolveCodex(modelName, defaultModel string) (key string, exact, 
 	}
 	key, _, ok = t.Resolve(defaultModel)
 	return key, false, ok
+}
+
+// ResolveAgy treats thinking levels as exact because they change token counts
+// at the same rates. A shorter Gemini 4 model name supplies an estimate.
+func (t Table) ResolveAgy(modelName string) (key string, exact, ok bool) {
+	if key, _, ok := t.Resolve(modelName); ok {
+		return key, true, true
+	}
+	for _, suffix := range []string{"-minimal", "-low", "-medium", "-high"} {
+		if base, found := strings.CutSuffix(modelName, suffix); found {
+			modelName = base
+			if key, _, ok := t.Resolve(base); ok {
+				return key, true, true
+			}
+			break
+		}
+	}
+
+	modelName = strings.TrimPrefix(modelName, geminiProvider)
+	const familyPrefix = "gemini-4-"
+	if !strings.HasPrefix(modelName, familyPrefix) {
+		return "", false, false
+	}
+	for {
+		boundary := strings.LastIndexByte(modelName, '-')
+		if boundary <= len(familyPrefix) {
+			break
+		}
+		modelName = modelName[:boundary]
+		if key, _, ok := t.Resolve(modelName); ok {
+			return key, false, true
+		}
+	}
+	return "", false, false
 }
