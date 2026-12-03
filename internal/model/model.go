@@ -316,6 +316,15 @@ type Session struct {
 	Subagents           []*Session
 }
 
+func (s *Session) ObserveTimestamp(stamp time.Time) {
+	if s.StartedAt.IsZero() {
+		s.StartedAt = stamp
+	}
+	if s.UpdatedAt.IsZero() || stamp.After(s.UpdatedAt) {
+		s.UpdatedAt = stamp
+	}
+}
+
 func (s Session) Turns() int {
 	return s.Messages + s.ToolCalls
 }

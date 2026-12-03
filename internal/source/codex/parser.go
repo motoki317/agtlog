@@ -161,12 +161,7 @@ func (a *summaryAccumulator) ingest(line []byte, offset int64) {
 		return
 	}
 	if timestamp, parseErr := time.Parse(time.RFC3339Nano, envelope.Timestamp); parseErr == nil {
-		if a.session.StartedAt.IsZero() {
-			a.session.StartedAt = timestamp
-		}
-		if a.session.UpdatedAt.IsZero() || timestamp.After(a.session.UpdatedAt) {
-			a.session.UpdatedAt = timestamp
-		}
+		a.session.ObserveTimestamp(timestamp)
 	}
 	if envelope.Type == "token_usage_record" {
 		var record struct {

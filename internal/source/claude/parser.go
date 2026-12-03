@@ -1437,12 +1437,7 @@ func (a *fileAccumulator) ingest(line []byte) {
 		return
 	}
 	if timestamp, parseErr := time.Parse(time.RFC3339Nano, envelope.Timestamp); parseErr == nil {
-		if session.StartedAt.IsZero() {
-			session.StartedAt = timestamp
-		}
-		if session.UpdatedAt.IsZero() || timestamp.After(session.UpdatedAt) {
-			session.UpdatedAt = timestamp
-		}
+		session.ObserveTimestamp(timestamp)
 	}
 	hasUsage := bytes.Contains(line, []byte(`"usage"`))
 	if envelope.Type != "user" && envelope.Type != "ai-title" && envelope.Type != "assistant" &&
