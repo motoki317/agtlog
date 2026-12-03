@@ -10,11 +10,11 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/motoki317/agtlog/internal/agents"
 	"github.com/motoki317/agtlog/internal/model"
 )
 
 const (
-	listAgentWidth     = 6
 	listProjectWidth   = 8
 	listProjectCap     = 18
 	listTitleWidth     = 20
@@ -27,6 +27,14 @@ const (
 	listCostWidth      = 7
 	listCursorWidth    = 2
 )
+
+var listAgentWidth = func() int {
+	width := 6
+	for _, definition := range agents.All() {
+		width = max(width, ansi.StringWidth(string(definition.Kind)))
+	}
+	return width
+}()
 
 type listColumnKind int
 
@@ -64,14 +72,14 @@ type sessionPresentation struct {
 	cost          model.Cost
 	subagentCount int
 	turns         int
-	model         string
+	model         modelLabel
 }
 
 func newSessionPresentation(session *model.Session) sessionPresentation {
 	cost := session.OwnedCost()
 	return sessionPresentation{
 		cost: cost, subagentCount: subagentCount(session),
-		model: shortModelsWithCost(session, cost), turns: session.TotalTurns(),
+		model: selectedModelLabel(session, cost), turns: session.TotalTurns(),
 	}
 }
 
@@ -235,7 +243,7 @@ func sessionCellWithPresentation(session *model.Session, presentation sessionPre
 	case columnTitle:
 		return model.TerminalLine(session.Title, 160)
 	case columnModel:
-		return model.TerminalLine(presentation.model, 96)
+		return presentation.model.fit(column.width)
 	case columnAge:
 		if column.absoluteTime {
 			return formatDetailTime(session.UpdatedAt, sessionSpansMultipleDates(session))
@@ -268,8 +276,22 @@ func shortModels(session *model.Session) string {
 }
 
 func shortModelsWithCost(session *model.Session, cost model.Cost) string {
+	label := selectedModelLabel(session, cost)
+	return label.name + label.markers
+}
+
+type modelLabel struct {
+	name, markers string
+}
+
+func (label modelLabel) fit(width int) string {
+	name := model.TerminalLine(label.name, 96)
+	return ansi.Truncate(name, max(0, width-ansi.StringWidth(label.markers)), "…") + label.markers
+}
+
+func selectedModelLabel(session *model.Session, cost model.Cost) modelLabel {
 	if len(session.Models) == 0 {
-		return "—"
+		return modelLabel{name: "—"}
 	}
 	selected := session.Models[0]
 	if len(session.ModelCosts) > 0 {
@@ -289,17 +311,17 @@ func shortModelsWithCost(session *model.Session, cost model.Cost) string {
 			}
 		}
 	}
-	name := shortModelName(selected)
+	label := modelLabel{name: shortModelName(selected)}
 	if len(session.Models) > 1 {
-		name += fmt.Sprintf(" +%d", len(session.Models)-1)
+		label.markers = fmt.Sprintf(" +%d", len(session.Models)-1)
 	}
 	for _, missing := range cost.MissingPricingModels {
 		if missing == selected || len(session.Models) == 1 {
-			name += "!"
+			label.markers += "!"
 			break
 		}
 	}
-	return name
+	return label
 }
 
 func shortModelName(name string) string {
@@ -537,7 +559,15 @@ func (m Model) sessionsPanel(height int) string {
 		plain := fitPlain("No sessions found.", innerWidth, false)
 		content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
 		if len(m.sessions) == 0 && rowCapacity > 1 {
-			plain := fitPlain("Check ~/.claude, ~/.codex, or configured agent roots; press ? for keys.", innerWidth, false)
+			if rowCapacity > 2 {
+				var homes []string
+				for _, definition := range agents.All() {
+					homes = append(homes, "~/"+definition.DefaultHome)
+				}
+				plain := fitPlain("Default homes: "+strings.Join(homes, ", ")+".", innerWidth, false)
+				content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
+			}
+			plain := fitPlain("Add homes with --<agent>-dir or AGTLOG_<AGENT>_DIRS. Press ? for keys.", innerWidth, false)
 			content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
 		}
 	}
@@ -546,7 +576,7 @@ func (m Model) sessionsPanel(height int) string {
 		content = append(content, panelLine{plain: plain, styled: m.styles.row.Render(plain)})
 	}
 	title := "Sessions"
-	if m.filter.Value() != "" || m.agent != agentAll {
+	if m.filter.Value() != "" || m.agent != "" {
 		title += " · filtered"
 	}
 	hint := ""
@@ -626,12 +656,7 @@ func renderSessionPanelLine(session *model.Session, now time.Time, columns []lis
 func styleSessionCell(cell string, session *model.Session, presentation sessionPresentation, column listColumn, styles styles) string {
 	switch column.kind {
 	case columnAgent:
-		switch session.Agent {
-		case model.AgentClaude:
-			return styles.claude.Render(cell)
-		case model.AgentCodex:
-			return styles.codex.Render(cell)
-		}
+		return styles.agentStyle(session.Agent).Render(cell)
 	case columnAge, columnTurns:
 		return styles.muted.Render(cell)
 	case columnSubagents:
@@ -677,12 +702,8 @@ func (m Model) listSummary() string {
 	if m.sortState.active {
 		state += " · sort:" + sortColumnLabel(m.sortState.kind) + sortArrow(m.sortState)
 	}
-	if m.agent != agentAll {
-		label := "claude"
-		if m.agent == agentCodex {
-			label = "codex"
-		}
-		state += " · agent:" + label
+	if m.agent != "" {
+		state += " · agent:" + string(m.agent)
 	}
 	if m.status != "" {
 		state += " · " + m.status

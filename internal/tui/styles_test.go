@@ -10,6 +10,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/motoki317/agtlog/internal/agents"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/muesli/termenv"
 )
@@ -103,8 +104,20 @@ func TestBuiltInThemesDefineSemanticPalettes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if theme.Claude != test.claude || theme.Codex != test.codex || theme.Warning != test.warning || theme.Background != test.background {
+			if theme.AgentColors[model.AgentClaude] != test.claude || theme.AgentColors[model.AgentCodex] != test.codex || theme.Warning != test.warning || theme.Background != test.background {
 				t.Fatalf("ResolveTheme(%q) = %#v", test.name, theme)
+			}
+			definitions := agents.All()
+			if len(theme.AgentColors) != len(definitions) {
+				t.Fatalf("%s agent colors differ from table: %v", test.name, theme.AgentColors)
+			}
+			seen := make(map[string]bool)
+			for _, definition := range definitions {
+				color := theme.AgentColors[definition.Kind]
+				if color == "" || seen[color] {
+					t.Fatalf("%s lacks a distinct color for %s", test.name, definition.Kind)
+				}
+				seen[color] = true
 			}
 			if theme.DiffAdd != test.diffAdd || theme.DiffRemove != test.diffRemove {
 				t.Fatalf("ResolveTheme(%q) diff colors = %q/%q, want %q/%q", test.name, theme.DiffAdd, theme.DiffRemove, test.diffAdd, test.diffRemove)

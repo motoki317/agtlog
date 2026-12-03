@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -843,6 +844,82 @@ func TestFollowerKeepsNonMirroredClaudeRefreshIncremental(t *testing.T) {
 	}
 }
 
+func TestFollowerKeepsLiveRowAfterStaleMirrorSnapshot(t *testing.T) {
+	for _, agent := range []model.AgentKind{model.AgentClaude, model.AgentCodex} {
+		t.Run(string(agent), func(t *testing.T) {
+			roots := []string{t.TempDir(), t.TempDir()}
+			mirror := filepath.Join(roots[0], "mirror.jsonl")
+			copyPath := filepath.Join(roots[1], "mirror.jsonl")
+			live := filepath.Join(roots[0], "live.jsonl")
+			const contents = "{}\n"
+			adapter := &mirroredFollowSource{
+				agent: agent, roots: roots, parses: make(map[string]int),
+				sessions: make(map[string]*model.Session),
+			}
+			for _, path := range []string{mirror, copyPath} {
+				if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				adapter.set(&model.Session{Agent: agent, Path: path, ID: "mirror", SourceSize: int64(len(contents))})
+			}
+			registry := NewRegistry([]Source{adapter}, Options{Workers: 1})
+			if sessions, err := registry.Discover(t.Context()); err != nil || len(sessions) != 1 {
+				t.Fatalf("initial mirror discovery = %v, %v, want one session", sessions, err)
+			}
+			follower, err := registry.Follow(t.Context(), WatchOptions{Debounce: time.Hour, RescanInterval: time.Hour})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer follower.Close()
+
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			scanned, release := make(chan struct{}), make(chan struct{})
+			manual := registry.WithDiscoveryProgress(func(completed, total int) {
+				if total > 0 && completed == total {
+					close(scanned)
+					select {
+					case <-release:
+					case <-ctx.Done():
+					}
+				}
+			})
+			refreshErr := make(chan error, 1)
+			go func() {
+				_, err := manual.Discover(ctx)
+				refreshErr <- err
+			}()
+			select {
+			case <-scanned:
+			case <-ctx.Done():
+				t.Fatal("manual refresh did not finish scanning")
+			}
+
+			adapter.set(&model.Session{Agent: agent, Path: live, ID: "live"})
+			if err := os.WriteFile(live, []byte(contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			follower.watcher.events <- Change{Paths: []string{live}}
+			if update := nextFollowerUpdate(t, follower); !sessionPathSet(update.Sessions)[live] {
+				t.Fatalf("follow did not deliver the new live row: %+v", update)
+			}
+
+			close(release)
+			if err := <-refreshErr; err != nil {
+				t.Fatal(err)
+			}
+			if registry.followMirrors.current.Load().visiblePaths[live] {
+				t.Fatal("manual refresh unexpectedly included the live row")
+			}
+			follower.watcher.events <- Change{Paths: []string{mirror}}
+			update := nextFollowerUpdate(t, follower)
+			if len(update.Sessions) == 0 || slices.Contains(update.RemovedPaths, live) {
+				t.Fatalf("mirror rebuild = %+v, want an update without removing the live row", update)
+			}
+		})
+	}
+}
+
 func TestFollowerIndexIgnoresConsumerEditsToDeliveredSessions(t *testing.T) {
 	firstRoot := filepath.Join(t.TempDir(), "a-home")
 	secondRoot := filepath.Join(t.TempDir(), "z-home")
@@ -889,6 +966,7 @@ func TestFollowerIndexIgnoresConsumerEditsToDeliveredSessions(t *testing.T) {
 		t.Fatalf("incremental update = %#v, want the solo session only", incremental.Sessions)
 	}
 	incremental.Sessions[0].Title = "consumer edit"
+	incremental.Sessions[0].Path = filepath.Join(firstRoot, "consumer.jsonl")
 
 	follower.watcher.events <- Change{Paths: []string{secondMirror}}
 	snapshot := nextFollowerUpdate(t, follower)
@@ -990,6 +1068,213 @@ func TestFollowerDropsResumableCheckpointWhenPathIsRemoved(t *testing.T) {
 	_ = nextFollowerUpdate(t, follower)
 	if input, _ := adapter.lastInput(); input != nil {
 		t.Fatalf("recreated path received stale checkpoint %#v", input)
+	}
+}
+
+type preparedRefreshSource struct {
+	*indexedFollowSource
+	targets  map[string]string
+	batches  int
+	observed []int
+}
+
+func (s *preparedRefreshSource) PrepareDiscoveryContext(ctx context.Context) (context.Context, error) {
+	if ctx.Value(s) != nil {
+		return ctx, nil
+	}
+	s.batches++
+	return context.WithValue(ctx, s, s.batches), nil
+}
+
+func (s *preparedRefreshSource) observe(ctx context.Context) {
+	batch, _ := ctx.Value(s).(int)
+	s.observed = append(s.observed, batch)
+}
+
+func (s *preparedRefreshSource) AffectedPathContext(ctx context.Context, path string) (string, error) {
+	s.observe(ctx)
+	if target := s.targets[path]; target != "" {
+		return target, nil
+	}
+	return path, nil
+}
+
+func (s *preparedRefreshSource) FingerprintContext(ctx context.Context, _ string) (string, error) {
+	s.observe(ctx)
+	return "unchanged", nil
+}
+
+func (s *preparedRefreshSource) ParseContext(ctx context.Context, path string) (*model.Session, error) {
+	s.observe(ctx)
+	return s.indexedFollowSource.ParseContext(ctx, path)
+}
+
+func (s *preparedRefreshSource) Discover(ctx context.Context) ([]string, error) {
+	s.observe(ctx)
+	return s.indexedFollowSource.Discover(ctx)
+}
+
+func TestFollowerSharesOnePreparedContextPerBatch(t *testing.T) {
+	root := t.TempDir()
+	parentPath, childPath := filepath.Join(root, "parent.jsonl"), filepath.Join(root, "child.jsonl")
+	removedPath, copyPath := filepath.Join(root, "removed.jsonl"), filepath.Join(root, "copy.jsonl")
+	parent := model.Session{Agent: model.AgentCodex, ID: "parent", Path: parentPath}
+	child := model.Session{Agent: model.AgentCodex, ID: "child", Path: childPath}
+	adapter := &preparedRefreshSource{
+		indexedFollowSource: &indexedFollowSource{
+			root: root, parses: make(map[string]int),
+			sessions: map[string]*model.Session{
+				parentPath:  &parent,
+				childPath:   &child,
+				removedPath: {Agent: model.AgentCodex, ID: "removed", Path: removedPath},
+			},
+		},
+	}
+	registry := NewRegistry([]Source{adapter}, Options{Workers: 1})
+	follower, err := registry.Follow(t.Context(), WatchOptions{Debounce: time.Hour, RescanInterval: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer follower.Close()
+
+	follower.watcher.events <- Change{Paths: []string{parentPath}}
+	initial := nextFollowerUpdate(t, follower)
+	if paths := sessionPathSet(initial.Sessions); !paths[parentPath] || !paths[childPath] || !paths[removedPath] {
+		t.Fatalf("initial paths = %v, want parent and unclaimed child plus the row to remove", paths)
+	}
+	if adapter.batches != 1 || slices.ContainsFunc(adapter.observed, func(batch int) bool { return batch != 1 }) {
+		t.Fatalf("initial discovery and refresh used contexts %v across %d preparations", adapter.observed, adapter.batches)
+	}
+	adapter.observed = nil
+
+	child.ParentID = parent.ID
+	adapter.set(&model.Session{Agent: model.AgentCodex, ID: parent.ID, Path: parentPath, Subagents: []*model.Session{&child}})
+	adapter.remove(removedPath)
+	adapter.targets = map[string]string{childPath: parentPath, copyPath: parentPath}
+	follower.watcher.events <- Change{Paths: []string{parentPath, copyPath}, RemovedPaths: []string{removedPath}}
+	update := nextFollowerUpdate(t, follower)
+	if !slices.Contains(update.RemovedPaths, childPath) || !slices.Contains(update.RemovedPaths, removedPath) {
+		t.Fatalf("batch removals = %v, want both claimed child and removed transcript", update.RemovedPaths)
+	}
+	// Removal mapping, both change mappings, fingerprint/parse/fingerprint,
+	// claimed-child mapping, and the top-level removal check.
+	want := []int{2, 2, 2, 2, 2, 2, 2, 2}
+	if adapter.batches != 2 || !slices.Equal(adapter.observed, want) {
+		t.Fatalf("batch contexts = %v across %d preparations, want %v across 2", adapter.observed, adapter.batches, want)
+	}
+}
+
+type claimingFollowSource struct {
+	*indexedFollowSource
+	parent, child string
+	claimed       atomic.Bool
+}
+
+func (s *claimingFollowSource) Agent() model.AgentKind { return model.AgentAgy }
+
+func (s *claimingFollowSource) AffectedPathContext(_ context.Context, path string) (string, error) {
+	if path == s.child && s.claimed.Load() {
+		return s.parent, nil
+	}
+	return path, nil
+}
+
+func (s *claimingFollowSource) Discover(ctx context.Context) ([]string, error) {
+	paths, err := s.indexedFollowSource.Discover(ctx)
+	if s.claimed.Load() {
+		paths = slices.DeleteFunc(paths, func(path string) bool { return path == s.child })
+	}
+	return paths, err
+}
+
+func TestFollowerRemovesClaimedChildFromSnapshot(t *testing.T) {
+	for _, name := range []string{"codex-index", "manual-refresh-with-codex-index", "mirror-index"} {
+		t.Run(name, func(t *testing.T) {
+			mirrored := name == "mirror-index"
+			manual := name == "manual-refresh-with-codex-index"
+			codexRoot, agyRoot := t.TempDir(), t.TempDir()
+			codexPath := filepath.Join(codexRoot, "codex.jsonl")
+			parentPath, childPath := filepath.Join(agyRoot, "parent.jsonl"), filepath.Join(agyRoot, "child.jsonl")
+			mirrorPath := filepath.Join(agyRoot, "mirror.jsonl")
+			for _, path := range []string{codexPath, parentPath, childPath, mirrorPath} {
+				if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			parent := model.Session{ID: "parent", Agent: model.AgentAgy, Path: parentPath, Cost: model.Cost{USD: 1}}
+			child := model.Session{ID: "child", Agent: model.AgentAgy, Path: childPath, Cost: model.Cost{USD: 2}}
+			agy := &claimingFollowSource{
+				indexedFollowSource: &indexedFollowSource{
+					root: agyRoot, sessions: map[string]*model.Session{parentPath: &parent, childPath: &child},
+					parses: make(map[string]int),
+				},
+				parent: parentPath, child: childPath,
+			}
+			adapters := []Source{agy}
+			if mirrored {
+				copy := child
+				copy.Path = mirrorPath
+				agy.set(&copy)
+			} else {
+				adapters = append(adapters, &indexedFollowSource{
+					root: codexRoot, parses: make(map[string]int),
+					sessions: map[string]*model.Session{
+						codexPath: {ID: "codex", Agent: model.AgentCodex, Path: codexPath},
+					},
+				})
+			}
+			registry := NewRegistry(adapters, Options{Workers: 1})
+			follower, err := registry.Follow(t.Context(), WatchOptions{Debounce: 10 * time.Millisecond, RescanInterval: time.Hour})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer follower.Close()
+
+			var initial []*model.Session
+			if mirrored {
+				initial, err = registry.Discover(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				appendFollowLog(t, codexPath)
+				initial = nextFollowerUpdate(t, follower).Sessions
+			}
+			initialPaths := sessionPathSet(initial)
+			if !initialPaths[parentPath] || !initialPaths[childPath] || initialPaths[mirrorPath] || initialPaths[codexPath] == mirrored {
+				t.Fatalf("initial top-level paths = %v", initialPaths)
+			}
+
+			attachedParent, attachedChild := parent, child
+			attachedChild.ParentID = parent.ID
+			attachedParent.Subagents = []*model.Session{&attachedChild}
+			agy.set(&attachedParent)
+			agy.claimed.Store(true)
+			wantDiscoveries := 1
+			wantRemovals := []string{childPath}
+			if manual {
+				current, err := registry.Discover(t.Context())
+				if err != nil || sessionPathSet(current)[childPath] {
+					t.Fatalf("manual discovery left the claimed child top-level: %v, %v", current, err)
+				}
+				wantDiscoveries++
+			}
+
+			appendFollowLog(t, parentPath)
+			update := nextFollowerUpdate(t, follower)
+			paths := sessionPathSet(update.Sessions)
+			if paths[childPath] || paths[mirrorPath] != mirrored || paths[codexPath] == mirrored || !slices.Equal(update.RemovedPaths, wantRemovals) {
+				t.Fatalf("top-level paths = %v, removals = %v, want removals %v", paths, update.RemovedPaths, wantRemovals)
+			}
+			got := sessionWithID(update.Sessions, parent.ID)
+			if got == nil || len(got.Subagents) != 1 || got.Subagents[0].Path != childPath || got.TotalCost().USD != 3 {
+				t.Fatalf("parent = %+v, want nested child and total cost 3", got)
+			}
+			if discovers, _ := agy.counts(childPath); discovers != wantDiscoveries {
+				t.Fatalf("agy discoveries = %d, want %d", discovers, wantDiscoveries)
+			}
+		})
 	}
 }
 

@@ -1,0 +1,207 @@
+{
+  "schema_version": 2,
+  "command": "show",
+  "session": {
+    "ref": "freehand:relay-origin",
+    "agent": "freehand",
+    "project": "project-forge",
+    "cwd": "/home/user/project-forge",
+    "title": "Check the relay",
+    "git_branch": "",
+    "models": [
+      "gpt-6.1-sol"
+    ],
+    "started_at": "2026-08-05T01:24:00Z",
+    "updated_at": "2026-08-05T01:24:05Z",
+    "messages": 2,
+    "turns": 3,
+    "subagents": 0,
+    "has_error": false,
+    "tokens": {
+      "uncached_input": 16,
+      "output": 12,
+      "cache_write": 4,
+      "cache_read": 20,
+      "total": 52
+    },
+    "cost": {
+      "usd": 0.088,
+      "complete": true,
+      "estimated": false,
+      "missing_pricing": []
+    },
+    "path": "testdata/corpus/freehand/sessions/relay-origin/log/journal.jsonl"
+  },
+  "subagent_refs": [],
+  "totals": {
+    "turns": {
+      "self": 3,
+      "descendants": 0,
+      "total": 3
+    },
+    "tokens": {
+      "self": {
+        "uncached_input": 16,
+        "output": 12,
+        "cache_write": 4,
+        "cache_read": 20,
+        "total": 52
+      },
+      "descendants": {
+        "uncached_input": 0,
+        "output": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "total": 0
+      },
+      "total": {
+        "uncached_input": 16,
+        "output": 12,
+        "cache_write": 4,
+        "cache_read": 20,
+        "total": 52
+      }
+    },
+    "cost": {
+      "self": {
+        "usd": 0.088,
+        "complete": true,
+        "estimated": false,
+        "missing_pricing": []
+      },
+      "descendants": {
+        "usd": 0,
+        "complete": true,
+        "estimated": false,
+        "missing_pricing": []
+      },
+      "total": {
+        "usd": 0.088,
+        "complete": true,
+        "estimated": false,
+        "missing_pricing": []
+      }
+    }
+  },
+  "events": [
+    {
+      "index": 0,
+      "timestamp": "2026-08-05T01:24:00Z",
+      "kind": "user",
+      "text": "Check the lunar relay.",
+      "model": "",
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/freehand/sessions/relay-origin/log/journal.jsonl",
+        "offset": 0,
+        "length": 121
+      }
+    },
+    {
+      "index": 1,
+      "timestamp": "2026-08-05T01:24:01Z",
+      "kind": "usage",
+      "text": "Model call",
+      "model": "gpt-6.1-sol",
+      "usage": {
+        "uncached_input": 16,
+        "output": 12,
+        "cache_write": 4,
+        "cache_read": 20,
+        "flow": 32,
+        "context": 40
+      },
+      "cost": {
+        "usd": 0.088,
+        "complete": true,
+        "estimated": false
+      },
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/freehand/sessions/relay-origin/log/journal.jsonl",
+        "offset": 122,
+        "length": 203
+      }
+    },
+    {
+      "index": 2,
+      "timestamp": "2026-08-05T01:24:02Z",
+      "kind": "tool-call",
+      "text": "bash(cat relay-status.txt)",
+      "model": "",
+      "tool": {
+        "name": "bash",
+        "call_id": "326",
+        "summary": "Exit 0",
+        "input": "cat relay-status.txt",
+        "diff": "",
+        "output": "Relay online\n",
+        "duration_ms": 200
+      },
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/freehand/sessions/relay-origin/log/journal.jsonl",
+        "offset": 326,
+        "length": 107
+      }
+    },
+    {
+      "index": 3,
+      "timestamp": "2026-08-05T01:24:03Z",
+      "kind": "tool-result",
+      "text": "Exit 0",
+      "model": "",
+      "tool": {
+        "name": "bash",
+        "call_id": "326",
+        "summary": "",
+        "input": "",
+        "diff": "",
+        "output": "",
+        "duration_ms": 200
+      },
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/freehand/sessions/relay-origin/log/journal.jsonl",
+        "offset": 434,
+        "length": 158
+      }
+    },
+    {
+      "index": 4,
+      "timestamp": "2026-08-05T01:24:04Z",
+      "kind": "assistant-text",
+      "text": "The relay is active.",
+      "model": "",
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/freehand/sessions/relay-origin/log/journal.jsonl",
+        "offset": 593,
+        "length": 75
+      }
+    },
+    {
+      "index": 5,
+      "timestamp": "2026-08-05T01:24:05Z",
+      "kind": "system",
+      "text": "Context edit by user\nItems: 5 → 3\nContext tokens: 40 → 24 (estimated)",
+      "model": "",
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/freehand/sessions/relay-origin/log/journal.jsonl",
+        "offset": 669,
+        "length": 148
+      }
+    }
+  ],
+  "page": {
+    "offset": 0,
+    "limit": 0,
+    "returned": 6,
+    "total": 6,
+    "has_more": false,
+    "next_offset": 6,
+    "complete": true
+  },
+  "warnings": []
+}

@@ -1285,9 +1285,9 @@ func TestSubagentsTabListsAllDescendantsInPreOrder(t *testing.T) {
 		prefix string
 		cells  []string
 	}{
-		{prefix: "│› claude Scout ridge", cells: []string{"opus-4.8", "~$1.75"}},
-		{prefix: "│  claude └─ Map cavern", cells: []string{"sonnet-4-7", "~$0.75"}},
-		{prefix: "│  codex     └─ Verify cavern", cells: []string{"gpt-5.6", "~$0.25"}},
+		{prefix: "│› claude   Scout ridge", cells: []string{"opus-4.8", "~$1.75"}},
+		{prefix: "│  claude   └─ Map cavern", cells: []string{"sonnet-4-7", "~$0.75"}},
+		{prefix: "│  codex       └─ Verify cavern", cells: []string{"gpt-5.6", "~$0.25"}},
 	}
 	position := 0
 	for _, want := range wants {
@@ -1393,7 +1393,7 @@ func TestSubagentRowsRenderSortedTreeGuides(t *testing.T) {
 	}
 	columns := []listColumn{{kind: columnTitle, width: 40}}
 	for index, want := range wants {
-		row := subagentRow(flattened[index], time.Time{}, columns, "", 0, "")
+		row := subagentRow(flattened[index], time.Time{}, columns, modelLabel{}, 0, "")
 		if got := strings.TrimRight(row, " "); got != want {
 			t.Errorf("row %d title = %q, want %q", index, got, want)
 		}
@@ -1732,7 +1732,7 @@ func TestSubagentsRowAppliesCellStylesAfterFitting(t *testing.T) {
 	styled := detail.styleLine(detail.rendered[detail.renderedStarts[index]].text, line, false, true)
 
 	for name, want := range map[string]string{
-		"agent": styleSet.codex.Render("codex"),
+		"agent": styleSet.agentStyle(model.AgentCodex).Render("codex"),
 		"turns": styleSet.muted.Render("   14"),
 		"cost":  styleSet.estimated.Render(formatCost(selected.TotalCost())),
 	} {
@@ -1775,7 +1775,7 @@ func TestSubagentColumnsDropAgeThenTurns(t *testing.T) {
 		width      int
 		age, turns bool
 	}{
-		{60, true, true}, {59, false, true}, {55, false, true}, {54, false, false},
+		{62, true, true}, {61, false, true}, {57, false, true}, {56, false, false},
 	} {
 		columns := subagentColumns(test.width, false)
 		if columnVisible(columnAge, columns) != test.age || columnVisible(columnTurns, columns) != test.turns {
@@ -1792,8 +1792,8 @@ func TestSubagentColumnsAllocateRemainingWidthToTitle(t *testing.T) {
 	var titles []string
 	for _, column := range columns {
 		titles = append(titles, column.title)
-		if column.kind == columnTitle && column.width != 46 {
-			t.Errorf("TITLE width = %d, want 46", column.width)
+		if column.kind == columnTitle && column.width != 44 {
+			t.Errorf("TITLE width = %d, want 44", column.width)
 		}
 	}
 	if want := []string{"AGENT", "TITLE", "MODEL", "TURNS", "COST", "AGE"}; !slices.Equal(titles, want) {
@@ -1865,13 +1865,13 @@ func TestSubagentColumnsStayAlignedAtNarrowWidths(t *testing.T) {
 	}{
 		{width: 21, want: []listColumn{
 			{kind: columnAgent, title: "AGENT", width: listAgentWidth},
-			{kind: columnTitle, title: "TITLE", width: 6},
+			{kind: columnTitle, title: "TITLE", width: 4},
 			{kind: columnCost, title: "COST", width: listCostWidth, right: true},
 		}},
 		{width: 33, want: []listColumn{
 			{kind: columnAgent, title: "AGENT", width: listAgentWidth},
 			{kind: columnTitle, title: "TITLE", width: 4},
-			{kind: columnModel, title: "MODEL", width: listModelWidth},
+			{kind: columnModel, title: "MODEL", width: 11},
 			{kind: columnCost, title: "COST", width: listCostWidth, right: true},
 		}},
 	}
@@ -1882,7 +1882,7 @@ func TestSubagentColumnsStayAlignedAtNarrowWidths(t *testing.T) {
 				t.Fatalf("columns = %#v, want %#v", columns, test.want)
 			}
 			header := subagentHeader(columns, sortState{}, listColumnKind(-1), newStyles()).plain
-			row := subagentRow(item, time.Time{}, columns, "gpt-5.6", 0, "~$0.75")
+			row := subagentRow(item, time.Time{}, columns, modelLabel{name: "gpt-5.6"}, 0, "~$0.75")
 			if got := ansi.StringWidth(header); got != test.width {
 				t.Errorf("header width = %d, want %d: %q", got, test.width, header)
 			}
@@ -1987,7 +1987,7 @@ func TestDeepSubagentRowKeepsAgentIdentity(t *testing.T) {
 	titleStart := columns[0].width + 1
 	depthElevenRow := subagentRow(
 		items[11],
-		time.Time{}, columns, "gpt-5.6", 0, "~$0.75",
+		time.Time{}, columns, modelLabel{name: "gpt-5.6"}, 0, "~$0.75",
 	)
 	depthElevenTitle := ansi.Cut(depthElevenRow, titleStart, titleStart+columns[1].width)
 	if wantPrefix := strings.Repeat(" ", 30) + "└─ "; !strings.HasPrefix(depthElevenTitle, wantPrefix) {
@@ -1996,7 +1996,7 @@ func TestDeepSubagentRowKeepsAgentIdentity(t *testing.T) {
 	for index, wantPrefix := range []string{"…├─ ", "…└─ "} {
 		row := subagentRow(
 			items[12+index],
-			time.Time{}, columns, "gpt-5.6", 0, "~$0.75",
+			time.Time{}, columns, modelLabel{name: "gpt-5.6"}, 0, "~$0.75",
 		)
 		agentCell := ansi.Cut(row, 0, columns[0].width)
 		if got := strings.TrimSpace(agentCell); got != "codex" {
@@ -2018,7 +2018,7 @@ func TestAssistantLineColorsOnlyTheAgentLabel(t *testing.T) {
 	plain := "  codex: ordinary prose"
 
 	got := detail.styleLine(plain, detailLine{label: "codex:", role: detailAssistant, agent: model.AgentCodex}, false, true)
-	want := styleSet.row.Render("  ") + styleSet.codex.Render("codex:") + styleSet.row.Render(" ordinary prose")
+	want := styleSet.row.Render("  ") + styleSet.agentStyle(model.AgentCodex).Render("codex:") + styleSet.row.Render(" ordinary prose")
 	if got != want {
 		t.Fatalf("assistant line styling = %q, want only the label agent-colored as %q", got, want)
 	}

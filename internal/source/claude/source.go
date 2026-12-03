@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/motoki317/agtlog/internal/model"
+	sourceinternal "github.com/motoki317/agtlog/internal/source/internal"
 )
 
 type Source struct {
@@ -22,8 +23,10 @@ type Source struct {
 }
 
 func NewSource(parser Parser, roots []string) Source {
-	return Source{parser: parser, roots: normalizeRoots(roots)}
+	return Source{parser: parser, roots: sourceinternal.NormalizeRoots(roots, nil)}
 }
+
+const DefaultHome = ".claude"
 
 func Roots(home, configDir string, extra []string) []string {
 	var roots []string
@@ -32,13 +35,13 @@ func Roots(home, configDir string, extra []string) []string {
 	} else {
 		roots = []string{
 			filepath.Join(home, ".config", "claude", "projects"),
-			filepath.Join(home, ".claude", "projects"),
+			filepath.Join(home, DefaultHome, "projects"),
 		}
 	}
 	for _, dir := range extra {
 		roots = append(roots, filepath.Join(dir, "projects"))
 	}
-	return normalizeRoots(roots)
+	return sourceinternal.NormalizeRoots(roots, nil)
 }
 
 func (s Source) Agent() model.AgentKind {
@@ -87,28 +90,6 @@ func (s Source) Discover(ctx context.Context) ([]string, error) {
 	}
 	sort.Strings(paths)
 	return paths, nil
-}
-
-// normalizeRoots resolves symlinks because filepath.WalkDir does not descend
-// into a root that is a symlink.
-func normalizeRoots(roots []string) []string {
-	seen := make(map[string]bool)
-	normalized := make([]string, 0, len(roots))
-	for _, root := range roots {
-		root = filepath.Clean(root)
-		if canonical, err := filepath.EvalSymlinks(root); err == nil {
-			root = canonical
-		}
-		key := root
-		if absolute, err := filepath.Abs(root); err == nil {
-			key = absolute
-		}
-		if !seen[key] {
-			seen[key] = true
-			normalized = append(normalized, root)
-		}
-	}
-	return normalized
 }
 
 func (s Source) Parse(path string) (*model.Session, error) {

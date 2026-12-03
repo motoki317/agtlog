@@ -59,3 +59,6 @@ links to the later record, and the later record names what it replaces.
 | 2026-11-15 | [Codex token usage records](./20261115-codex-token-usage-records.md) | Bill Codex rollouts from their own token_usage_record lines and keep token_count for older rollouts |
 | 2026-11-15 | [Claude part checkpoints](./20261115-claude-part-checkpoints.md) | Store resumable parse state in each Claude part and resume a grown transcript after its last validated complete line |
 | 2026-11-18 | [Typed Claude slash commands](./20261118-claude-slash-commands.md) | Show the typed name and arguments once when Claude logs a command as a wrapper, with or without a plain copy |
+| 2026-12-03 | [Antigravity CLI adapter](./20261203-agy-adapter.md) | Read each agy conversation's full transcript, nest subagents by sidecar claims, and take titles from plain files only |
+| 2026-12-03 | [FreeHand adapter](./20261203-freehand-adapter.md) | Read only FreeHand's append-only journal, show context edits as events, and give each forked request to its earliest session |
+| 2026-12-03 | [Fallback pricing](./20261203-fallback-pricing.md) | Add built-in and user rates beneath LiteLLM for unpriced models, and resolve agy Gemini names to a family rate |

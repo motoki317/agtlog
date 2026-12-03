@@ -106,8 +106,8 @@ func (d *detailState) overviewLines() []detailLine {
 		session := item.s
 		totalCost := session.TotalCost()
 		cost := formatCost(totalCost)
-		modelName := model.TerminalLine(shortModelsWithCost(session, totalCost), 96)
-		lines = append(lines, detailLine{text: subagentRow(item, d.now, columns, modelName, session.TotalTurns(), cost), nowrap: true, key: sessionIdentity(session), subagent: true, subagentSession: session, subagentCost: cost, role: detailRow, agent: session.Agent})
+		label := selectedModelLabel(session, totalCost)
+		lines = append(lines, detailLine{text: subagentRow(item, d.now, columns, label, session.TotalTurns(), cost), nowrap: true, key: sessionIdentity(session), subagent: true, subagentSession: session, subagentCost: cost, role: detailRow, agent: session.Agent})
 	}
 	return lines
 }
@@ -448,7 +448,7 @@ func subagentHeader(columns []listColumn, state sortState, focus listColumnKind,
 	}
 }
 
-func subagentRow(item flattenedSubagent, now time.Time, columns []listColumn, modelName string, turns int, cost string) string {
+func subagentRow(item flattenedSubagent, now time.Time, columns []listColumn, label modelLabel, turns int, cost string) string {
 	session := item.s
 	cells := make([]string, len(columns))
 	for index, column := range columns {
@@ -459,7 +459,7 @@ func subagentRow(item flattenedSubagent, now time.Time, columns []listColumn, mo
 		case columnTitle:
 			value = subagentTitleCell(item, column.width)
 		case columnModel:
-			value = modelName
+			value = label.fit(column.width)
 		case columnTurns:
 			value = compactCount(int64(turns), column.width)
 		case columnCost:
@@ -548,7 +548,7 @@ func (d *detailState) styleSubagentLine(line string, detail detailLine) string {
 	}
 	agent := model.TerminalLine(string(session.Agent), 32)
 	if start := strings.Index(line, agent); start >= 0 {
-		cells = append(cells, styleCell{start: start, end: start + len(agent), style: d.agentStyle(session.Agent)})
+		cells = append(cells, styleCell{start: start, end: start + len(agent), style: d.styles.agentStyle(session.Agent)})
 	}
 	if start := strings.LastIndex(line, cost); start >= 0 {
 		style := d.styles.row

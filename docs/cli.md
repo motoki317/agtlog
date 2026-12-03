@@ -1,7 +1,7 @@
 # Machine-readable CLI
 
-agtlog exposes local Claude Code and Codex sessions through `list`, `show`, and `search`. Without
-one of these verbs, `agtlog` starts the terminal UI.
+agtlog exposes local Claude Code, Codex, Antigravity CLI (`agy`), and FreeHand sessions through
+`list`, `show`, and `search`. Without one of these verbs, `agtlog` starts the terminal UI.
 
 `agtlog <verb> --help` lists the flags of each verb with their defaults.
 
@@ -12,8 +12,15 @@ as fields.
 
 ## Compatibility
 
-Every JSON document contains `schema_version`. This document defines version 1. Consumers must
+Every JSON document contains `schema_version`. This document defines version 2. Consumers must
 ignore unknown fields and reject a schema version that they do not support.
+
+Version 2 changed these fields from version 1:
+
+- `agent` gained the values `agy` and `freehand`.
+- `has_error` also covers agy and FreeHand logs.
+- `estimated` also covers agy models that agtlog prices at the rate of a base Gemini model.
+- `complete` counts a rate from the built-in or user fallback table as a price.
 
 A change to the meaning, scope, unit, required status, or nullability of a field, or to a closed
 enum, requires a new schema version. A new optional field does not. Every enum whose complete value
@@ -21,7 +28,8 @@ list this document gives is closed.
 
 Every field that this document does not mark `optional` is present, also when its value is zero,
 `false`, an empty string, or an empty array. Timestamps use RFC 3339 with an explicit offset and
-keep the offset from the source log. A missing source timestamp is `0001-01-01T00:00:00Z`.
+keep the offset from the source log. A missing source timestamp is `0001-01-01T00:00:00Z`. A
+FreeHand journal logs Unix times, which have no offset, so every FreeHand timestamp is in UTC.
 
 ## Common syntax
 
@@ -38,22 +46,32 @@ text and `agtlog: unexpected argument "list"` to stderr and exits 1.
 Flags can appear before or after the `show` selector or the `search` pattern. `--` ends flag
 parsing, and every later token is an operand, for example `agtlog search --limit 5 -- -pattern`.
 
-agtlog reads Claude logs from `projects` below the home that `CLAUDE_CONFIG_DIR` names. If that
-variable is unset, it reads `~/.config/claude/projects` and `~/.claude/projects`. It reads Codex
-logs from `sessions` below `CODEX_HOME`, or from `~/.codex/sessions` if that variable is unset. A
-missing directory among these yields no sessions and no error.
+agtlog reads each agent's logs from a directory below each of its homes:
 
-Each `--claude-dir` or `--codex-dir` value adds an agent home, and agtlog appends `projects` or
-`sessions` to it. An added home never replaces the homes above. To read only chosen homes, set
-`CLAUDE_CONFIG_DIR` and `CODEX_HOME` to them.
+| Agent | Default home | Variable that replaces it | Log directory | Added homes |
+| --- | --- | --- | --- | --- |
+| `claude` | `~/.config/claude` and `~/.claude` | `CLAUDE_CONFIG_DIR` | `projects` | `--claude-dir`, `AGTLOG_CLAUDE_DIRS` |
+| `codex` | `~/.codex` | `CODEX_HOME` | `sessions` | `--codex-dir`, `AGTLOG_CODEX_DIRS` |
+| `agy` | `~/.gemini/antigravity-cli` | none | `brain` | `--agy-dir`, `AGTLOG_AGY_DIRS` |
+| `freehand` | `~/.freehand` | `FREEHAND_HOME` | `sessions` | `--freehand-dir`, `AGTLOG_FREEHAND_DIRS` |
 
-If a verb has no `--claude-dir`, the `AGTLOG_CLAUDE_DIRS` list supplies the added Claude homes, with
-the separator that `PATH` uses. `AGTLOG_CODEX_DIRS` works the same way for `--codex-dir`. If an
-added home is missing or is not a directory, the command fails with `usage`. `--agent` skips this
-check and discovery for the other agent.
+A missing log directory below a default home, or below a home that a variable names, yields no
+sessions and no error.
+
+Each `--<agent>-dir` value adds an agent home. An added home never replaces the default home or the
+home that the variable names. To read only chosen homes, set that variable to them. agy has no such
+variable, so agtlog always reads its default home.
+
+If a command passes no `--<agent>-dir` flag for an agent, the `AGTLOG_<AGENT>_DIRS` list supplies
+that agent's added homes, with the separator that `PATH` uses. If an added home is missing or is not
+a directory, the command fails with `usage`. `--agent` skips this check and discovery for the other
+agents.
 
 Subcommands never start a background price refresh, so `--offline` only states the default.
-Combining `--offline` with `--refresh-prices` is a usage error.
+Combining `--offline` with `--refresh-prices` is a usage error. If the fallback price file
+`$XDG_CONFIG_HOME/agtlog/fallback-pricing.json` (`~/.config/agtlog/fallback-pricing.json` when
+`XDG_CONFIG_HOME` is unset) exists but cannot be read or is invalid, every command fails with
+`usage` and names the file.
 
 ## Paging
 
@@ -74,11 +92,14 @@ A canonical ref identifies one node in a session graph:
 <agent>:<root-id>#<subagent-path>
 ```
 
-`<root-id>` is the session ID of the top-level session. `<subagent-path>` has one or more segments
-separated by `/`:
+`<root-id>` is the session ID of the top-level session. An agy session ID is the conversation ID,
+the name of its directory below `brain`. A FreeHand session ID is the name of its directory below
+`sessions`. `<subagent-path>` has one or more segments separated by `/`:
 
 - A Codex descendant uses its logged agent path without the leading `/root/`.
 - A Claude subagent uses its logged `agentId`, after the path of its parent subagent, if any.
+- An agy subagent uses its conversation ID, after the path of its parent subagent, if any, as in
+  `agy:<root-id>#<child-id>/<grandchild-id>`. FreeHand sessions have no subagents.
 - A Claude Code Workflow run becomes a **group node** at `<run-id>`, the logged `runId`. The agents
   of the run are its children at `<run-id>/<agent-id>`.
 
@@ -86,10 +107,11 @@ A group node has no log file and no events of its own. No JSON field marks it: i
 log path of its parent plus `#<run-id>`, and `show` returns no events for it.
 
 Every response uses canonical refs. A Codex descendant ref stays the same when a later record
-supplies the thread ID. If two Codex siblings log the same agent path, only one keeps that path,
-and the other uses its thread ID after the path of its parent. Which sibling keeps the path can
-change when the parent log announces another spawn on that path. This contract promises no
-stability for a Claude descendant ref.
+supplies the thread ID. If two Codex siblings log the same agent path, only one keeps that path, and
+the other uses its thread ID after the path of its parent. Which sibling keeps the path can change
+when the parent log announces another spawn on that path. This contract promises no stability for a
+Claude descendant ref. An agy descendant ref changes when a sidecar moves the child to another
+parent, or when the parent's transcript disappears and the child becomes top-level.
 
 The root ID and each path segment are opaque strings from the source log. agtlog percent-encodes
 each one as a URL path segment. A `#`, `/`, or control character from a log therefore cannot change
@@ -99,7 +121,8 @@ A selector can be one of these:
 
 - a canonical ref
 - the absolute path of a log file
-- an ID: a top-level session ID, a Claude `agentId`, a Workflow `runId`, or a Codex thread ID
+- an ID: a top-level session ID, a Claude `agentId`, a Workflow `runId`, a Codex thread ID, or the
+  conversation ID of an agy subagent
 - a unique prefix of such an ID with at least six characters
 
 An exact match wins over a prefix match. A selector shorter than six characters that matches
@@ -116,7 +139,7 @@ canonical-ref order, each with `ref`, `agent`, `project`, `title`, and `updated_
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `ref` | string | Canonical ref. |
-| `agent` | `claude` or `codex` | Source agent. |
+| `agent` | `claude`, `codex`, `agy`, or `freehand` | Source agent. |
 | `project` | string | Basename of the working directory. |
 | `cwd` | string | Working directory from the log. |
 | `title` | string | Session title. |
@@ -127,15 +150,24 @@ canonical-ref order, each with `ref`, `agent`, `project`, `title`, and `updated_
 | `messages` | integer | Messages of this node, without descendants. |
 | `turns` | integer, optional | User messages, agent messages, and tool calls of this node and all descendants, including Workflow children. |
 | `subagents` | integer | Recursive count of agent transcripts. Workflow group nodes do not count. |
-| `has_error` | boolean | `true` when this node logged an API error. Only Claude logs set it. |
+| `has_error` | boolean | `true` when this node logged an API error: a Claude assistant record with an API error, an agy `ERROR_MESSAGE` step, or a FreeHand error (see below). Codex logs never set it. |
 | `tokens` | token totals | Recursive owned token totals. |
 | `cost` | cost totals | Recursive owned API-equivalent cost. |
 | `path` | string | Log file of this node. A Workflow group, or a Codex child stored in its parent's log, has `<parent log>#<suffix>` instead. That value is not a file, and no selector matches it. |
 
+A FreeHand node has an error when its journal logs a `turn_end` or `finish` line with status
+`error`, or a `transcript_revert`, `image_strip`, or `reasoning_strip` line. FreeHand writes the
+last three after it recovers from a rejected request, so a session that finished normally can still
+have `has_error`. An agy tool step with status `ERROR` is a failed tool call, not an API error, and
+does not set `has_error`.
+
 Owned totals leave out each request that another session owns. When several sessions log the same
 request, the session with the earliest `started_at` owns it. Equal start times go to the lexically
 smallest session ID. [Cross-session cost deduplication](ADR/20260724-cross-session-cost-dedup.md)
-defines when two log entries are the same request.
+defines when two log entries are the same request. A FreeHand fork starts with a copy of its
+parent's journal, so two byte-identical `model_call` lines are the same request, as the
+[FreeHand adapter](ADR/20261203-freehand-adapter.md) records. agy requests never match across
+sessions.
 
 agtlog assigns owners across all discovered sessions before the `list` filters run. A filtered list
 therefore leaves out each request whose owner is outside the filter. The rows of an unfiltered
@@ -158,8 +190,8 @@ Cost totals have these required fields:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `usd` | number | API-equivalent cost in US dollars. |
-| `complete` | boolean | `false` when a logged model has no published rate. |
-| `estimated` | boolean | `true` when a Codex model has no published rate of its own and agtlog applied the rate of a [stand-in model](ADR/20260719-cost-model.md). |
+| `complete` | boolean | `false` when a logged model has no rate in LiteLLM or in the [fallback tables](ADR/20261203-fallback-pricing.md). |
+| `estimated` | boolean | `true` when a Codex or agy model has no published rate of its own and agtlog applied the rate of a [stand-in model](ADR/20260719-cost-model.md). For agy, the stand-in is the base Gemini model, as [fallback pricing](ADR/20261203-fallback-pricing.md) describes. |
 | `missing_pricing` | string array | Unpriced model names in lexical order. |
 
 ## `list`
@@ -168,7 +200,7 @@ Cost totals have these required fields:
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "list",
   "sessions": [],
   "page": {
@@ -274,7 +306,7 @@ not mean an unbounded request. Combining `--no-events` with `--raw` is a usage e
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "show",
   "raw_record": {
     "index": 12,
@@ -300,7 +332,7 @@ with Unicode simple case folding. `--regex` reads the pattern as RE2, also case-
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "search",
   "hits": [
     {
@@ -403,7 +435,7 @@ Errors go to stderr as JSON, also with `--format text`:
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "error": {
     "code": "not_found",
     "message": "no session matches the selector"
@@ -413,7 +445,7 @@ Errors go to stderr as JSON, also with `--format text`:
 
 | Error code | Exit | Meaning |
 | --- | --- | --- |
-| `usage` | 2 | Invalid syntax, flags, values, or flag combinations, a missing added home, or a selector shorter than six characters that matches nothing exactly. |
+| `usage` | 2 | Invalid syntax, flags, values, or flag combinations, a missing added home, an unreadable or invalid fallback price file, or a selector shorter than six characters that matches nothing exactly. |
 | `not_found` | 3 | No session matches the selector, or no event exists at the `--raw` index. |
 | `ambiguous_ref` | 3 | More than one session matches the selector. |
 | `unreadable_session` | 1 | agtlog could not read a selected log or a required session graph. |

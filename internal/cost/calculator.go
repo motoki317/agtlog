@@ -41,40 +41,57 @@ func NewCalculator(table Table) Calculator {
 	return Calculator{table: table}
 }
 
-type sessionPricer struct {
-	calculate  func(usage model.Usage, tiered bool) model.Cost
-	breakdown  func(usage model.Usage, tiered bool) model.CostBreakdown
-	hasPricing func(model.Usage) bool
-}
+type requestPricer func(usage model.Usage, tiered bool) (model.Cost, model.CostBreakdown, bool)
 
 func (c Calculator) ApplySession(session *model.Session) {
-	applySession(session, sessionPricer{
-		calculate:  c.calculate,
-		breakdown:  c.breakdown,
-		hasPricing: c.HasPricing,
+	applySession(session, func(usage model.Usage, tiered bool) (model.Cost, model.CostBreakdown, bool) {
+		calculated := c.calculate(usage, tiered)
+		if !c.HasPricing(usage) {
+			return calculated, model.CostBreakdown{}, false
+		}
+		return calculated, c.breakdown(usage, tiered), true
 	})
 }
 
 func (c Calculator) ApplySessionCodex(session *model.Session, defaultModel string) {
-	applySession(session, sessionPricer{
-		calculate: func(usage model.Usage, tiered bool) model.Cost {
-			return c.calculateCodex(usage, defaultModel, tiered)
-		},
-		breakdown: func(usage model.Usage, tiered bool) model.CostBreakdown {
-			return c.breakdownCodex(usage, defaultModel, tiered)
-		},
-		hasPricing: func(usage model.Usage) bool {
-			return c.HasCodexPricing(usage, defaultModel)
-		},
+	resolve := func(name string) (string, bool, bool) {
+		return c.table.ResolveCodex(name, defaultModel)
+	}
+	applySession(session, func(usage model.Usage, tiered bool) (model.Cost, model.CostBreakdown, bool) {
+		return c.priceWithResolver(usage, tiered, true, resolve)
 	})
 }
 
-func applySession(session *model.Session, pricer sessionPricer) {
+// ApplySessionAgy rebuilds prices from the request ledger and keeps the logged
+// model names, including their thinking levels, in the session.
+func (c Calculator) ApplySessionAgy(session *model.Session) {
+	applySession(session, c.priceAgyRequest)
+}
+
+func (c Calculator) PriceAgyRequest(usage model.Usage) (model.Cost, model.CostBreakdown, bool) {
+	return c.priceAgyRequest(usage, true)
+}
+
+func (c Calculator) priceAgyRequest(usage model.Usage, tiered bool) (model.Cost, model.CostBreakdown, bool) {
+	return c.priceWithResolver(usage, tiered, false, c.table.ResolveAgy)
+}
+
+func (c Calculator) priceWithResolver(usage model.Usage, tiered, estimateMissing bool, resolve func(string) (string, bool, bool)) (model.Cost, model.CostBreakdown, bool) {
+	pricingModel, exact, ok := resolve(usage.Model)
+	if !ok {
+		return model.Cost{Estimated: estimateMissing, MissingPricingModels: []string{usage.Model}}, model.CostBreakdown{}, false
+	}
+	calculated := c.calculateResolved(usage, pricingModel, exact, tiered)
+	usage.Model = pricingModel
+	return calculated, c.breakdown(usage, tiered), true
+}
+
+func applySession(session *model.Session, price requestPricer) {
 	if session == nil {
 		return
 	}
 	for _, subagent := range session.Subagents {
-		applySession(subagent, pricer)
+		applySession(subagent, price)
 	}
 
 	session.Cost = model.Cost{}
@@ -85,18 +102,18 @@ func applySession(session *model.Session, pricer sessionPricer) {
 		// A negative offset marks an aggregate ledger entry. It sums many requests,
 		// so its size says nothing about the prompt size that selects a tier.
 		tiered := request.Offset >= 0
-		calculated := pricer.calculate(request.Usage, tiered)
+		calculated, breakdown, priced := price(request.Usage, tiered)
 		request.USD = calculated.USD
 		if session.ModelCosts == nil {
 			session.ModelCosts = make(map[string]float64)
 		}
 		session.ModelCosts[request.Usage.Model] += calculated.USD
-		if pricer.hasPricing(request.Usage) {
+		if priced {
 			if session.ModelCostBreakdowns == nil {
 				session.ModelCostBreakdowns = make(map[string]model.CostBreakdown)
 			}
 			current := session.ModelCostBreakdowns[request.Usage.Model]
-			session.ModelCostBreakdowns[request.Usage.Model] = current.Add(pricer.breakdown(request.Usage, tiered))
+			session.ModelCostBreakdowns[request.Usage.Model] = current.Add(breakdown)
 		}
 		session.Cost.USD += calculated.USD
 		session.Cost.Estimated = session.Cost.Estimated || calculated.Estimated
@@ -124,14 +141,14 @@ func applySession(session *model.Session, pricer sessionPricer) {
 }
 
 func (c Calculator) CalculateCodex(usage model.Usage, defaultModel string) model.Cost {
-	return c.calculateCodex(usage, defaultModel, true)
-}
-
-func (c Calculator) calculateCodex(usage model.Usage, defaultModel string, tiered bool) model.Cost {
 	pricingModel, exact, ok := c.table.ResolveCodex(usage.Model, defaultModel)
 	if !ok {
 		return model.Cost{Estimated: true, MissingPricingModels: []string{usage.Model}}
 	}
+	return c.calculateResolved(usage, pricingModel, exact, true)
+}
+
+func (c Calculator) calculateResolved(usage model.Usage, pricingModel string, exact, tiered bool) model.Cost {
 	mapped := usage
 	mapped.Model = pricingModel
 	calculated := c.calculate(mapped, tiered)
@@ -143,17 +160,13 @@ func (c Calculator) calculateCodex(usage model.Usage, defaultModel string, tiere
 }
 
 func (c Calculator) BreakdownCodex(usage model.Usage, defaultModel string) model.CostBreakdown {
-	return c.breakdownCodex(usage, defaultModel, true)
-}
-
-func (c Calculator) breakdownCodex(usage model.Usage, defaultModel string, tiered bool) model.CostBreakdown {
 	pricingModel, _, ok := c.table.ResolveCodex(usage.Model, defaultModel)
 	if !ok {
 		return model.CostBreakdown{}
 	}
 	mapped := usage
 	mapped.Model = pricingModel
-	return c.breakdown(mapped, tiered)
+	return c.breakdown(mapped, true)
 }
 
 func (c Calculator) HasCodexPricing(usage model.Usage, defaultModel string) bool {

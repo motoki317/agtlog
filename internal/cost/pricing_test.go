@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/motoki317/agtlog/internal/model"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -22,28 +24,139 @@ func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) 
 }
 
 func TestEmbeddedTableContainsSupportedModels(t *testing.T) {
-	table, err := EmbeddedTable()
+	table, err := EmbeddedTable(nil)
 	if err != nil {
-		t.Fatalf("EmbeddedTable() error = %v", err)
+		t.Fatalf("EmbeddedTable(nil) error = %v", err)
 	}
 
 	models := []string{
 		"claude-opus-4-8", "claude-opus-5-5", "claude-fable-5", "claude-fable-5-1", "claude-sonnet-5", "claude-sonnet-5-5",
 		"claude-haiku-5-5", "gpt-5.6", "gpt-5.6-sol", "gpt-6-astra",
+		"gemini/gemini-4-hydrogen",
 		// The Codex parser prices a model without its own entry as gpt-5.
 		"gpt-5",
 	}
 	for _, name := range models {
 		if _, ok := table[name]; !ok {
-			t.Errorf("EmbeddedTable() missing %q", name)
+			t.Errorf("EmbeddedTable(nil) missing %q", name)
 		}
 	}
 }
 
-func TestEmbeddedTableDecodesHaiku100KTier(t *testing.T) {
-	table, err := EmbeddedTable()
+func TestPricingTableGeminiFallback(t *testing.T) {
+	table, err := pricingTable([]byte(`{}`), nil)
 	if err != nil {
-		t.Fatalf("EmbeddedTable() error = %v", err)
+		t.Fatal(err)
+	}
+	var metadata map[string]struct {
+		Provider string `json:"litellm_provider"`
+		Mode     string `json:"mode"`
+	}
+	if err := json.Unmarshal(embeddedFallbackPricing, &metadata); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		key     string
+		pricing Pricing
+		cost    float64
+	}{
+		{"gemini/gemini-4-carbon", Pricing{Input: 4e-6, Output: 20e-6, CacheRead: new(2e-7)}, 24.20},
+		{"gemini/gemini-4-argon", Pricing{Input: 4e-6, Output: 20e-6, CacheRead: new(2e-7)}, 24.20},
+		{"gemini/gemini-4-neon", Pricing{Input: 3e-6, Output: 15e-6, CacheRead: new(1.5e-7)}, 18.15},
+		{"gemini/gemini-4-hydrogen", Pricing{Input: 1.5e-6, Output: 7.5e-6, CacheRead: new(7.5e-8)}, 9.075},
+	} {
+		t.Run(test.key, func(t *testing.T) {
+			if entry := metadata[test.key]; entry.Provider != "gemini" || entry.Mode != "chat" {
+				t.Fatalf("LiteLLM metadata = %+v, want provider gemini and mode chat", entry)
+			}
+			if got, ok := table[test.key]; !ok || !reflect.DeepEqual(got, test.pricing) {
+				t.Fatalf("pricing = %+v, present = %v, want %+v", got, ok, test.pricing)
+			}
+			got := NewCalculator(table).Calculate(model.Usage{
+				Model: test.key, InputTokens: 1_000_000, OutputTokens: 1_000_000, CacheReadTokens: 1_000_000,
+			})
+			if math.Abs(got.USD-test.cost) > 1e-9 || got.Estimated || len(got.MissingPricingModels) != 0 {
+				t.Fatalf("cost = %+v, want %v with exact pricing", got, test.cost)
+			}
+		})
+	}
+}
+
+func TestPricingTablePrefersLiteLLMOverGeminiFallback(t *testing.T) {
+	table, err := pricingTable([]byte(`{"gemini/gemini-4-hydrogen":{"input_cost_per_token":0}}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := table["gemini/gemini-4-hydrogen"]; !ok || !reflect.DeepEqual(got, Pricing{}) {
+		t.Fatalf("LiteLLM pricing = %+v, present = %v, want zero rate with no fallback fields", got, ok)
+	}
+}
+
+func TestUserPricingJoinsFallbackLayer(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fallback-pricing.json")
+	userFile := `{
+		"gemini/gemini-4-hydrogen":{"input_cost_per_token":0.125,"output_cost_per_token":0},
+		"gemini/gemini-4-carbon":{"input_cost_per_token":0.25,"output_cost_per_token":0},
+		"orchard-model":{"input_cost_per_token":0.5,"output_cost_per_token":0}
+	}`
+	if err := os.WriteFile(path, []byte(userFile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	userPricing, err := ReadUserPricing(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := pricingTable([]byte(`{"gemini/gemini-4-carbon":{"input_cost_per_token":0}}`), userPricing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range (Table{
+		"gemini/gemini-4-hydrogen": {Input: 0.125},
+		"gemini/gemini-4-carbon":   {},
+		"orchard-model":            {Input: 0.5},
+	}) {
+		if got, ok := table[name]; !ok || !reflect.DeepEqual(got, want) {
+			t.Errorf("pricing for %s = %+v, present = %v, want %+v", name, got, ok, want)
+		}
+	}
+	if _, ok := table["gemini/gemini-4-neon"]; !ok {
+		t.Fatal("user pricing removed an unrelated built-in fallback")
+	}
+}
+
+func TestReadUserPricingRejectsInvalidOrUnreadableFiles(t *testing.T) {
+	for _, test := range []struct {
+		name, payload string
+	}{
+		{"malformed JSON", `{"orchard-model":`},
+		{"invalid rate", `{"orchard-model":{"input_cost_per_token":1},"bad-rate":{"output_cost_per_token":null}}`},
+		{"no token prices", `{}`},
+		{"misspelled output", `{"orchard-model":{"input_cost_per_token":1,"output_cost_per_tokens":2}}`},
+		{"missing input", `{"orchard-model":{"output_cost_per_token":2}}`},
+		{"metadata-only entry", `{"orchard-model":{"input_cost_per_token":1,"output_cost_per_token":0},"other":{"mode":"chat"}}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "fallback-pricing.json")
+			if err := os.WriteFile(path, []byte(test.payload), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if table, err := ReadUserPricing(path); table != nil || err == nil || !strings.Contains(err.Error(), path) {
+				t.Fatalf("ReadUserPricing() = %v, %v, want error naming %s", table, err, path)
+			}
+		})
+	}
+	t.Run("directory", func(t *testing.T) {
+		path := t.TempDir()
+		if table, err := ReadUserPricing(path); table != nil || err == nil || !strings.Contains(err.Error(), path) {
+			t.Fatalf("ReadUserPricing() = %v, %v, want read error naming %s", table, err, path)
+		}
+	})
+}
+
+func TestEmbeddedTableDecodesHaiku100KTier(t *testing.T) {
+	table, err := EmbeddedTable(nil)
+	if err != nil {
+		t.Fatalf("EmbeddedTable(nil) error = %v", err)
 	}
 
 	want := []PriceTier{{Threshold: 100_000, Input: 5e-7, Output: new(2.5e-6), CacheWrite: new(6.25e-7), CacheRead: new(5e-8)}}
@@ -53,8 +166,9 @@ func TestEmbeddedTableDecodesHaiku100KTier(t *testing.T) {
 }
 
 // The calculator ignores LiteLLM's _above_1hr keys because each equals twice
-// the input rate with the same suffix. A snapshot that breaks the equality needs
-// the calculator to read them instead.
+// the input rate with the same suffix, within 0.1%: some databricks/ entries
+// carry rounding noise. A snapshot that breaks this needs the calculator to read
+// them instead.
 func TestEmbeddedOneHourCacheWriteRatesAreTwiceInput(t *testing.T) {
 	var entries map[string]map[string]any
 	if err := json.Unmarshal(embeddedPricing, &entries); err != nil {
@@ -69,7 +183,7 @@ func TestEmbeddedOneHourCacheWriteRatesAreTwiceInput(t *testing.T) {
 			inputKey := "input_cost_per_token" + suffix
 			rate, isRate := value.(float64)
 			input, hasInput := fields[inputKey].(float64)
-			if !isRate || !hasInput || math.Abs(rate-2*input) > 1e-9*rate {
+			if !isRate || !hasInput || math.Abs(rate-2*input) > 1e-3*rate {
 				t.Errorf("%s: %s = %v, want 2 × %s (%v)", model, key, value, inputKey, fields[inputKey])
 			}
 		}
@@ -88,12 +202,15 @@ func TestRuntimePricingTableAcceptsEmbeddedSnapshot(t *testing.T) {
 
 func TestRuntimeTableOverlaysCachedModels(t *testing.T) {
 	cacheDir := t.TempDir()
-	cache := `{"claude-opus-4-8":{"input_cost_per_token":42}}`
+	cache := `{"claude-opus-4-8":{"input_cost_per_token":42},"gemini/gemini-4-hydrogen":{"input_cost_per_token":0}}`
 	if err := os.WriteFile(filepath.Join(cacheDir, "pricing.json"), []byte(cache), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	table, err := RuntimeTable(cacheDir, true)
+	table, err := RuntimeTable(cacheDir, true, Table{
+		"gemini/gemini-4-hydrogen": {Input: 0.125},
+		"orchard-model":            {Input: 0.25},
+	})
 	if err != nil {
 		t.Fatalf("RuntimeTable() error = %v", err)
 	}
@@ -103,15 +220,28 @@ func TestRuntimeTableOverlaysCachedModels(t *testing.T) {
 	if _, ok := table["gpt-5.6"]; !ok {
 		t.Fatal("embedded-only gpt-5.6 pricing was removed by overlay")
 	}
+	if _, ok := table["gemini/gemini-4-neon"]; !ok {
+		t.Fatal("cached overlay removed Gemini 4 Neon pricing")
+	}
+	if got, ok := table["gemini/gemini-4-hydrogen"]; !ok || !reflect.DeepEqual(got, Pricing{}) {
+		t.Fatalf("cached pricing = %+v, present = %v, want zero rate with no fallback fields", got, ok)
+	}
+	if got := table["orchard-model"].Input; got != 0.25 {
+		t.Fatalf("user pricing = %v, want 0.25", got)
+	}
 }
 
 func TestRefreshTableOverlaysFetchedModelsAndStoresPayload(t *testing.T) {
 	cacheDir := t.TempDir()
-	payload := []byte(`{"runtime-model":{"input_cost_per_token":7}}`)
+	payload := []byte(`{"runtime-model":{"input_cost_per_token":7},"gemini/gemini-4-carbon":{"input_cost_per_token":0.125}}`)
 
 	table, err := refreshTable(runtimePricingOptions{
 		ctx:      context.Background(),
 		cacheDir: cacheDir,
+		userPricing: Table{
+			"gemini/gemini-4-carbon": {Input: 0.25},
+			"orchard-model":          {Input: 0.5},
+		},
 		fetch: func(context.Context) ([]byte, error) {
 			return payload, nil
 		},
@@ -125,6 +255,15 @@ func TestRefreshTableOverlaysFetchedModelsAndStoresPayload(t *testing.T) {
 	if _, ok := table["gpt-5.6"]; !ok {
 		t.Fatal("embedded-only gpt-5.6 pricing was removed by overlay")
 	}
+	if _, ok := table["gemini/gemini-4-neon"]; !ok {
+		t.Fatal("fetched overlay removed Gemini 4 Neon pricing")
+	}
+	if got := table["gemini/gemini-4-carbon"]; !reflect.DeepEqual(got, Pricing{Input: 0.125}) {
+		t.Fatalf("fetched pricing = %+v, want input rate 0.125 with no fallback fields", got)
+	}
+	if got := table["orchard-model"].Input; got != 0.5 {
+		t.Fatalf("user pricing = %v, want 0.5", got)
+	}
 	cached, err := os.ReadFile(filepath.Join(cacheDir, pricingCacheName))
 	if err != nil {
 		t.Fatalf("read refreshed cache: %v", err)
@@ -135,7 +274,7 @@ func TestRefreshTableOverlaysFetchedModelsAndStoresPayload(t *testing.T) {
 }
 
 func TestRefreshTableRejectsEmptyCacheDirectory(t *testing.T) {
-	if _, err := RefreshTable(context.Background(), ""); err == nil {
+	if _, err := RefreshTable(context.Background(), "", nil); err == nil {
 		t.Fatal("RefreshTable() error = nil, want empty cache directory error")
 	}
 }
@@ -343,7 +482,7 @@ func TestPricingCacheRefreshDecision(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "pricing.json")
+			path := filepath.Join(t.TempDir(), pricingCacheName)
 			if !test.missing {
 				if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
 					t.Fatal(err)
@@ -362,27 +501,29 @@ func TestPricingCacheRefreshDecision(t *testing.T) {
 
 func TestRuntimeTableRefreshScheduling(t *testing.T) {
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	const cacheData = `{"cached-model":{"input_cost_per_token":1}}`
 	tests := []struct {
 		name      string
 		cacheAge  time.Duration
-		cacheFile bool
+		cacheFile string
 		wantFetch int
 	}{
-		{name: "fresh", cacheAge: time.Hour, cacheFile: true, wantFetch: 0},
-		{name: "old", cacheAge: 25 * time.Hour, cacheFile: true, wantFetch: 1},
+		{name: "fresh", cacheAge: time.Hour, cacheFile: pricingCacheName, wantFetch: 0},
+		{name: "old", cacheAge: 25 * time.Hour, cacheFile: pricingCacheName, wantFetch: 1},
 		{name: "missing", wantFetch: 1},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			cacheDir := t.TempDir()
-			cachePath := filepath.Join(cacheDir, "pricing.json")
-			if test.cacheFile {
-				if err := os.WriteFile(cachePath, []byte(`{"cached-model":{"input_cost_per_token":1}}`), 0o600); err != nil {
+			cachePath := filepath.Join(cacheDir, pricingCacheName)
+			if test.cacheFile != "" {
+				path := filepath.Join(cacheDir, test.cacheFile)
+				if err := os.WriteFile(path, []byte(cacheData), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				modified := now.Add(-test.cacheAge)
-				if err := os.Chtimes(cachePath, modified, modified); err != nil {
+				if err := os.Chtimes(path, modified, modified); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -412,10 +553,11 @@ func TestRuntimeTableRefreshScheduling(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read refreshed cache: %v", err)
 			}
-			parsed, err := pricingTable(cached)
+			parsed, err := runtimePricingTable(cached)
 			if err != nil || parsed["runtime-model"].Input != 7 {
 				t.Fatalf("refreshed cache = %#v, %v", parsed, err)
 			}
+
 		})
 	}
 }
@@ -517,7 +659,7 @@ func TestPricingTableRejectsInvalidTiers(t *testing.T) {
 			if _, err := runtimePricingTable(payload); err == nil {
 				t.Fatal("runtimePricingTable() error = nil, want the invalid tier rejected")
 			}
-			table, err := pricingTable(payload)
+			table, err := pricingTable(payload, nil)
 			if err != nil {
 				t.Fatalf("pricingTable() error = %v", err)
 			}
@@ -529,7 +671,7 @@ func TestPricingTableRejectsInvalidTiers(t *testing.T) {
 }
 
 func TestRuntimeTableRejectsUnpricedCachedEntries(t *testing.T) {
-	embedded, err := EmbeddedTable()
+	embedded, err := EmbeddedTable(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -549,7 +691,7 @@ func TestRuntimeTableRejectsUnpricedCachedEntries(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(cacheDir, pricingCacheName), []byte(test.payload), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			table, err := RuntimeTable(cacheDir, true)
+			table, err := RuntimeTable(cacheDir, true, nil)
 			if err != nil {
 				t.Fatalf("RuntimeTable() error = %v", err)
 			}
@@ -560,14 +702,14 @@ func TestRuntimeTableRejectsUnpricedCachedEntries(t *testing.T) {
 	}
 }
 
-func TestReadPricingCacheSupportsParseableXDGFiles(t *testing.T) {
+func TestReadPricingFileSupportsParseableXDGFiles(t *testing.T) {
 	t.Run("regular", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), pricingCacheName)
 		if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := readPricingCache(path); err != nil {
-			t.Fatalf("readPricingCache() error = %v", err)
+		if _, err := readPricingFile(path); err != nil {
+			t.Fatalf("readPricingFile() error = %v", err)
 		}
 	})
 	t.Run("oversized", func(t *testing.T) {
@@ -583,8 +725,8 @@ func TestReadPricingCacheSupportsParseableXDGFiles(t *testing.T) {
 		if err := file.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := readPricingCache(path); err == nil {
-			t.Fatal("readPricingCache() accepted oversized cache")
+		if _, err := readPricingFile(path); err == nil {
+			t.Fatal("readPricingFile() accepted oversized cache")
 		}
 	})
 	t.Run("symlink", func(t *testing.T) {
@@ -597,8 +739,8 @@ func TestReadPricingCacheSupportsParseableXDGFiles(t *testing.T) {
 		if err := os.Symlink(target, path); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := readPricingCache(path); err != nil {
-			t.Fatalf("readPricingCache() error = %v", err)
+		if _, err := readPricingFile(path); err != nil {
+			t.Fatalf("readPricingFile() error = %v", err)
 		}
 	})
 	t.Run("directory", func(t *testing.T) {
@@ -606,8 +748,8 @@ func TestReadPricingCacheSupportsParseableXDGFiles(t *testing.T) {
 		if err := os.Mkdir(path, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := readPricingCache(path); err == nil {
-			t.Fatal("readPricingCache() accepted directory")
+		if _, err := readPricingFile(path); err == nil {
+			t.Fatal("readPricingFile() accepted directory")
 		}
 	})
 	t.Run("world writable", func(t *testing.T) {
@@ -622,7 +764,7 @@ func TestReadPricingCacheSupportsParseableXDGFiles(t *testing.T) {
 		if err := os.Chmod(path, 0o666); err != nil {
 			t.Fatal(err)
 		}
-		table, err := RuntimeTable(cacheDir, true)
+		table, err := RuntimeTable(cacheDir, true, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -700,11 +842,23 @@ func TestFetchPricingRejectsNonSuccessStatus(t *testing.T) {
 }
 
 func TestTableResolveUsesProviderQualifiedModel(t *testing.T) {
-	table := Table{"anthropic.model-a": {Input: 1}}
-
-	key, pricing, ok := table.Resolve("model-a")
-	if !ok || key != "anthropic.model-a" || pricing.Input != 1 {
-		t.Fatalf("Resolve() = %q, %#v, %v", key, pricing, ok)
+	table := Table{
+		"anthropic.model-a":        {Input: 1},
+		"gemini/gemini-4-hydrogen": {Input: 2},
+	}
+	for _, test := range []struct {
+		model, key string
+		input      float64
+	}{
+		{"model-a", "anthropic.model-a", 1},
+		{"gemini-4-hydrogen", "gemini/gemini-4-hydrogen", 2},
+	} {
+		t.Run(test.model, func(t *testing.T) {
+			key, pricing, ok := table.Resolve(test.model)
+			if !ok || key != test.key || pricing.Input != test.input {
+				t.Fatalf("Resolve(%q) = %q, %#v, %v, want %q with input rate %v", test.model, key, pricing, ok, test.key, test.input)
+			}
+		})
 	}
 }
 
@@ -726,6 +880,7 @@ func TestCodexResolutionReportsExactness(t *testing.T) {
 		wantExact bool
 	}{
 		{name: "public entry", model: "gpt-5.6", wantKey: "gpt-5.6", wantExact: true},
+		{name: "provider-prefixed log name", model: "openai/gpt-5.6", wantKey: "gpt-5.6", wantExact: true},
 		{name: "own sol entry over base", model: "gpt-5.6-sol", wantKey: "gpt-5.6-sol", wantExact: true},
 		{name: "provider-prefixed entry", model: "gpt-5.5", wantKey: "openai/gpt-5.5", wantExact: true},
 		{name: "codex entry", model: "gpt-5.3-codex", wantKey: "gpt-5.3-codex", wantExact: true},
@@ -741,6 +896,116 @@ func TestCodexResolutionReportsExactness(t *testing.T) {
 			if !ok || key != test.wantKey || exact != test.wantExact {
 				t.Fatalf("ResolveCodex(%q) = %q, exact %t, ok %t; want %q, exact %t, ok true",
 					test.model, key, exact, ok, test.wantKey, test.wantExact)
+			}
+		})
+	}
+}
+
+func TestResolveAgyReportsExactness(t *testing.T) {
+	const hydrogenKey = "gemini/gemini-4-hydrogen"
+	table := Table{
+		hydrogenKey:               {Input: 1},
+		"gemini/gemini-4-neon":    {Input: 2},
+		"openai/gemini-4-neon-xl": {Input: 3},
+		"gemini/gemini-4":         {Input: 4},
+		"gemini/gemini-9":         {Input: 5},
+	}
+	for _, test := range []struct {
+		model, key string
+		exact      bool
+	}{
+		{"gemini-4-hydrogen", hydrogenKey, true},
+		{"gemini-4-hydrogen-minimal", hydrogenKey, true},
+		{"gemini-4-hydrogen-low", hydrogenKey, true},
+		{"gemini-4-hydrogen-medium", hydrogenKey, true},
+		{"gemini-4-hydrogen-high", hydrogenKey, true},
+		{"gemini-4-hydrogen-tiered-high", hydrogenKey, false},
+		{"gemini/gemini-4-hydrogen-tiered-high", hydrogenKey, false},
+		{"gemini-4-hydrogen-ultra", hydrogenKey, false},
+		{"gemini-4-neon-xl-preview-region-high", "openai/gemini-4-neon-xl", false},
+		{"gemini-4-hydro", "", false},
+		{"gemini-4-hydrogenic-high", "", false},
+		{"gemini-4-unknown", "", false},
+		{"gemini-9-unknown", "", false},
+		{"", "", false},
+	} {
+		t.Run(test.model, func(t *testing.T) {
+			key, exact, ok := table.ResolveAgy(test.model)
+			if key != test.key || exact != test.exact || ok != (test.key != "") {
+				t.Fatalf("ResolveAgy(%q) = %q, exact %t, ok %t, want %q, exact %t, ok %t",
+					test.model, key, exact, ok, test.key, test.exact, test.key != "")
+			}
+		})
+	}
+}
+
+func TestLiteLLMPricingWinsAcrossProviderSpellings(t *testing.T) {
+	const modelName = "gemini-4-hydrogen"
+	const qualified = "gemini/" + modelName
+	bareUser := Table{modelName: {Input: 9}}
+	qualifiedUser := Table{qualified: {Input: 9}}
+	qualifiedLiteLLM := []byte(`{"gemini/gemini-4-hydrogen":{"input_cost_per_token":1}}`)
+	bareLiteLLM := []byte(`{"gemini-4-hydrogen":{"input_cost_per_token":1}}`)
+	cached := func(t *testing.T) (Table, error) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, pricingCacheName), qualifiedLiteLLM, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return RuntimeTable(dir, true, bareUser)
+	}
+	refreshed := func(t *testing.T) (Table, error) {
+		return refreshTable(runtimePricingOptions{
+			ctx: t.Context(), cacheDir: t.TempDir(), userPricing: bareUser,
+			fetch: func(context.Context) ([]byte, error) { return qualifiedLiteLLM, nil },
+		})
+	}
+	for _, test := range []struct {
+		name string
+		load func(*testing.T) (Table, error)
+	}{
+		{"embedded qualified", func(*testing.T) (Table, error) { return pricingTable(qualifiedLiteLLM, bareUser) }},
+		{"embedded bare", func(*testing.T) (Table, error) { return pricingTable(bareLiteLLM, qualifiedUser) }},
+		{"cached qualified", cached},
+		{"refreshed qualified", refreshed},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			table, err := test.load(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{modelName, qualified} {
+				if _, price, ok := table.Resolve(name); !ok || price.Input != 1 {
+					t.Errorf("Resolve(%q) = %+v, present %t, want LiteLLM input 1", name, price, ok)
+				}
+			}
+		})
+	}
+}
+
+func TestResolveAgyPrefersUserPricingOverStandIn(t *testing.T) {
+	const full = "gemini-4-hydrogen-tiered-high"
+	const stripped = "gemini-4-hydrogen-tiered"
+	path := filepath.Join(t.TempDir(), "pricing.json")
+	for _, test := range []struct {
+		payload, key string
+	}{
+		{`{"gemini-4-hydrogen-tiered-high":{"input_cost_per_token":0.25,"output_cost_per_token":0},"gemini-4-hydrogen-tiered":{"input_cost_per_token":0.125,"output_cost_per_token":0}}`, full},
+		{`{"gemini-4-hydrogen-tiered":{"input_cost_per_token":0.125,"output_cost_per_token":0}}`, stripped},
+	} {
+		t.Run(test.key, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(test.payload), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			user, err := ReadUserPricing(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			table, err := pricingTable([]byte(`{}`), user)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if key, exact, ok := table.ResolveAgy(full); key != test.key || !exact || !ok {
+				t.Fatalf("ResolveAgy(%q) = %q, exact %t, ok %t, want exact %q", full, key, exact, ok, test.key)
 			}
 		})
 	}

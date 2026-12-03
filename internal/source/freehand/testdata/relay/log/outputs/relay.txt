@@ -1,0 +1,3 @@
+$ cat relay-status.txt
+Relay active
+A second line of telemetry

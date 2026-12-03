@@ -41,7 +41,7 @@ func runList(ctx context.Context, args []string, help io.Writer, factory Registr
 	}
 	registry, err := factory(ctx, options.common.registryOptions())
 	if err != nil {
-		return nil, "", runtimeError("internal", err.Error())
+		return nil, "", err
 	}
 	sessions, diagnostics, err := registry.DiscoverWithDiagnostics(ctx)
 	if err != nil {
@@ -102,16 +102,16 @@ func parseListOptions(args []string, help io.Writer) (listOptions, error) {
 		return listOptions{}, err
 	}
 	if !slices.Contains(listSortFields, options.sort) {
-		return listOptions{}, usageError(fmt.Sprintf("invalid sort %q: use one of %s", options.sort, strings.Join(listSortFields, ", ")))
+		return listOptions{}, UsageError(fmt.Sprintf("invalid sort %q: use one of %s", options.sort, strings.Join(listSortFields, ", ")))
 	}
 	if options.order != "asc" && options.order != "desc" {
-		return listOptions{}, usageError(fmt.Sprintf("invalid order %q: use asc or desc", options.order))
+		return listOptions{}, UsageError(fmt.Sprintf("invalid order %q: use asc or desc", options.order))
 	}
 	if options.limit <= 0 {
-		return listOptions{}, usageError("--limit must be greater than zero")
+		return listOptions{}, UsageError("--limit must be greater than zero")
 	}
 	if options.offset < 0 {
-		return listOptions{}, usageError("--offset must not be negative")
+		return listOptions{}, UsageError("--offset must not be negative")
 	}
 	window, err := parseUpdateWindow(options.since, options.until, time.Now(), time.Local)
 	if err != nil {

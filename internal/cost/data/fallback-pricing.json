@@ -1,0 +1,30 @@
+{
+    "gemini/gemini-4-argon": {
+        "litellm_provider": "gemini",
+        "mode": "chat",
+        "input_cost_per_token": 4e-6,
+        "output_cost_per_token": 20e-6,
+        "cache_read_input_token_cost": 2e-7
+    },
+    "gemini/gemini-4-carbon": {
+        "litellm_provider": "gemini",
+        "mode": "chat",
+        "input_cost_per_token": 4e-6,
+        "output_cost_per_token": 20e-6,
+        "cache_read_input_token_cost": 2e-7
+    },
+    "gemini/gemini-4-hydrogen": {
+        "litellm_provider": "gemini",
+        "mode": "chat",
+        "input_cost_per_token": 1.5e-6,
+        "output_cost_per_token": 7.5e-6,
+        "cache_read_input_token_cost": 7.5e-8
+    },
+    "gemini/gemini-4-neon": {
+        "litellm_provider": "gemini",
+        "mode": "chat",
+        "input_cost_per_token": 3e-6,
+        "output_cost_per_token": 15e-6,
+        "cache_read_input_token_cost": 1.5e-7
+    }
+}

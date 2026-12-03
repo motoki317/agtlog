@@ -8,8 +8,10 @@ import (
 type AgentKind string
 
 const (
-	AgentClaude AgentKind = "claude"
-	AgentCodex  AgentKind = "codex"
+	AgentClaude   AgentKind = "claude"
+	AgentCodex    AgentKind = "codex"
+	AgentAgy      AgentKind = "agy"
+	AgentFreeHand AgentKind = "freehand"
 )
 
 type Usage struct {
@@ -314,6 +316,15 @@ type Session struct {
 	Events              []Event
 	Group               bool
 	Subagents           []*Session
+}
+
+func (s *Session) ObserveTimestamp(stamp time.Time) {
+	if s.StartedAt.IsZero() {
+		s.StartedAt = stamp
+	}
+	if s.UpdatedAt.IsZero() || stamp.After(s.UpdatedAt) {
+		s.UpdatedAt = stamp
+	}
 }
 
 func (s Session) Turns() int {

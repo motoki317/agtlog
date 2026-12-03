@@ -1,13 +1,11 @@
 package claude
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -17,10 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/motoki317/agtlog/internal/cli"
 	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/model"
-	"github.com/motoki317/agtlog/internal/source"
 )
 
 func testParser() Parser {
@@ -2047,7 +2043,7 @@ func TestSlashCommandTwins(t *testing.T) {
 	}
 }
 
-func queuedCommandFixtureLines() []string {
+func QueuedCommandFixtureLines() []string {
 	return []string{
 		`{"type":"user","timestamp":"2026-01-02T03:00:00Z","sessionId":"session-grove","message":{"content":"Survey the grove"}}`,
 		`{"type":"assistant","timestamp":"2026-01-02T03:00:01Z","message":{"id":"message-survey","model":"claude-opus-4-8","content":[{"type":"tool_use","id":"call-survey","name":"Bash","input":{"command":"ls"}}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
@@ -2059,7 +2055,7 @@ func queuedCommandFixtureLines() []string {
 
 func TestQueuedCommandsAppearAsUserTurns(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "session-grove.jsonl")
-	lines := queuedCommandFixtureLines()
+	lines := QueuedCommandFixtureLines()
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -2104,23 +2100,6 @@ func TestQueuedCommandsAppearAsUserTurns(t *testing.T) {
 	}
 	if got := session.TotalUsage().TotalTokens(); got != 15 || session.Events[1].Usage == nil || session.Events[1].Usage.TotalTokens() != got {
 		t.Errorf("usage = %d, tool event = %#v, want original request's 15 tokens", got, session.Events[1])
-	}
-	registry := source.NewRegistry([]source.Source{NewSource(parser, []string{filepath.Dir(path)})}, source.Options{})
-	for _, index := range []int{2, 3} {
-		var output bytes.Buffer
-		pattern := session.Events[index].Text
-		err := cli.Execute(context.Background(), []string{"search", pattern, "--agent", "claude"}, &output, io.Discard,
-			func(context.Context, cli.Options) (cli.Registry, error) { return registry, nil })
-		if err != nil {
-			t.Fatalf("search %q error = %v", pattern, err)
-		}
-		var response cli.SearchResponse
-		if err := json.Unmarshal(output.Bytes(), &response); err != nil {
-			t.Fatal(err)
-		}
-		if len(response.Warnings) != 0 || len(response.Hits) != 1 || response.Hits[0].Event.Kind != "user" || response.Hits[0].Event.Index != index {
-			t.Errorf("search %q = %#v, want one user hit at index %d", pattern, response, index)
-		}
 	}
 }
 

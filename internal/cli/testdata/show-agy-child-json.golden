@@ -1,0 +1,185 @@
+{
+  "schema_version": 2,
+  "command": "show",
+  "session": {
+    "ref": "agy:relay-navigation#relay-wiring",
+    "agent": "agy",
+    "project": "relay bay",
+    "cwd": "/workspace/relay bay",
+    "title": "Relay wiring inspector",
+    "git_branch": "",
+    "models": [
+      "gemini-4-hydrogen-tiered-high"
+    ],
+    "started_at": "2026-08-05T01:24:17Z",
+    "updated_at": "2026-08-05T01:24:21Z",
+    "messages": 0,
+    "turns": 2,
+    "subagents": 1,
+    "has_error": false,
+    "tokens": {
+      "uncached_input": 6,
+      "output": 2,
+      "cache_write": 0,
+      "cache_read": 0,
+      "total": 8
+    },
+    "cost": {
+      "usd": 0.023999999999999997,
+      "complete": true,
+      "estimated": true,
+      "missing_pricing": []
+    },
+    "path": "testdata/corpus/agy/brain/relay-wiring/.system_generated/logs/transcript_full.jsonl"
+  },
+  "subagent_refs": [
+    "agy:relay-navigation#relay-wiring/relay-gauge"
+  ],
+  "totals": {
+    "turns": {
+      "self": 1,
+      "descendants": 1,
+      "total": 2
+    },
+    "tokens": {
+      "self": {
+        "uncached_input": 4,
+        "output": 2,
+        "cache_write": 0,
+        "cache_read": 0,
+        "total": 6
+      },
+      "descendants": {
+        "uncached_input": 2,
+        "output": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "total": 2
+      },
+      "total": {
+        "uncached_input": 6,
+        "output": 2,
+        "cache_write": 0,
+        "cache_read": 0,
+        "total": 8
+      }
+    },
+    "cost": {
+      "self": {
+        "usd": 0.020999999999999998,
+        "complete": true,
+        "estimated": true,
+        "missing_pricing": []
+      },
+      "descendants": {
+        "usd": 0.003,
+        "complete": true,
+        "estimated": false,
+        "missing_pricing": []
+      },
+      "total": {
+        "usd": 0.023999999999999997,
+        "complete": true,
+        "estimated": true,
+        "missing_pricing": []
+      }
+    }
+  },
+  "events": [
+    {
+      "index": 0,
+      "timestamp": "2026-08-05T01:24:17Z",
+      "kind": "user",
+      "text": "Inspect wiring at relay bay.",
+      "model": "",
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/agy/brain/relay-wiring/.system_generated/logs/transcript_full.jsonl",
+        "offset": 0,
+        "length": 117
+      },
+      "harness": true
+    },
+    {
+      "index": 1,
+      "timestamp": "2026-08-05T01:24:18Z",
+      "kind": "subagent",
+      "text": "invoke_subagent({\"role\":\"Gauge inspector\"})",
+      "model": "gemini-4-hydrogen-tiered-high",
+      "tool": {
+        "name": "invoke_subagent",
+        "call_id": "1:0",
+        "summary": "Completed",
+        "input": "{\"role\":\"Gauge inspector\"}",
+        "diff": "",
+        "output": "Gauge checked.",
+        "duration_ms": 0
+      },
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/agy/brain/relay-wiring/.system_generated/logs/transcript_full.jsonl",
+        "offset": 118,
+        "length": 229
+      },
+      "subagent_ref": "agy:relay-navigation#relay-wiring/relay-gauge"
+    },
+    {
+      "index": 2,
+      "timestamp": "2026-08-05T01:24:18Z",
+      "kind": "usage",
+      "text": "Model call",
+      "model": "gemini-4-hydrogen-tiered-high",
+      "usage": {
+        "uncached_input": 4,
+        "output": 2,
+        "cache_write": 0,
+        "cache_read": 0,
+        "flow": 6,
+        "context": 4
+      },
+      "cost": {
+        "usd": 0.020999999999999998,
+        "complete": true,
+        "estimated": true
+      },
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/agy/brain/relay-wiring/.system_generated/logs/transcript_full.jsonl",
+        "offset": 118,
+        "length": 229
+      }
+    },
+    {
+      "index": 3,
+      "timestamp": "2026-08-05T01:24:21Z",
+      "kind": "tool-result",
+      "text": "Completed",
+      "model": "",
+      "tool": {
+        "name": "invoke_subagent",
+        "call_id": "1:0",
+        "summary": "",
+        "input": "",
+        "diff": "",
+        "output": "",
+        "duration_ms": 0
+      },
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/agy/brain/relay-wiring/.system_generated/logs/transcript_full.jsonl",
+        "offset": 348,
+        "length": 96
+      }
+    }
+  ],
+  "page": {
+    "offset": 0,
+    "limit": 0,
+    "returned": 4,
+    "total": 4,
+    "has_more": false,
+    "next_offset": 4,
+    "complete": true
+  },
+  "warnings": []
+}

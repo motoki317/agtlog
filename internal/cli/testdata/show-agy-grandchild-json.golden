@@ -1,0 +1,97 @@
+{
+  "schema_version": 2,
+  "command": "show",
+  "session": {
+    "ref": "agy:relay-navigation#relay-wiring/relay-gauge",
+    "agent": "agy",
+    "project": "gauges",
+    "cwd": "/workspace/gauges",
+    "title": "Read the relay pressure gauge.",
+    "git_branch": "",
+    "models": [
+      "gemini-4-hydrogen-high"
+    ],
+    "started_at": "2026-08-05T01:24:19Z",
+    "updated_at": "2026-08-05T01:24:20Z",
+    "messages": 1,
+    "turns": 1,
+    "subagents": 0,
+    "has_error": false,
+    "tokens": {
+      "uncached_input": 2,
+      "output": 0,
+      "cache_write": 0,
+      "cache_read": 0,
+      "total": 2
+    },
+    "cost": {
+      "usd": 0.003,
+      "complete": true,
+      "estimated": false,
+      "missing_pricing": []
+    },
+    "path": "testdata/corpus/agy/brain/relay-gauge/.system_generated/logs/transcript_full.jsonl"
+  },
+  "subagent_refs": [],
+  "totals": {
+    "turns": {
+      "self": 1,
+      "descendants": 0,
+      "total": 1
+    },
+    "tokens": {
+      "self": {
+        "uncached_input": 2,
+        "output": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "total": 2
+      },
+      "descendants": {
+        "uncached_input": 0,
+        "output": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "total": 0
+      },
+      "total": {
+        "uncached_input": 2,
+        "output": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "total": 2
+      }
+    },
+    "cost": {
+      "self": {
+        "usd": 0.003,
+        "complete": true,
+        "estimated": false,
+        "missing_pricing": []
+      },
+      "descendants": {
+        "usd": 0,
+        "complete": true,
+        "estimated": false,
+        "missing_pricing": []
+      },
+      "total": {
+        "usd": 0.003,
+        "complete": true,
+        "estimated": false,
+        "missing_pricing": []
+      }
+    }
+  },
+  "events": [],
+  "page": {
+    "offset": 0,
+    "limit": 0,
+    "returned": 0,
+    "total": 0,
+    "has_more": false,
+    "next_offset": 0,
+    "complete": true
+  },
+  "warnings": []
+}

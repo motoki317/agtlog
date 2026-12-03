@@ -36,6 +36,16 @@ func TestGoldenListFrame(t *testing.T) {
 			Models: []string{"gpt-5.6-sol"}, UpdatedAt: goldenNow.Add(-2 * time.Hour), Messages: 8, ToolCalls: 2,
 			Usage: []model.Usage{{InputTokens: 88_000, OutputTokens: 4_000}}, Cost: model.Cost{USD: 0.76},
 		},
+		{
+			ID: "navigation", Agent: model.AgentAgy, Project: "starship", Title: "Inspect the navigation relay",
+			Models: []string{"gemini-4-hydrogen-tiered-high"}, UpdatedAt: goldenNow.Add(-30 * time.Minute), Messages: 2, ToolCalls: 1,
+			Usage: []model.Usage{{InputTokens: 9_000, OutputTokens: 1_000}}, Cost: model.Cost{USD: 0.02, Estimated: true},
+		},
+		{
+			ID: "relay", Agent: model.AgentFreeHand, Project: "harbor", Title: "Test the relay",
+			Models: []string{"gpt-6.1-sol"}, UpdatedAt: goldenNow.Add(-time.Hour), Messages: 2, ToolCalls: 1,
+			Usage: []model.Usage{{InputTokens: 3_000, OutputTokens: 100}}, Cost: model.Cost{USD: 0.02},
+		},
 	}
 	m := newModelWithClock(sessions, nil, func() time.Time { return goldenNow })
 	tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(80, 16))
@@ -277,7 +287,7 @@ func TestGoldenOverviewFrame(t *testing.T) {
 
 func goldenOverviewSession(t *testing.T) *model.Session {
 	t.Helper()
-	pricing, err := cost.EmbeddedTable()
+	pricing, err := cost.EmbeddedTable(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

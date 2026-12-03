@@ -9,7 +9,7 @@ import (
 	"github.com/motoki317/agtlog/internal/model"
 )
 
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 const (
 	fieldText        = "text"

@@ -175,7 +175,7 @@ func resolveSelector(selector string, nodes []graphNode, diagnostics []commandDi
 		return uniqueSelector(selector, exact)
 	}
 	if len([]rune(selector)) < 6 {
-		return graphNode{}, usageError(fmt.Sprintf("selector %q matches no session ID, and an ID prefix needs at least 6 characters", selector))
+		return graphNode{}, UsageError(fmt.Sprintf("selector %q matches no session ID, and an ID prefix needs at least 6 characters", selector))
 	}
 	prefix := matchNodes(nodes, func(node graphNode) bool {
 		return selectorEligible(node) && strings.HasPrefix(node.session.ID, selector)
