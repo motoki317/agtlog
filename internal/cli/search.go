@@ -81,7 +81,7 @@ func runSearch(ctx context.Context, args []string, help io.Writer, factory Regis
 	}
 	registry, err := factory(ctx, options.common.registryOptions())
 	if err != nil {
-		return nil, "", runtimeError("internal", err.Error())
+		return nil, "", err
 	}
 	roots, diagnostics, err := registry.DiscoverWithDiagnostics(ctx)
 	if err != nil {
@@ -138,16 +138,16 @@ func parseSearchOptions(args []string, help io.Writer) (searchOptions, string, e
 		return searchOptions{}, "", err
 	}
 	if operands[0] == "" {
-		return searchOptions{}, "", usageError("search pattern must not be empty")
+		return searchOptions{}, "", UsageError("search pattern must not be empty")
 	}
 	if options.limit <= 0 {
-		return searchOptions{}, "", usageError("--limit must be greater than zero")
+		return searchOptions{}, "", UsageError("--limit must be greater than zero")
 	}
 	if options.offset < 0 {
-		return searchOptions{}, "", usageError("--offset must not be negative")
+		return searchOptions{}, "", UsageError("--offset must not be negative")
 	}
 	if options.snippet < 0 {
-		return searchOptions{}, "", usageError("--snippet must not be negative")
+		return searchOptions{}, "", UsageError("--snippet must not be negative")
 	}
 	window, err := parseUpdateWindow(options.since, options.until, time.Now(), time.Local)
 	if err != nil {
@@ -553,7 +553,7 @@ func newTextMatcher(pattern string, regex, caseSensitive bool) (textMatcher, err
 	}
 	compiled, err := regexp.Compile(expression)
 	if err != nil {
-		return textMatcher{}, usageError("invalid regular expression: " + err.Error())
+		return textMatcher{}, UsageError("invalid regular expression: " + err.Error())
 	}
 	matcher.regex = compiled
 	return matcher, nil

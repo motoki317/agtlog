@@ -61,12 +61,21 @@ func newApplicationContext() (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(context.Background(), os.Interrupt)
 }
 
+type userPricingError struct{ error }
+
+func (err userPricingError) Unwrap() error { return err.error }
+
 func defaultRegistry(ctx context.Context, options cliOptions) (*source.Registry, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
 	}
-	cacheDir := defaultCacheDir(home, os.Getenv("XDG_CACHE_HOME"))
+	userPricingPath := filepath.Join(xdgAppDir(home, os.Getenv("XDG_CONFIG_HOME"), ".config"), "fallback-pricing.json")
+	userPricing, err := cost.ReadUserPricing(userPricingPath)
+	if err != nil {
+		return nil, userPricingError{err}
+	}
+	cacheDir := xdgAppDir(home, os.Getenv("XDG_CACHE_HOME"), ".cache")
 	definitions := agents.All()
 	roots := make(map[model.AgentKind][]string, len(definitions))
 	// agtlog never writes to agent log or configuration directories, so the cache
@@ -89,9 +98,9 @@ func defaultRegistry(ctx context.Context, options cliOptions) (*source.Registry,
 	}
 	var table cost.Table
 	if options.refreshPrices {
-		table, err = cost.RefreshTable(ctx, cacheDir)
+		table, err = cost.RefreshTable(ctx, cacheDir, userPricing)
 	} else {
-		table, err = cost.RuntimeTable(cacheDir, options.offline)
+		table, err = cost.RuntimeTable(cacheDir, options.offline, userPricing)
 	}
 	if err != nil {
 		return nil, err
@@ -106,13 +115,13 @@ func defaultRegistry(ctx context.Context, options cliOptions) (*source.Registry,
 	return source.NewRegistry(adapters, source.Options{CacheDir: cacheDir}), nil
 }
 
-// defaultCacheDir ignores a relative XDG_CACHE_HOME because the XDG Base Directory
+// xdgAppDir ignores a relative XDG directory because the XDG Base Directory
 // specification treats a relative path as invalid.
-func defaultCacheDir(home, xdg string) string {
-	if filepath.IsAbs(xdg) {
-		return filepath.Join(xdg, "agtlog")
+func xdgAppDir(home, xdg, fallback string) string {
+	if !filepath.IsAbs(xdg) {
+		xdg = filepath.Join(home, fallback)
 	}
-	return filepath.Join(home, ".cache", "agtlog")
+	return filepath.Join(xdg, "agtlog")
 }
 
 func run(ctx context.Context, args []string, output io.Writer, registry *source.Registry) error {
@@ -380,10 +389,15 @@ func executeWithDiagnostics(ctx context.Context, args []string, output, diagnost
 func executeApplication(ctx context.Context, args []string, input io.Reader, output, diagnostics io.Writer, factory registryFactory, runner tuiRunner) error {
 	if len(args) > 0 && machinecli.IsCommand(args[0]) {
 		return machinecli.Execute(ctx, args, output, diagnostics, func(ctx context.Context, options machinecli.Options) (machinecli.Registry, error) {
-			return factory(ctx, cliOptions{
+			registry, err := factory(ctx, cliOptions{
 				offline: options.Offline, refreshPrices: options.RefreshPrices, agent: options.Agent,
 				agentDirs: options.AgentDirs,
 			})
+			var pricingErr userPricingError
+			if errors.As(err, &pricingErr) {
+				return nil, machinecli.UsageError(err.Error())
+			}
+			return registry, err
 		})
 	}
 	var parsedOutput bytes.Buffer

@@ -6,8 +6,10 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"os"
@@ -31,43 +33,61 @@ const (
 )
 
 type runtimePricingOptions struct {
-	ctx      context.Context
-	cacheDir string
-	offline  bool
-	now      func() time.Time
-	fetch    func(context.Context) ([]byte, error)
-	start    func(func())
+	ctx         context.Context
+	cacheDir    string
+	userPricing Table
+	offline     bool
+	now         func() time.Time
+	fetch       func(context.Context) ([]byte, error)
+	start       func(func())
 }
 
-func EmbeddedTable() (Table, error) {
-	return pricingTable(embeddedPricing)
+func EmbeddedTable(userPricing Table) (Table, error) {
+	return pricingTable(embeddedPricing, userPricing)
+}
+
+func ReadUserPricing(path string) (Table, error) {
+	data, err := readPricingFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("user pricing file %q: %w", path, err)
+	}
+	table, err := decodePricingTable(data, decodeUserPricing)
+	if err != nil {
+		return nil, fmt.Errorf("user pricing file %q: %w", path, err)
+	}
+	return table, nil
 }
 
 // RuntimeTable can start a background fetch that replaces the cache file after
 // RuntimeTable returns. The returned table does not change.
-func RuntimeTable(cacheDir string, offline bool) (Table, error) {
+func RuntimeTable(cacheDir string, offline bool, userPricing Table) (Table, error) {
 	client := &http.Client{Timeout: 5 * time.Second}
 	return runtimeTable(runtimePricingOptions{
-		cacheDir: cacheDir,
-		offline:  offline,
-		now:      time.Now,
-		fetch:    func(ctx context.Context) ([]byte, error) { return fetchPricing(ctx, client) },
-		start:    func(task func()) { go task() },
+		cacheDir:    cacheDir,
+		userPricing: userPricing,
+		offline:     offline,
+		now:         time.Now,
+		fetch:       func(ctx context.Context) ([]byte, error) { return fetchPricing(ctx, client) },
+		start:       func(task func()) { go task() },
 	})
 }
 
-func RefreshTable(ctx context.Context, cacheDir string) (Table, error) {
+func RefreshTable(ctx context.Context, cacheDir string, userPricing Table) (Table, error) {
 	client := &http.Client{}
 	return refreshTable(runtimePricingOptions{
-		ctx:      ctx,
-		cacheDir: cacheDir,
-		now:      time.Now,
-		fetch:    func(ctx context.Context) ([]byte, error) { return fetchPricing(ctx, client) },
+		ctx:         ctx,
+		cacheDir:    cacheDir,
+		userPricing: userPricing,
+		now:         time.Now,
+		fetch:       func(ctx context.Context) ([]byte, error) { return fetchPricing(ctx, client) },
 	})
 }
 
 func runtimeTable(options runtimePricingOptions) (Table, error) {
-	table, err := EmbeddedTable()
+	table, err := EmbeddedTable(options.userPricing)
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +96,7 @@ func runtimeTable(options runtimePricingOptions) (Table, error) {
 	}
 	cachePath := filepath.Join(options.cacheDir, pricingCacheName)
 	cacheValid := false
-	if data, readErr := readPricingCache(cachePath); readErr == nil {
+	if data, readErr := readPricingFile(cachePath); readErr == nil {
 		if cache, parseErr := runtimePricingTable(data); parseErr == nil {
 			cacheValid = true
 			for name, pricing := range cache {
@@ -105,7 +125,7 @@ func refreshTable(options runtimePricingOptions) (Table, error) {
 	if options.cacheDir == "" {
 		return nil, fmt.Errorf("pricing cache directory is empty")
 	}
-	table, err := EmbeddedTable()
+	table, err := EmbeddedTable(options.userPricing)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +175,14 @@ func readPricingResponse(reader io.Reader, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-func readPricingCache(path string) ([]byte, error) {
+func readPricingFile(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("pricing file is not a regular file")
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -166,14 +193,14 @@ func readPricingCache(path string) ([]byte, error) {
 		return nil, err
 	}
 	if !opened.Mode().IsRegular() || opened.Size() > maxPricingBytes {
-		return nil, fmt.Errorf("pricing cache is not a bounded regular file")
+		return nil, fmt.Errorf("pricing file is not a bounded regular file")
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxPricingBytes+1))
 	if err != nil {
 		return nil, err
 	}
 	if len(data) > maxPricingBytes {
-		return nil, fmt.Errorf("pricing cache exceeds %d bytes", maxPricingBytes)
+		return nil, fmt.Errorf("pricing file exceeds %d bytes", maxPricingBytes)
 	}
 	return data, nil
 }
@@ -206,8 +233,8 @@ func storePricingCache(cacheDir string, data []byte) error {
 	return os.Rename(temporaryPath, filepath.Join(cacheDir, pricingCacheName))
 }
 
-func pricingTable(data []byte) (Table, error) {
-	table, err := decodePricingTable(data, false)
+func pricingTable(data []byte, userPricing Table) (Table, error) {
+	table, err := decodePricingTable(data, decodeEmbeddedPricing)
 	if err != nil {
 		return nil, err
 	}
@@ -215,6 +242,7 @@ func pricingTable(data []byte) (Table, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decode built-in fallback pricing: %w", err)
 	}
+	maps.Copy(fallback, userPricing)
 	for name, pricing := range fallback {
 		if _, exists := table[name]; !exists {
 			table[name] = pricing
@@ -224,10 +252,19 @@ func pricingTable(data []byte) (Table, error) {
 }
 
 func runtimePricingTable(data []byte) (Table, error) {
-	return decodePricingTable(data, true)
+	return decodePricingTable(data, decodeRuntimePricing)
 }
 
-func decodePricingTable(data []byte, strict bool) (Table, error) {
+type pricingDecodeMode int
+
+const (
+	decodeEmbeddedPricing pricingDecodeMode = iota
+	decodeRuntimePricing
+	decodeUserPricing
+)
+
+func decodePricingTable(data []byte, mode pricingDecodeMode) (Table, error) {
+	strict := mode != decodeEmbeddedPricing
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, err
@@ -248,6 +285,9 @@ func decodePricingTable(data []byte, strict bool) (Table, error) {
 		}
 		inputRate, hasInput := fields["input_cost_per_token"]
 		outputRate, hasOutput := fields["output_cost_per_token"]
+		if mode == decodeUserPricing && (!hasInput || !hasOutput) {
+			return nil, fmt.Errorf("pricing entry %q requires input_cost_per_token and output_cost_per_token", name)
+		}
 		if !hasInput && !hasOutput {
 			continue
 		}

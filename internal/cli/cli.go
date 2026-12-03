@@ -210,13 +210,13 @@ func addCommonFlags(flags *flag.FlagSet, options *commonOptions) {
 
 func (options commonOptions) validate() error {
 	if options.offline && options.refreshPrices {
-		return usageError("--offline and --refresh-prices cannot be used together")
+		return UsageError("--offline and --refresh-prices cannot be used together")
 	}
 	if err := ValidateAgentOptions(options.agent, options.agentDirs); err != nil {
-		return usageError(err.Error())
+		return UsageError(err.Error())
 	}
 	if options.format != "json" && options.format != "text" {
-		return usageError(fmt.Sprintf("invalid format %q: use json or text", options.format))
+		return UsageError(fmt.Sprintf("invalid format %q: use json or text", options.format))
 	}
 	return nil
 }
@@ -256,7 +256,7 @@ func parseFlexible(flags *flag.FlagSet, args []string, operand string) ([]string
 			value := flags.Lookup(name)
 			if value != nil && !hasValue && !isBoolFlag(value.Value) {
 				if index+1 >= len(args) {
-					return nil, usageError(fmt.Sprintf("flag needs an argument: -%s", name))
+					return nil, UsageError(fmt.Sprintf("flag needs an argument: -%s", name))
 				}
 				index++
 				flagArgs = append(flagArgs, args[index])
@@ -276,13 +276,13 @@ func parseFlexible(flags *flag.FlagSet, args []string, operand string) ([]string
 			usage()
 			return nil, flag.ErrHelp
 		}
-		return nil, usageError(err.Error())
+		return nil, UsageError(err.Error())
 	}
 	if len(positionals) != operands {
 		if len(positionals) < operands {
-			return nil, usageError("missing " + operand)
+			return nil, UsageError("missing " + operand)
 		}
-		return nil, usageError(fmt.Sprintf("unexpected argument %q", positionals[operands]))
+		return nil, UsageError(fmt.Sprintf("unexpected argument %q", positionals[operands]))
 	}
 	return positionals, nil
 }
@@ -346,7 +346,7 @@ func parseTimeFilter(value string, now time.Time, location *time.Location) (time
 	}
 	duration, err := relativeDuration(value)
 	if err != nil {
-		return time.Time{}, usageError(fmt.Sprintf("invalid time %q: use an RFC 3339 timestamp, a YYYY-MM-DD date, or a duration such as 7d or 24h", value))
+		return time.Time{}, UsageError(fmt.Sprintf("invalid time %q: use an RFC 3339 timestamp, a YYYY-MM-DD date, or a duration such as 7d or 24h", value))
 	}
 	return now.Add(-duration), nil
 }
@@ -399,7 +399,7 @@ func discoveryWarnings(diagnostics []commandDiagnostic) []Warning {
 	return nonNil(warnings)
 }
 
-func usageError(message string) *ExitError {
+func UsageError(message string) *ExitError {
 	return &ExitError{Status: 2, Detail: ErrorDetail{Code: "usage", Message: message}}
 }
 

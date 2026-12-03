@@ -42,7 +42,7 @@ func runShow(ctx context.Context, args []string, help io.Writer, factory Registr
 	}
 	registry, err := factory(ctx, options.common.registryOptions())
 	if err != nil {
-		return nil, "", runtimeError("internal", err.Error())
+		return nil, "", err
 	}
 	roots, diagnostics, err := registry.DiscoverWithDiagnostics(ctx)
 	if err != nil {
@@ -101,22 +101,22 @@ func parseShowOptions(args []string, help io.Writer) (showOptions, string, error
 		return showOptions{}, "", err
 	}
 	if options.limit <= 0 {
-		return showOptions{}, "", usageError("--limit must be greater than zero")
+		return showOptions{}, "", UsageError("--limit must be greater than zero")
 	}
 	if options.offset < 0 {
-		return showOptions{}, "", usageError("--offset must not be negative")
+		return showOptions{}, "", UsageError("--offset must not be negative")
 	}
 	if options.maxText < 0 {
-		return showOptions{}, "", usageError("--max-text must not be negative")
+		return showOptions{}, "", UsageError("--max-text must not be negative")
 	}
 	if options.raw < 0 {
-		return showOptions{}, "", usageError("--raw must not be negative")
+		return showOptions{}, "", UsageError("--raw must not be negative")
 	}
 	if options.hasRaw && options.common.format == "text" {
-		return showOptions{}, "", usageError("--raw requires --format json")
+		return showOptions{}, "", UsageError("--raw requires --format json")
 	}
 	if options.noEvents && options.hasRaw {
-		return showOptions{}, "", usageError("--no-events and --raw cannot be used together")
+		return showOptions{}, "", UsageError("--no-events and --raw cannot be used together")
 	}
 	if options.full {
 		options.maxText = 0
@@ -142,7 +142,7 @@ func parseKinds(value string) (map[model.EventKind]bool, error) {
 	for _, name := range strings.Split(value, ",") {
 		kind := model.EventKind(name)
 		if _, valid := wireEventKind(kind); !valid {
-			return nil, usageError(fmt.Sprintf("invalid event kind %q: use one of %s", name, wireEventKindList()))
+			return nil, UsageError(fmt.Sprintf("invalid event kind %q: use one of %s", name, wireEventKindList()))
 		}
 		result[kind] = true
 	}

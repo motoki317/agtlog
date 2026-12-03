@@ -73,7 +73,7 @@ func TestCapGOMAXPROCS(t *testing.T) {
 	}
 }
 
-func TestDefaultCacheDirUsesXDGThenHome(t *testing.T) {
+func TestXDGAppDirUsesXDGThenHome(t *testing.T) {
 	tests := []struct {
 		name string
 		xdg  string
@@ -86,8 +86,8 @@ func TestDefaultCacheDirUsesXDGThenHome(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := defaultCacheDir("/workspace/home", test.xdg); got != test.want {
-				t.Fatalf("defaultCacheDir() = %q, want %q", got, test.want)
+			if got := xdgAppDir("/workspace/home", test.xdg, ".cache"); got != test.want {
+				t.Fatalf("xdgAppDir() = %q, want %q", got, test.want)
 			}
 		})
 	}
@@ -161,6 +161,7 @@ func setRegistryEnvironment(t *testing.T, home string) {
 	t.Setenv("AGTLOG_CLAUDE_DIRS", "")
 	t.Setenv("AGTLOG_CODEX_DIRS", "")
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
+	t.Setenv("XDG_CONFIG_HOME", "")
 }
 
 func snapshotTree(t *testing.T, root string) []string {

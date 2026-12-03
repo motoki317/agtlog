@@ -277,7 +277,7 @@ func TestGoldenOverviewFrame(t *testing.T) {
 
 func goldenOverviewSession(t *testing.T) *model.Session {
 	t.Helper()
-	pricing, err := cost.EmbeddedTable()
+	pricing, err := cost.EmbeddedTable(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
