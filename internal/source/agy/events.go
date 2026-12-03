@@ -8,7 +8,15 @@ import (
 )
 
 func (s Source) LoadEvents(ctx context.Context, session *model.Session) error {
-	return s.LoadNodeEvents(ctx, session)
+	if err := s.LoadNodeEvents(ctx, session); err != nil {
+		return err
+	}
+	for _, child := range session.Subagents {
+		if err := s.LoadEvents(ctx, child); err != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+	return ctx.Err()
 }
 
 func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) error {
@@ -27,6 +35,12 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 
 	var events []model.Event
 	var callEvents []int
+	spawnedByCall := make(map[string]*model.Session, len(session.Subagents))
+	for _, child := range session.Subagents {
+		if child.SpawnCallID != "" && spawnedByCall[child.SpawnCallID] == nil {
+			spawnedByCall[child.SpawnCallID] = child
+		}
+	}
 	_, err = readTranscript(ctx, root, session.SourceSize, func(step transcriptStep, answered *toolCallRef, line []byte, offset, length int64) {
 		base := model.Event{
 			Timestamp: step.timestamp(), Model: step.Model,
@@ -53,6 +67,10 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 				call.Kind, call.ToolName, call.ToolInput = model.EventToolCall, tool.Name, string(tool.Args)
 				call.CallID = toolCallID(step.Index, index)
 				call.Detail = &model.ToolDetail{Input: call.ToolInput}
+				if child := spawnedByCall[call.CallID]; tool.Name == invokeSubagent && child != nil {
+					call.Kind, call.AgentID, call.Subagent = model.EventSubagent, child.ID, child
+					delete(spawnedByCall, call.CallID)
+				}
 				callEvents = append(callEvents, len(events))
 				events = append(events, call)
 			}

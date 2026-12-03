@@ -13,71 +13,73 @@
       "gemini-4-hydrogen-tiered-high"
     ],
     "started_at": "2026-08-05T01:24:12Z",
-    "updated_at": "2026-08-05T01:24:15Z",
+    "updated_at": "2026-08-05T01:24:22Z",
     "messages": 2,
-    "turns": 3,
-    "subagents": 0,
+    "turns": 6,
+    "subagents": 2,
     "has_error": false,
     "tokens": {
-      "uncached_input": 40,
-      "output": 16,
+      "uncached_input": 50,
+      "output": 19,
       "cache_write": 0,
       "cache_read": 52,
-      "total": 108
+      "total": 121
     },
     "cost": {
-      "usd": 0.20600000000000002,
+      "usd": 0.24350000000000002,
       "complete": true,
       "estimated": true,
       "missing_pricing": []
     },
     "path": "testdata/corpus/agy/brain/relay-navigation/.system_generated/logs/transcript_full.jsonl"
   },
-  "subagent_refs": [],
+  "subagent_refs": [
+    "agy:relay-navigation#relay-wiring"
+  ],
   "totals": {
     "turns": {
-      "self": 3,
-      "descendants": 0,
-      "total": 3
+      "self": 4,
+      "descendants": 2,
+      "total": 6
     },
     "tokens": {
       "self": {
-        "uncached_input": 40,
-        "output": 16,
+        "uncached_input": 44,
+        "output": 17,
         "cache_write": 0,
         "cache_read": 52,
-        "total": 108
+        "total": 113
       },
       "descendants": {
-        "uncached_input": 0,
-        "output": 0,
+        "uncached_input": 6,
+        "output": 2,
         "cache_write": 0,
         "cache_read": 0,
-        "total": 0
+        "total": 8
       },
       "total": {
-        "uncached_input": 40,
-        "output": 16,
+        "uncached_input": 50,
+        "output": 19,
         "cache_write": 0,
         "cache_read": 52,
-        "total": 108
+        "total": 121
       }
     },
     "cost": {
       "self": {
-        "usd": 0.20600000000000002,
+        "usd": 0.21950000000000003,
         "complete": true,
         "estimated": true,
         "missing_pricing": []
       },
       "descendants": {
-        "usd": 0,
+        "usd": 0.023999999999999997,
         "complete": true,
-        "estimated": false,
+        "estimated": true,
         "missing_pricing": []
       },
       "total": {
-        "usd": 0.20600000000000002,
+        "usd": 0.24350000000000002,
         "complete": true,
         "estimated": true,
         "missing_pricing": []
@@ -219,15 +221,86 @@
         "offset": 612,
         "length": 218
       }
+    },
+    {
+      "index": 7,
+      "timestamp": "2026-08-05T01:24:16Z",
+      "kind": "subagent",
+      "text": "invoke_subagent({\"role\":\"Relay wiring inspector\"})",
+      "model": "gemini-4-hydrogen-high",
+      "tool": {
+        "name": "invoke_subagent",
+        "call_id": "4:0",
+        "summary": "Completed",
+        "input": "{\"role\":\"Relay wiring inspector\"}",
+        "diff": "",
+        "output": "Wiring check complete.",
+        "duration_ms": 0
+      },
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/agy/brain/relay-navigation/.system_generated/logs/transcript_full.jsonl",
+        "offset": 831,
+        "length": 229
+      },
+      "subagent_ref": "agy:relay-navigation#relay-wiring"
+    },
+    {
+      "index": 8,
+      "timestamp": "2026-08-05T01:24:16Z",
+      "kind": "usage",
+      "text": "Model call",
+      "model": "gemini-4-hydrogen-high",
+      "usage": {
+        "uncached_input": 4,
+        "output": 1,
+        "cache_write": 0,
+        "cache_read": 0,
+        "flow": 5,
+        "context": 4
+      },
+      "cost": {
+        "usd": 0.0135,
+        "complete": true,
+        "estimated": false
+      },
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/agy/brain/relay-navigation/.system_generated/logs/transcript_full.jsonl",
+        "offset": 831,
+        "length": 229
+      }
+    },
+    {
+      "index": 9,
+      "timestamp": "2026-08-05T01:24:22Z",
+      "kind": "tool-result",
+      "text": "Completed",
+      "model": "",
+      "tool": {
+        "name": "invoke_subagent",
+        "call_id": "4:0",
+        "summary": "",
+        "input": "",
+        "diff": "",
+        "output": "",
+        "duration_ms": 0
+      },
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/agy/brain/relay-navigation/.system_generated/logs/transcript_full.jsonl",
+        "offset": 1061,
+        "length": 104
+      }
     }
   ],
   "page": {
     "offset": 0,
     "limit": 0,
-    "returned": 7,
-    "total": 7,
+    "returned": 10,
+    "total": 10,
     "has_more": false,
-    "next_offset": 7,
+    "next_offset": 10,
     "complete": true
   },
   "warnings": []

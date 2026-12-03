@@ -2,14 +2,11 @@ package agy
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/model"
@@ -53,67 +50,15 @@ func (s Source) Agent() model.AgentKind { return model.AgentAgy }
 
 func (s Source) Roots() []string { return slices.Clone(s.roots) }
 
-func (s Source) CacheFingerprint() string { return "agy-2" }
-
-func (s Source) Discover(ctx context.Context) ([]string, error) {
-	var paths []string
-	for _, root := range s.roots {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		found, err := discoverRoot(ctx, root)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		paths = append(paths, found...)
-	}
-	slices.Sort(paths)
-	return paths, nil
-}
-
-func discoverRoot(ctx context.Context, root string) ([]string, error) {
-	brain, err := os.OpenRoot(root)
-	if err != nil {
-		return nil, err
-	}
-	defer brain.Close()
-
-	entries, err := fs.ReadDir(brain.FS(), ".")
-	if err != nil {
-		return nil, err
-	}
-	var paths []string
-	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if !entry.IsDir() {
-			continue
-		}
-		candidate := filepath.Join(root, entry.Name(), transcriptName)
-		conversation, err := brain.OpenRoot(entry.Name())
-		var info fs.FileInfo
-		if err == nil {
-			info, err = conversation.Lstat(transcriptName)
-			conversation.Close()
-		}
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		// Let the registry report unreadable conversations beside readable ones.
-		if err != nil || info.Mode().IsRegular() {
-			paths = append(paths, candidate)
-		}
-	}
-	return paths, nil
-}
+func (s Source) CacheFingerprint() string { return "agy-4" }
 
 func (s Source) Reprice(session *model.Session) { s.calculator.ApplySessionAgy(session) }
 
 func (s Source) ParseContext(ctx context.Context, path string) (*model.Session, error) {
+	return s.ParseWithDiagnosticsContext(ctx, path, func(string, error) {})
+}
+
+func (s Source) ParseWithDiagnosticsContext(ctx context.Context, path string, report func(string, error)) (*model.Session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -121,33 +66,60 @@ func (s Source) ParseContext(ctx context.Context, path string) (*model.Session, 
 	if err != nil {
 		return nil, err
 	}
-	root, err := conversation.open()
+	forest, err := s.forest(ctx, conversation.brain())
 	if err != nil {
 		return nil, err
+	}
+	session, err := s.parseTree(ctx, conversation, forest, forest.parents[conversation.id()], report)
+	if err != nil {
+		return nil, err
+	}
+	s.Reprice(session)
+	return session, nil
+}
+
+func (s Source) parseNode(ctx context.Context, conversation conversationPath, claim subagentClaim) (*model.Session, map[int]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	root, err := conversation.open()
+	if err != nil {
+		return nil, nil, err
 	}
 	defer root.Close()
 
-	id := filepath.Base(conversation.dir)
-	title, cwd, err := s.metadata.read(s.home(conversation), id)
-	if err != nil {
-		return nil, err
+	id := conversation.id()
+	session := &model.Session{ID: id, Agent: s.Agent(), Path: conversation.path(), ParentID: claim.parent}
+	if claim.parent == "" {
+		session.Title, session.CWD, err = s.metadata.read(s.home(conversation), id)
+		if err != nil {
+			return nil, nil, err
+		}
+	} else {
+		session.Title = model.CleanTitle(claim.sidecar.Descriptor.Role)
+		if len(claim.sidecar.WorkspaceURIs) > 0 {
+			session.CWD = workspacePath(claim.sidecar.WorkspaceURIs[0])
+		}
 	}
-	session := &model.Session{ID: id, Agent: s.Agent(), Path: path, Title: title, CWD: cwd}
-	if cwd != "" {
-		session.Project = filepath.Base(cwd)
+	if session.CWD != "" {
+		session.Project = filepath.Base(session.CWD)
 	}
 
 	usageIndexes := make(map[string]int)
+	var spawnCalls map[int]string
 	var promptSeen bool
-	size, err := readTranscript(ctx, root, 0, func(step transcriptStep, _ *toolCallRef, _ []byte, offset, _ int64) {
+	size, err := readTranscript(ctx, root, 0, func(step transcriptStep, answered *toolCallRef, _ []byte, offset, _ int64) {
 		if stamp := step.timestamp(); !stamp.IsZero() {
 			session.ObserveTimestamp(stamp)
 		}
 		session.HasError = session.HasError || step.Type == errorMessage
+		if claim.parent != "" && session.Title == "" {
+			session.Title = model.CleanTitle(step.message())
+		}
 		switch step.Type {
 		case userInput:
 			session.Messages++
-			if !promptSeen && session.Title == "" {
+			if claim.parent == "" && !promptSeen && session.Title == "" {
 				session.Title = model.CleanTitle(userRequest(step.Content))
 			}
 			promptSeen = true
@@ -169,32 +141,22 @@ func (s Source) ParseContext(ctx context.Context, path string) (*model.Session, 
 			}
 			session.Usage[index] = session.Usage[index].Add(usage)
 			session.Usage[index].Model = usage.Model
+		case genericResult:
+			if answered != nil && answered.name == invokeSubagent {
+				if spawnCalls == nil {
+					spawnCalls = make(map[int]string)
+				}
+				if _, seen := spawnCalls[step.Index]; !seen {
+					spawnCalls[step.Index] = toolCallID(answered.stepIndex, answered.position)
+				}
+			}
 		}
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	session.SourceSize = size
-	s.Reprice(session)
-	return session, nil
-}
-
-func (s Source) AffectedPathContext(ctx context.Context, path string) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	if filepath.Ext(path) == ".jsonl" {
-		for _, root := range s.roots {
-			relative, err := filepath.Rel(root, path)
-			if err != nil || !filepath.IsLocal(relative) {
-				continue
-			}
-			if id, _, nested := strings.Cut(relative, string(filepath.Separator)); nested {
-				return filepath.Join(root, id, transcriptName), nil
-			}
-		}
-	}
-	return path, nil
+	return session, spawnCalls, nil
 }
 
 type conversationPath struct {
@@ -209,8 +171,12 @@ func locateConversation(path string) (conversationPath, error) {
 	return conversationPath{dir: dir}, nil
 }
 
+func (p conversationPath) id() string    { return filepath.Base(p.dir) }
+func (p conversationPath) brain() string { return filepath.Dir(p.dir) }
+func (p conversationPath) path() string  { return filepath.Join(p.dir, transcriptName) }
+
 func (s Source) home(p conversationPath) string {
-	brain := filepath.Dir(p.dir)
+	brain := p.brain()
 	if home, ok := s.homes[brain]; ok {
 		return home
 	}
@@ -218,12 +184,12 @@ func (s Source) home(p conversationPath) string {
 }
 
 func (p conversationPath) open() (*os.Root, error) {
-	brain, err := os.OpenRoot(filepath.Dir(p.dir))
+	brain, err := os.OpenRoot(p.brain())
 	if err != nil {
 		return nil, err
 	}
 	defer brain.Close()
-	return brain.OpenRoot(filepath.Base(p.dir))
+	return brain.OpenRoot(p.id())
 }
 
 func readTranscript(ctx context.Context, root *os.Root, size int64, visit func(transcriptStep, *toolCallRef, []byte, int64, int64)) (int64, error) {

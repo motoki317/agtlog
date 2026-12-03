@@ -15,6 +15,11 @@ type Source interface {
 	Reprice(*model.Session)
 }
 
+// Discovery workers and follow batches share one prepared graph per pass.
+type discoveryContextPreparer interface {
+	PrepareDiscoveryContext(context.Context) (context.Context, error)
+}
+
 type resumableContextParser interface {
 	Source
 	ParseResumableContext(context.Context, string, any) (*model.Session, any, error)

@@ -15,6 +15,7 @@ const (
 	plannerResponse = "PLANNER_RESPONSE"
 	genericResult   = "GENERIC"
 	errorMessage    = "ERROR_MESSAGE"
+	invokeSubagent  = "invoke_subagent"
 )
 
 type transcriptStep struct {
@@ -51,6 +52,17 @@ func toolCallID(stepIndex, position int) string {
 func (step transcriptStep) timestamp() time.Time {
 	stamp, _ := time.Parse(time.RFC3339Nano, step.CreatedAt)
 	return stamp
+}
+
+func (step transcriptStep) message() string {
+	switch step.Type {
+	case userInput:
+		return userRequest(step.Content)
+	case systemMessage, plannerResponse:
+		return step.Content
+	default:
+		return ""
+	}
 }
 
 func (step transcriptStep) usage() model.Usage {

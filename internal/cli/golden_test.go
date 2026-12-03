@@ -31,6 +31,8 @@ func TestCommandGoldenOutput(t *testing.T) {
 		{name: "show-json", args: []string{"show", "claude:session-claude", "--all"}},
 		{name: "show-text", args: []string{"show", "claude:session-claude", "--all", "--format", "text"}},
 		{name: "show-agy-json", args: []string{"show", "agy:relay-navigation", "--all"}},
+		{name: "show-agy-child-json", args: []string{"show", "agy:relay-navigation#relay-wiring", "--all"}},
+		{name: "show-agy-grandchild-json", args: []string{"show", "agy:relay-navigation#relay-wiring/relay-gauge", "--all", "--no-events"}},
 		{name: "show-freehand-json", args: []string{"show", "freehand:relay-origin", "--all"}},
 		{name: "search-json", args: []string{"search", "relay", "--all"}},
 		{name: "search-text", args: []string{"search", "relay", "--all", "--format", "text"}},

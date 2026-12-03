@@ -1,21 +1,25 @@
-REF                          INDEX  KIND            FIELD        RANGE  MATCHES  SNIPPET
-freehand:relay-fork          0      user            text         16:21  1        Check the lunar relay.
-freehand:relay-fork          2      tool-call       text         9:14   1        bash(cat relay-status.txt)
-freehand:relay-fork          2      tool-call       tool.input   4:9    1        cat relay-status.txt
-freehand:relay-fork          4      assistant-text  text         4:9    1        The relay is active.
-freehand:relay-fork          7      user            text         6:11   1        Check relay telemetry again.
-agy:relay-navigation         0      user            text         21:26  1        Check the navigation relay.
-agy:relay-navigation         1      thinking        text         5:10   1        Read relay state first.
-agy:relay-navigation         5      assistant-text  text         4:9    1        The relay sensor is offline.
-freehand:relay-origin        0      user            text         16:21  1        Check the lunar relay.
-freehand:relay-origin        2      tool-call       text         9:14   1        bash(cat relay-status.txt)
-freehand:relay-origin        2      tool-call       tool.input   4:9    1        cat relay-status.txt
-freehand:relay-origin        2      tool-call       tool.output  0:5    1        Relay online
-freehand:relay-origin        4      assistant-text  text         4:9    1        The relay is active.
-claude:session-claude        0      user            text         11:16  1        Repair the relay
-claude:session-claude        1      tool-call       text         13:18  1        Bash(inspect relay)
-claude:session-claude        1      tool-call       tool.input   8:13   1        inspect relay
-claude:session-claude        1      tool-call       tool.output  19:24  1        Error: Exit code 7 relay failure in sector 7
-claude:session-claude#scout  0      user            text         6:11   1        Scout relay
-claude:session-claude#scout  1      assistant-text  text         0:5    1        relay beacon found
-PAGE	returned=19	total=19	has_more=false	next_offset=19	complete=true	sessions_scanned=6	sessions_matched=5
+REF                                            INDEX  KIND            FIELD        RANGE  MATCHES  SNIPPET
+freehand:relay-fork                            0      user            text         16:21  1        Check the lunar relay.
+freehand:relay-fork                            2      tool-call       text         9:14   1        bash(cat relay-status.txt)
+freehand:relay-fork                            2      tool-call       tool.input   4:9    1        cat relay-status.txt
+freehand:relay-fork                            4      assistant-text  text         4:9    1        The relay is active.
+freehand:relay-fork                            7      user            text         6:11   1        Check relay telemetry again.
+agy:relay-navigation                           0      user            text         21:26  1        Check the navigation relay.
+agy:relay-navigation                           1      thinking        text         5:10   1        Read relay state first.
+agy:relay-navigation                           5      assistant-text  text         4:9    1        The relay sensor is offline.
+agy:relay-navigation                           7      subagent        text         25:30  1        invoke_subagent({"role":"Relay wiring inspector"})
+agy:relay-navigation                           7      subagent        tool.input   9:14   1        {"role":"Relay wiring inspector"}
+agy:relay-navigation#relay-wiring              0      user            text         18:23  1        Inspect wiring at relay bay.
+agy:relay-navigation#relay-wiring/relay-gauge  0      user            text         9:14   1        Read the relay pressure gauge.
+freehand:relay-origin                          0      user            text         16:21  1        Check the lunar relay.
+freehand:relay-origin                          2      tool-call       text         9:14   1        bash(cat relay-status.txt)
+freehand:relay-origin                          2      tool-call       tool.input   4:9    1        cat relay-status.txt
+freehand:relay-origin                          2      tool-call       tool.output  0:5    1        Relay online
+freehand:relay-origin                          4      assistant-text  text         4:9    1        The relay is active.
+claude:session-claude                          0      user            text         11:16  1        Repair the relay
+claude:session-claude                          1      tool-call       text         13:18  1        Bash(inspect relay)
+claude:session-claude                          1      tool-call       tool.input   8:13   1        inspect relay
+claude:session-claude                          1      tool-call       tool.output  19:24  1        Error: Exit code 7 relay failure in sector 7
+claude:session-claude#scout                    0      user            text         6:11   1        Scout relay
+claude:session-claude#scout                    1      assistant-text  text         0:5    1        relay beacon found
+PAGE	returned=23	total=23	has_more=false	next_offset=23	complete=true	sessions_scanned=8	sessions_matched=7

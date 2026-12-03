@@ -203,6 +203,19 @@ func (r *Registry) discoverWithDiagnostics(ctx context.Context) ([]*model.Sessio
 	return sessions, diagnostics, nil
 }
 
+func (r *Registry) prepareDiscoveryContext(ctx context.Context) (context.Context, error) {
+	for _, adapter := range r.sources {
+		if preparer, ok := adapter.(discoveryContextPreparer); ok {
+			prepared, err := preparer.PrepareDiscoveryContext(ctx)
+			if err != nil {
+				return nil, err
+			}
+			ctx = prepared
+		}
+	}
+	return ctx, nil
+}
+
 func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context) ([]*model.Session, []DiscoveryDiagnostic, []string, error) {
 	type job struct {
 		source Source
@@ -212,6 +225,10 @@ func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context) ([]*mode
 		session     *model.Session
 		diagnostics []DiscoveryDiagnostic
 		failedPath  string
+	}
+	ctx, err := r.prepareDiscoveryContext(ctx)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	var pending []job
 	for _, adapter := range r.sources {

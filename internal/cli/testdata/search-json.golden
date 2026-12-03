@@ -118,7 +118,7 @@
         "agent": "agy",
         "project": "project-forge",
         "title": "Inspect the navigation relay",
-        "updated_at": "2026-08-05T01:24:15Z"
+        "updated_at": "2026-08-05T01:24:22Z"
       },
       "event": {
         "index": 0,
@@ -140,7 +140,7 @@
         "agent": "agy",
         "project": "project-forge",
         "title": "Inspect the navigation relay",
-        "updated_at": "2026-08-05T01:24:15Z"
+        "updated_at": "2026-08-05T01:24:22Z"
       },
       "event": {
         "index": 1,
@@ -162,7 +162,7 @@
         "agent": "agy",
         "project": "project-forge",
         "title": "Inspect the navigation relay",
-        "updated_at": "2026-08-05T01:24:15Z"
+        "updated_at": "2026-08-05T01:24:22Z"
       },
       "event": {
         "index": 5,
@@ -176,6 +176,94 @@
         9
       ],
       "snippet": "The relay sensor is offline.",
+      "matches": 1
+    },
+    {
+      "session": {
+        "ref": "agy:relay-navigation",
+        "agent": "agy",
+        "project": "project-forge",
+        "title": "Inspect the navigation relay",
+        "updated_at": "2026-08-05T01:24:22Z"
+      },
+      "event": {
+        "index": 7,
+        "timestamp": "2026-08-05T01:24:16Z",
+        "kind": "subagent",
+        "tool": "invoke_subagent"
+      },
+      "field": "text",
+      "range": [
+        25,
+        30
+      ],
+      "snippet": "invoke_subagent({\"role\":\"Relay wiring inspector\"})",
+      "matches": 1
+    },
+    {
+      "session": {
+        "ref": "agy:relay-navigation",
+        "agent": "agy",
+        "project": "project-forge",
+        "title": "Inspect the navigation relay",
+        "updated_at": "2026-08-05T01:24:22Z"
+      },
+      "event": {
+        "index": 7,
+        "timestamp": "2026-08-05T01:24:16Z",
+        "kind": "subagent",
+        "tool": "invoke_subagent"
+      },
+      "field": "tool.input",
+      "range": [
+        9,
+        14
+      ],
+      "snippet": "{\"role\":\"Relay wiring inspector\"}",
+      "matches": 1
+    },
+    {
+      "session": {
+        "ref": "agy:relay-navigation#relay-wiring",
+        "agent": "agy",
+        "project": "relay bay",
+        "title": "Relay wiring inspector",
+        "updated_at": "2026-08-05T01:24:21Z"
+      },
+      "event": {
+        "index": 0,
+        "timestamp": "2026-08-05T01:24:17Z",
+        "kind": "user",
+        "tool": ""
+      },
+      "field": "text",
+      "range": [
+        18,
+        23
+      ],
+      "snippet": "Inspect wiring at relay bay.",
+      "matches": 1
+    },
+    {
+      "session": {
+        "ref": "agy:relay-navigation#relay-wiring/relay-gauge",
+        "agent": "agy",
+        "project": "gauges",
+        "title": "Read the relay pressure gauge.",
+        "updated_at": "2026-08-05T01:24:20Z"
+      },
+      "event": {
+        "index": 0,
+        "timestamp": "2026-08-05T01:24:19Z",
+        "kind": "user",
+        "tool": ""
+      },
+      "field": "text",
+      "range": [
+        9,
+        14
+      ],
+      "snippet": "Read the relay pressure gauge.",
       "matches": 1
     },
     {
@@ -424,13 +512,13 @@
   "page": {
     "offset": 0,
     "limit": 0,
-    "returned": 19,
+    "returned": 23,
     "has_more": false,
-    "next_offset": 19,
+    "next_offset": 23,
     "complete": true,
-    "total": 19,
-    "sessions_scanned": 6,
-    "sessions_matched": 5
+    "total": 23,
+    "sessions_scanned": 8,
+    "sessions_matched": 7
   },
   "warnings": []
 }

@@ -5,8 +5,10 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -138,8 +140,11 @@ func (r *Registry) Follow(ctx context.Context, options WatchOptions) (*Follower,
 		var sessionIndex followSessionIndex
 		var mirrorSnapshot *mirrorFollowSnapshot
 		var mirrorCandidates mirrorCandidates
-		var visibleSnapshotPaths map[string]bool
-		mirrorState := r.followMirrors
+		visibleSnapshotPaths := make(map[string]bool)
+		possiblyVisiblePaths := make(map[string]bool)
+		mayBeVisible := func(path string) bool {
+			return visibleSnapshotPaths[path] || possiblyVisiblePaths[path]
+		}
 		codexIndexed := false
 		initialDiscoveryDone := options.InitialDiscoveryDone
 		checkpoints := make(followCheckpointIndex)
@@ -164,52 +169,68 @@ func (r *Registry) Follow(ctx context.Context, options WatchOptions) (*Follower,
 						return
 					}
 				}
+				retries := sortedPathSet(retryPaths)
+				refreshCtx, err := r.prepareDiscoveryContext(followCtx)
+				if err != nil {
+					continue
+				}
 				changed := append([]string(nil), change.Paths...)
-				changed = append(changed, r.removedParentPaths(followCtx, change.RemovedPaths)...)
-				changed = append(changed, sortedPathSet(retryPaths)...)
+				changed = append(changed, r.removedParentPaths(refreshCtx, change.RemovedPaths)...)
+				changed = append(changed, retries...)
 				checkpoints.drop(change.RemovedPaths)
-				sessions, refreshFailures := r.refresh(followCtx, changed, checkpoints)
+				sessions, refreshFailures := r.refresh(refreshCtx, changed, checkpoints)
 				updateRetryPaths(retryPaths, sessions, refreshFailures, change.RemovedPaths)
-				if mirrorState != nil {
-					current := mirrorState.current.Load()
+				if r.followMirrors != nil {
+					current := r.followMirrors.current.Load()
 					if current != nil && current != mirrorSnapshot {
 						mirrorSnapshot = current
 						mirrorCandidates = current.candidates
-						visibleSnapshotPaths = current.visiblePaths
+						visibleSnapshotPaths = maps.Clone(current.visiblePaths)
+						// The TUI can discard a manual refresh and retain its earlier rows.
+						maps.Copy(possiblyVisiblePaths, current.visiblePaths)
 						if mirrored := current.cloneSessions(); mirrored != nil {
 							sessionIndex = mirrored
 						} else if !codexIndexed {
 							sessionIndex = nil
-							mirrorState = nil
 						}
 					}
+				}
+				claimed, err := r.claimedSessionPaths(refreshCtx, sessions, func(path string) bool {
+					return mayBeVisible(path) || sessionIndex[path] != nil || retryPaths[path]
+				})
+				if err != nil {
+					continue
 				}
 				needsCodexSnapshot := r.pathsUseAgent(change.RemovedPaths, model.AgentCodex)
 				for _, session := range sessions {
 					needsCodexSnapshot = needsCodexSnapshot || session.Agent == model.AgentCodex
 				}
-				needsMirrorSnapshot := mirrorCandidates.affects(sessions, change.RemovedPaths)
+				indexRemovals := append(change.RemovedPaths, claimed...)
+				needsMirrorSnapshot := mirrorCandidates.affects(sessions, indexRemovals)
 				needsSnapshot := needsCodexSnapshot || needsMirrorSnapshot
 				initialized := false
 				if sessionIndex == nil && needsSnapshot {
-					allSessions, _, discoveryFailures, discoverErr := r.discoverSessionsWithDiagnostics(followCtx)
+					allSessions, _, discoveryFailures, discoverErr := r.discoverSessionsWithDiagnostics(refreshCtx)
 					if discoverErr == nil {
 						sessionIndex = indexFollowSessions(allSessions)
 						retryPaths = pathSet(discoveryFailures)
 						initialized = true
 					}
 				}
+				for _, path := range claimed {
+					delete(retryPaths, path)
+				}
 				codexIndexed = codexIndexed || needsCodexSnapshot
 				reconciledSnapshot := false
 				if sessionIndex != nil {
 					if !initialized {
-						if err := sessionIndex.apply(followCtx, sessions, change.RemovedPaths); err != nil {
+						if err := sessionIndex.apply(refreshCtx, sessions, indexRemovals); err != nil {
 							return
 						}
 					}
 					if codexIndexed || needsMirrorSnapshot {
 						var snapshotErr error
-						sessions, snapshotErr = sessionIndex.snapshot(followCtx)
+						sessions, snapshotErr = sessionIndex.snapshot(refreshCtx)
 						if snapshotErr != nil {
 							sessions = nil
 						} else {
@@ -219,17 +240,31 @@ func (r *Registry) Follow(ctx context.Context, options WatchOptions) (*Follower,
 				} else if needsSnapshot {
 					sessions = nil
 				}
-				removed := r.topLevelRemoved(followCtx, change.RemovedPaths)
+				claimed = slices.DeleteFunc(claimed, func(path string) bool { return !mayBeVisible(path) })
+				removed := mergePathRemovals(claimed, r.topLevelRemoved(refreshCtx, change.RemovedPaths))
 				if reconciledSnapshot {
 					currentPaths := sessionPathSet(sessions)
 					removed = mergePathRemovals(removed, droppedSessionPaths(visibleSnapshotPaths, currentPaths))
 					visibleSnapshotPaths = currentPaths
+				} else {
+					for _, path := range removed {
+						delete(visibleSnapshotPaths, path)
+					}
+					for _, session := range sessions {
+						visibleSnapshotPaths[session.Path] = true
+					}
 				}
 				if len(sessions) == 0 && len(removed) == 0 {
 					continue
 				}
 				if followCtx.Err() != nil {
 					return
+				}
+				for _, path := range removed {
+					delete(possiblyVisiblePaths, path)
+				}
+				for _, session := range sessions {
+					possiblyVisiblePaths[session.Path] = true
 				}
 				select {
 				case follower.updates <- SessionUpdate{Paths: change.Paths, RemovedPaths: removed, Sessions: sessions}:
@@ -367,6 +402,42 @@ func (r *Registry) pathsUseAgent(paths []string, agent model.AgentKind) bool {
 		}
 	}
 	return false
+}
+
+func (r *Registry) claimedSessionPaths(ctx context.Context, sessions []*model.Session, tracked func(string) bool) ([]string, error) {
+	var claimed []string
+	var visit func(Source, *model.Session) error
+	visit = func(adapter Source, session *model.Session) error {
+		for _, child := range session.Subagents {
+			if tracked(child.Path) {
+				parent, err := affectedPath(ctx, adapter, child.Path)
+				if err != nil {
+					return err
+				}
+				if parent != child.Path {
+					claimed = append(claimed, child.Path)
+				}
+			}
+			if err := visit(adapter, child); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, session := range sessions {
+		if len(session.Subagents) == 0 {
+			continue
+		}
+		for _, adapter := range r.sources {
+			if adapter.Agent() == session.Agent && insideAnyRoot(session.Path, adapter.Roots()) {
+				if err := visit(adapter, session); err != nil {
+					return nil, err
+				}
+				break
+			}
+		}
+	}
+	return claimed, nil
 }
 
 func (r *Registry) topLevelRemoved(ctx context.Context, paths []string) []string {

@@ -2,6 +2,7 @@ package agy
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -281,19 +282,19 @@ func (s Source) FingerprintContext(ctx context.Context, path string) (string, er
 	if err != nil {
 		return "", err
 	}
-	root, err := conversation.open()
+	forest, err := s.forest(ctx, conversation.brain())
 	if err != nil {
 		return "", err
 	}
-	defer root.Close()
-
-	info, err := logfile.StatRegularEntry(root, transcriptName)
-	if err != nil {
+	fingerprint := sha256.New()
+	if err := fingerprintTree(ctx, fingerprint, conversation, forest); err != nil {
 		return "", err
 	}
-	version := versionOf(info)
-	var fingerprint strings.Builder
-	fmt.Fprintf(&fingerprint, "%d:%d", version.mtime, version.size)
+	if claim, claimed := forest.parents[conversation.id()]; claimed {
+		fmt.Fprintf(fingerprint, "parent:%q\n", claim.parent)
+		fingerprintSidecar(fingerprint, claim.stamp)
+		return fmt.Sprintf("%x", fingerprint.Sum(nil)), nil
+	}
 
 	home, err := os.OpenRoot(s.home(conversation))
 	if err != nil {
@@ -303,25 +304,60 @@ func (s Source) FingerprintContext(ctx context.Context, path string) (string, er
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	id := filepath.Base(conversation.dir)
-	info, err = logfile.StatRegular(home, annotationName(id))
+	name := annotationName(conversation.id())
+	info, err := logfile.StatRegular(home, name)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		fingerprint.WriteString(":missing")
+		fmt.Fprintf(fingerprint, "%q:missing\n", name)
 	case err != nil:
 		return "", err
 	default:
 		version := versionOf(info)
-		fmt.Fprintf(&fingerprint, ":%d:%d", version.mtime, version.size)
+		fmt.Fprintf(fingerprint, "%q:%d:%d\n", name, version.mtime, version.size)
 	}
-	title, workspaceURI, err := s.metadata.summary(home, id)
+	title, workspaceURI, err := s.metadata.summary(home, conversation.id())
 	if err != nil {
 		return "", err
 	}
-	recentWorkspace, err := s.metadata.recentWorkspace(home, id)
+	recentWorkspace, err := s.metadata.recentWorkspace(home, conversation.id())
 	if err != nil {
 		return "", err
 	}
-	fmt.Fprintf(&fingerprint, ":%q:%q:%q", title, workspaceURI, recentWorkspace)
-	return fingerprint.String(), nil
+	fmt.Fprintf(fingerprint, "%q:%q:%q\n", title, workspaceURI, recentWorkspace)
+	return fmt.Sprintf("%x", fingerprint.Sum(nil)), nil
+}
+
+func fingerprintTree(ctx context.Context, fingerprint io.Writer, conversation conversationPath, forest *claimForest) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	root, err := conversation.open()
+	if err != nil {
+		return err
+	}
+	info, err := logfile.StatRegularEntry(root, transcriptName)
+	root.Close()
+	if err != nil {
+		return err
+	}
+	version := versionOf(info)
+	fmt.Fprintf(fingerprint, "transcript:%q:%d:%d:%d\n", conversation.id(), version.mtime, version.size, info.Mode())
+	node := forest.nodes[conversation.id()]
+	if node == nil {
+		return nil
+	}
+	for _, stamp := range node.sidecars {
+		fingerprintSidecar(fingerprint, stamp)
+	}
+	for _, edge := range node.children {
+		child := conversationPath{dir: filepath.Join(conversation.brain(), edge.child)}
+		if err := fingerprintTree(ctx, fingerprint, child, forest); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func fingerprintSidecar(fingerprint io.Writer, stamp sidecarStamp) {
+	fmt.Fprintf(fingerprint, "sidecar:%q:%d:%d:%x\n", stamp.name, stamp.version.mtime, stamp.version.size, stamp.digest)
 }
