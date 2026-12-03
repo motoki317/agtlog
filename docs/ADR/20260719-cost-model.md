@@ -50,7 +50,9 @@ slug, agtlog strips a known runtime suffix such as `-sol` and uses the base mode
 unknown slug uses the fallback model `gpt-5`, which `cmd/agtlog` passes to the Codex parser. The TUI
 prefixes such a cost with `~`, as in `~$4.20`. The `~` marks only a substituted rate: a cost at the
 logged model's own published rate has no `~`, although it is also an estimate. The detail view
-names both the logged model and the stand-in model.
+names both the logged model and the stand-in model. A rate from the
+[fallback tables](./20261203-fallback-pricing.md) counts as the slug's own rate and needs no
+stand-in.
 
 Each Codex `token_count` event carries a cumulative `total_token_usage` and a per-request
 `last_token_usage`. We treat the final `total_token_usage` value as authoritative. We use the
@@ -69,6 +71,9 @@ The binary embeds a LiteLLM snapshot as the release-time floor. At startup, a va
 omits keeps its embedded price. If the cache is absent, invalid, or older than 24 hours, the TUI
 starts a timeout-bounded background fetch. The fetch writes a validated replacement for the next
 launch. Prices do not change while agtlog runs.
+
+[Fallback pricing](./20261203-fallback-pricing.md) adds built-in and user rates for models that
+LiteLLM does not price, and the stand-in rules for agy models.
 
 `--offline` disables the fetch and keeps the embedded and cached tables. As
 [Machine-readable CLI](./20260805-machine-readable-cli.md) records, the `list`, `show`, and
