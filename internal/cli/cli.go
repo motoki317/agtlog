@@ -354,10 +354,11 @@ func parseTimeFilter(value string, now time.Time, location *time.Location) (time
 func relativeDuration(value string) (time.Duration, error) {
 	if strings.HasSuffix(value, "d") {
 		days, err := strconv.ParseFloat(strings.TrimSuffix(value, "d"), 64)
-		if err != nil || days <= 0 {
-			return 0, errors.New("invalid duration")
+		nanos := days * float64(24*time.Hour)
+		if err == nil && nanos >= 1 && nanos < 1<<63 {
+			return time.Duration(nanos), nil
 		}
-		return time.Duration(days * float64(24*time.Hour)), nil
+		return 0, errors.New("invalid duration")
 	}
 	duration, err := time.ParseDuration(value)
 	if err != nil || duration <= 0 {
