@@ -279,12 +279,8 @@ func ownModelCosts(session *model.Session) []ownModelCost {
 			header += " (est. · priced as " + displayModelName(pricingModel) + ")"
 		}
 		var lines []string
-		cacheWrite := model.Usage{
-			CacheCreation5mTokens: usage.CacheCreation5mTokens,
-			CacheCreation1hTokens: usage.CacheCreation1hTokens,
-		}.TotalTokens()
 		groups := costRateGroups(breakdown)
-		groupTokens := []int64{usage.CacheReadTokens, cacheWrite, usage.InputTokens, usage.OutputTokens}
+		groupTokens := []int64{usage.CacheReadTokens, usage.CacheWriteTokens(), usage.InputTokens, usage.OutputTokens}
 		if priced {
 			for index, group := range groups {
 				if group.buckets.TotalTokens() != groupTokens[index] {

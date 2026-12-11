@@ -313,11 +313,10 @@ func tokenTotals(usage model.Usage) TokenTotals {
 	if usage.InputIncludesCacheRead {
 		input = max(0, input-usage.CacheReadTokens)
 	}
-	cacheWrite := usage.CacheCreation5mTokens + usage.CacheCreation1hTokens
 	return TokenTotals{
 		UncachedInput: input,
 		Output:        usage.OutputTokens,
-		CacheWrite:    cacheWrite,
+		CacheWrite:    usage.CacheWriteTokens(),
 		CacheRead:     usage.CacheReadTokens,
 		Total:         usage.TotalTokens(),
 	}
