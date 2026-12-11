@@ -274,8 +274,8 @@ func TestLegacyLookupSkipsSymlinkedParent(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	source := NewSource(testParser(), []string{root})
-	if got := source.AffectedPath(agent); got != agent {
-		t.Fatalf("AffectedPath() = %q, want unmatched legacy file %q", got, agent)
+	if got, err := source.AffectedPathContext(t.Context(), agent); err != nil || got != agent {
+		t.Fatalf("AffectedPathContext() = %q, %v; want unmatched legacy file %q, nil", got, err, agent)
 	}
 }
 
@@ -289,10 +289,10 @@ func TestLegacyLookupNeedsSessionID(t *testing.T) {
 		}
 	}
 	source := NewSource(testParser(), []string{root})
-	if got := source.AffectedPath(agent); got != agent {
-		t.Fatalf("AffectedPath() = %q, want unmatched legacy file %q", got, agent)
+	if got, err := source.AffectedPathContext(t.Context(), agent); err != nil || got != agent {
+		t.Fatalf("AffectedPathContext() = %q, %v; want unmatched legacy file %q, nil", got, err, agent)
 	}
-	parent, err := source.Parse(parentPath)
+	parent, err := source.ParseContext(t.Context(), parentPath)
 	if err != nil {
 		t.Fatal(err)
 	}
