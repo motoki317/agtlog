@@ -588,6 +588,20 @@ func TestRegistryRejectsClaudeParserV15CacheFingerprint(t *testing.T) {
 	}
 }
 
+func TestRegistryRejectsCachedSessionWithNilDescendant(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	adapter := &countingSource{path: path}
+	registry := NewRegistry([]Source{adapter}, Options{CacheDir: t.TempDir()})
+	session := &model.Session{Path: path, Subagents: []*model.Session{{ID: "leaf"}, {
+		Subagents: []*model.Session{nil},
+	}}}
+	registry.storeCached(adapter, path, "fingerprint", session, nil)
+
+	if got, diagnostics, ok := registry.loadCached(adapter, path, "fingerprint"); ok || got != nil || diagnostics != nil {
+		t.Fatal("loadCached() did not return an empty miss for a nil descendant")
+	}
+}
+
 func TestRegistryRejectsCacheEntryTrailingJSON(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "session.jsonl")
