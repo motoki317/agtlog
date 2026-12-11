@@ -189,9 +189,7 @@ func (c Calculator) calculate(usage model.Usage, tiered bool) model.Cost {
 	return model.Cost{USD: card.cost(usage)}
 }
 
-// Breakdown prices usage from the rate table and ignores CostUSD. If a record
-// carries CostUSD, the breakdown total can differ from Calculate. No measured
-// Claude log carried one.
+// Breakdown ignores CostUSD, so its rate-based total can differ from Calculate.
 func (c Calculator) Breakdown(usage model.Usage) model.CostBreakdown {
 	return c.breakdown(usage, true)
 }
@@ -260,11 +258,9 @@ func (c Calculator) card(usage model.Usage, tiered bool) (rateCard, bool) {
 	return card, true
 }
 
-// tier returns the highest tier that the prompt exceeds. A fetched payload
-// decides how many tiers an entry has, so a binary search bounds the work that
-// every request pays.
+// Find the highest threshold strictly below the prompt size. Fetched tables can have
+// any number of tiers, so binary search bounds the per-request lookup.
 func (p Pricing) tier(promptTokens int64) (PriceTier, bool) {
-	// Every tier before index has a threshold below promptTokens.
 	index, _ := slices.BinarySearchFunc(p.Tiers, promptTokens, func(tier PriceTier, tokens int64) int {
 		return cmp.Compare(tier.Threshold, tokens)
 	})

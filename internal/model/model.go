@@ -215,11 +215,11 @@ const (
 	EventUsage         EventKind = "usage"
 )
 
-// ToolDetail is the full tool payload that an expanded tool call shows.
+// ToolDetail preserves the full multiline invocation and result for an expanded tool call.
 type ToolDetail struct {
-	Input  string // Full invocation with its newlines.
-	Diff   string // Unified diff body for edits, writes, and patches.
-	Output string // Full result with its newlines.
+	Input  string
+	Diff   string // Unified diff for edits, writes, and patches.
+	Output string
 }
 
 // RecordRef locates the physical JSONL line that produced an event.
@@ -244,11 +244,8 @@ type Event struct {
 	Duration      time.Duration
 	AgentID       string
 	Subagent      *Session
-	// Usage comes from the billed request that produced this event: a Claude
-	// assistant line or a Codex token_count. Only one event per request
-	// carries it, so a turn can sum FlowTokens and read PromptTokens from its
-	// last request without double counting. Usage is nil for an event without
-	// its own request.
+	// At most one event per billed request carries Usage; events without a request leave it nil.
+	// A turn sums FlowTokens and takes PromptTokens from its last request.
 	Usage *Usage
 	// Cost is the priced breakdown of the same request. The timeline uses it to
 	// split input-side cost from output-side cost. Cost is empty when Priced is
@@ -258,10 +255,8 @@ type Event struct {
 	Priced        bool
 	CostEstimated bool
 	PricingModel  string `json:"-"`
-	// Harness marks a user-role record that the agent harness injected, not text
-	// that a person typed: skill bodies, task notifications, compaction
-	// summaries, and command output. Both agents log these records as user turns,
-	// so the timeline needs the flag to label them.
+	// Harness distinguishes injected user-role records (skills, notifications, compaction summaries,
+	// and command output) from typed prompts so the timeline can label them.
 	Harness bool
 	// CompactTrigger ("manual" or "auto") and CompactPostTokens, the context size
 	// in tokens after the compaction, describe an EventCompact boundary. The log

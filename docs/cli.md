@@ -46,37 +46,29 @@ text and `agtlog: unexpected argument "list"` to stderr and exits 1.
 Flags can appear before or after the `show` selector or the `search` pattern. `--` ends flag
 parsing, and every later token is an operand, for example `agtlog search --limit 5 -- -pattern`.
 
-agtlog reads each agent's logs from a directory below each of its homes:
+See [agent homes and price settings](reference/settings.md) for shared flags, environment variables,
+missing-directory behavior, and pricing errors.
 
-| Agent | Default home | Variable that replaces it | Log directory | Added homes |
-| --- | --- | --- | --- | --- |
-| `claude` | `~/.config/claude` and `~/.claude` | `CLAUDE_CONFIG_DIR` | `projects` | `--claude-dir`, `AGTLOG_CLAUDE_DIRS` |
-| `codex` | `~/.codex` | `CODEX_HOME` | `sessions` | `--codex-dir`, `AGTLOG_CODEX_DIRS` |
-| `agy` | `~/.gemini/antigravity-cli` | none | `brain` | `--agy-dir`, `AGTLOG_AGY_DIRS` |
-| `freehand` | `~/.freehand` | `FREEHAND_HOME` | `sessions` | `--freehand-dir`, `AGTLOG_FREEHAND_DIRS` |
+### `--format`
 
-A missing log directory below a default home, or below a home that a variable names, yields no
-sessions and no error.
+`json` (default) or `text`. Text prints plain tables. Errors still use JSON.
 
-Each `--<agent>-dir` value adds an agent home. An added home never replaces the default home or the
-home that the variable names. To read only chosen homes, set that variable to them. agy has no such
-variable, so agtlog always reads its default home.
+### `-h`, `--help`
 
-If a command passes no `--<agent>-dir` flag for an agent, the `AGTLOG_<AGENT>_DIRS` list supplies
-that agent's added homes, with the separator that `PATH` uses. If an added home is missing or is not
-a directory, the command fails with `usage`. `--agent` skips this check and discovery for the other
-agents.
-
-Subcommands never start a background price refresh, so `--offline` only states the default.
-Combining `--offline` with `--refresh-prices` is a usage error. If the fallback price file
-`$XDG_CONFIG_HOME/agtlog/fallback-pricing.json` (`~/.config/agtlog/fallback-pricing.json` when
-`XDG_CONFIG_HOME` is unset) exists but cannot be read or is invalid, every command fails with
-`usage` and names the file.
+Print help for the verb instead of running it.
 
 ## Paging
 
-In every command, `--all` removes the count limit and sets `page.limit` to `0`. `--limit 0` is a
-usage error.
+### `--limit`, `--all`
+
+`--limit` is a positive count: by default 50 sessions for `list`, 200 events for `show`, or 30 hits
+for `search`. In every command, `--all` removes the count limit and sets `page.limit` to `0`.
+`--limit 0` is a usage error.
+
+### `--offset`
+
+Skip this many sessions (`list`) or ordered hits (`search`), or start at this full-timeline event
+index (`show`). The default is 0.
 
 Each command discovers the current logs. Event indices stay the same while a source timeline does
 not change. If a log changes between page requests, the caller must restart paging to get a
@@ -215,16 +207,27 @@ Cost totals have these required fields:
 }
 ```
 
+### `--project`, `--cwd`
+
+For `list` and `search`, `--project` matches the working directory’s basename. `--cwd` matches a
+working directory at or below the given path. With neither flag, both are unrestricted.
+
+### `--query`
+
 `--query` keeps a session when the characters of the query appear in order, not necessarily
 adjacent, in its agent, project, and title. The match ignores case. It reads these fields as a
 terminal shows them: escape sequences are removed, and control and format characters become
 spaces. The terminal UI filter uses the same match. `--query` does not change the row order.
+
+### `--since`, `--until`
 
 `--since` and `--until` filter on `updated_at`. A time value is an RFC 3339 timestamp, a local date
 such as `2026-08-01`, or a duration such as `7d`, `24h`, or `90m`. A duration counts back from the
 wall clock at command start. A local date means midnight in the local time zone of the machine.
 Because both bounds are inclusive, `--until 2026-08-05` includes midnight at the start of 5 August
 and excludes the rest of that day.
+
+### `--sort`, `--order`
 
 `--sort` orders rows by one field: `updated` by `updated_at`, `started` by `started_at`, `tokens`
 by `tokens.total`, `cost` by `cost.usd`, `turns` by `turns`, and `messages` by `messages`. The
@@ -280,6 +283,8 @@ A nested event object that is present has all of its fields:
 writes, and output that the request added. Event usage is diagnostic. For totals, use the session
 `tokens`, not a sum of events.
 
+### `--kind`
+
 `--kind K[,K...]` keeps the selected event kinds. `--offset` is an index into the full timeline
 before kind filtering, so `event.index` stays the same across filters. `page.next_offset` is one
 past the last returned index. If no event is returned, it equals `page.offset`.
@@ -288,9 +293,11 @@ past the last returned index. If no event is returned, it equals `page.offset`.
 `page.offset`. `page.complete` is `true` when no event of the selected kinds follows this page.
 `page.has_more` is its inverse.
 
+### `--max-text`, `--full`
+
 `--max-text N` bounds each text field of an event to N runes, 2000 by default, and `--full`
-removes the bound. A bounded field keeps its first and last runes around a `…` that replaces the
-middle, and the `…` counts toward N.
+(or `--max-text 0`) removes the bound. A bounded field keeps its first and last runes around a `…`
+that replaces the middle, and the `…` counts toward N.
 
 The complete JSON response of an event page is limited to 256 KiB, also with `--full`. A page
 stops before the event that crosses the limit. If the first event alone crosses the limit,
@@ -298,9 +305,13 @@ agtlog bounds its text fields and returns it. Resume at `page.next_offset`. If t
 non-text metadata alone exceeds the limit, the command fails with `internal` instead of writing an
 oversized document.
 
+### `--no-events`
+
 `--no-events` returns `session`, `subagent_refs`, and `totals` without reading the timeline.
 `events` is empty. Its `page` says nothing about which events exist, and its `limit` of `0` does
 not mean an unbounded request. Combining `--no-events` with `--raw` is a usage error.
+
+### `--raw`
 
 `--raw INDEX` selects a separate response that holds the exact source line of one event:
 
@@ -312,7 +323,7 @@ not mean an unbounded request. Combining `--no-events` with `--raw` is a usage e
     "index": 12,
     "path": "/workspace/logs/session.jsonl",
     "offset": 91234,
-    "length": 5120,
+    "length": 16,
     "raw_json": "{\"type\":\"event\"}"
   },
   "warnings": []
@@ -326,9 +337,7 @@ source. `--format text` with `--raw` is a usage error. The 256 KiB limit does no
 
 `search` matches the pattern against five fields of each event: `text`, `tool.input`, `tool.diff`,
 `tool.output`, and `tool.summary`. Each one holds the text of the `show` field of the same name
-before any `--max-text` bound. By default, the pattern matches as a case-insensitive substring
-with Unicode simple case folding. `--regex` reads the pattern as RE2, also case-insensitive.
-`--case-sensitive` keeps case in both modes.
+before any `--max-text` bound.
 
 ```json
 {
@@ -374,9 +383,18 @@ In a hit, `event.tool` is the tool name. `field` names the matching field, one o
 `range` is `[start, end]`, the half-open rune offsets of the first match in that field. `matches`
 counts the matches in that field.
 
+### `--regex`, `--case-sensitive`
+
+By default, the pattern matches as a case-insensitive substring with Unicode simple case folding.
+`--regex` reads the pattern as RE2, also case-insensitive. `--case-sensitive` keeps case in both modes.
+
+### `--snippet`
+
 `snippet` is the field text from S runes before the first match to S runes after it. S is the
 `--snippet` value, 200 by default. A `…` replaces the text cut from either side. In `snippet`, the
 match therefore starts at rune offset `start`, or at S + 1 when `start` is greater than S.
+
+### `--session`, `--kind`
 
 `search` accepts the session filters of `list` except `--query`: `--agent`, `--project`, `--cwd`,
 `--since`, and `--until`. `--session SELECTOR` limits the search to one node. The filters test each

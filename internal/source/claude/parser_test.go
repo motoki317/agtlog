@@ -1201,7 +1201,6 @@ func TestParseBuildsUnifiedSessionMetadata(t *testing.T) {
 	if session.GitBranch != "orbit/alpha" || !session.StartedAt.Equal(started) || !session.UpdatedAt.Equal(updated) {
 		t.Errorf("Parse() metadata = branch %q, started %v, updated %v", session.GitBranch, session.StartedAt, session.UpdatedAt)
 	}
-	// The fixture has one user prompt, and its assistant records have no content.
 	if session.Messages != 1 {
 		t.Errorf("Parse().Messages = %d, want 1", session.Messages)
 	}
