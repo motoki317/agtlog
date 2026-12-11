@@ -164,41 +164,41 @@ func buildShowResponse(selected graphNode, nodes []graphNode, options showOption
 		SubagentRefs:  nonNil(refs),
 		Totals:        showTotals(selected.session),
 		Events:        []Event{},
+		Page:          ShowPage{Offset: options.offset, NextOffset: options.offset, Complete: true},
 		Warnings:      []Warning{},
 	}
-	if options.noEvents {
-		response.Page = ShowPage{Offset: options.offset, NextOffset: options.offset, Complete: true}
-		if !showResponseFits(response) {
-			return ShowResponse{}, runtimeError("internal", "session metadata exceeds the show response budget")
-		}
-		return response, nil
-	}
-	if !showResponseFits(response) {
-		return ShowResponse{}, runtimeError("internal", "session metadata exceeds the show response budget")
-	}
 	kinds, _ := parseKinds(options.kind)
-	total := 0
-	for _, event := range selected.session.Events {
-		if kinds == nil || kinds[event.Kind] {
-			total++
+	if !options.noEvents {
+		if !options.all {
+			response.Page.Limit = options.limit
 		}
-	}
-	limit := options.limit
-	if options.all {
-		limit = 0
+		for _, event := range selected.session.Events {
+			if kinds == nil || kinds[event.Kind] {
+				response.Page.Total++
+			}
+		}
 	}
 	size := newShowResponseSize(response)
+	if size.bytes(response.Page) > machineResponseBudgetBytes {
+		return ShowResponse{}, runtimeError("internal", "session metadata exceeds the show response budget")
+	}
+	if options.noEvents {
+		return response, nil
+	}
 	budgetStopped := false
 	for index, event := range selected.session.Events {
 		if index < options.offset || kinds != nil && !kinds[event.Kind] {
 			continue
 		}
-		if limit > 0 && len(response.Events) >= limit {
+		if response.Page.Limit > 0 && len(response.Events) >= response.Page.Limit {
 			break
 		}
 		// has_more is unknown until the page ends, so the check counts the page
 		// as it stands after this event.
-		page := ShowPage{Offset: options.offset, Limit: limit, Returned: len(response.Events) + 1, Total: total, NextOffset: index + 1}
+		page := response.Page
+		page.Returned++
+		page.NextOffset = index + 1
+		page.Complete = false
 		candidate := eventDTO(index, event, nodes, options.maxText)
 		candidateBytes := encodedEventBytes(candidate)
 		if size.bytesWith(candidateBytes, page) > machineResponseBudgetBytes {
@@ -215,28 +215,12 @@ func buildShowResponse(selected graphNode, nodes []graphNode, options showOption
 			candidate, candidateBytes = fitted, encodedEventBytes(fitted)
 		}
 		response.Events = append(response.Events, candidate)
+		response.Page = page
 		size.add(candidateBytes)
 	}
-	next := options.offset
-	if len(response.Events) > 0 {
-		next = response.Events[len(response.Events)-1].Index + 1
-	}
-	hasMore := budgetStopped || matchingEventAtOrAfter(selected.session.Events, kinds, next)
-	response.Page = ShowPage{
-		Offset:     options.offset,
-		Limit:      limit,
-		Returned:   len(response.Events),
-		Total:      total,
-		HasMore:    hasMore,
-		NextOffset: next,
-		Complete:   !hasMore,
-	}
+	response.Page.HasMore = budgetStopped || matchingEventAtOrAfter(selected.session.Events, kinds, response.Page.NextOffset)
+	response.Page.Complete = !response.Page.HasMore
 	return response, nil
-}
-
-func showResponseFits(response ShowResponse) bool {
-	encoded, _ := json.MarshalIndent(response, "", "  ")
-	return len(encoded)+1 <= machineResponseBudgetBytes
 }
 
 // showResponseSize counts the budgeted bytes of a show response as events are
@@ -254,8 +238,12 @@ func newShowResponseSize(response ShowResponse) showResponseSize {
 	return showResponseSize{withoutPage: len(encoded) + 1 - indentedBytes(response.Page, "  ")}
 }
 
+func (size showResponseSize) bytes(page ShowPage) int {
+	return size.withoutPage + indentedBytes(page, "  ") + size.events
+}
+
 func (size showResponseSize) bytesWith(eventBytes int, page ShowPage) int {
-	return size.withoutPage + indentedBytes(page, "  ") + size.events + size.growth(eventBytes)
+	return size.bytes(page) + size.growth(eventBytes)
 }
 
 func (size *showResponseSize) add(eventBytes int) {
