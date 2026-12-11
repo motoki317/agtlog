@@ -2,6 +2,7 @@ package model
 
 import (
 	"math"
+	"strings"
 	"time"
 )
 
@@ -279,9 +280,10 @@ type DuplicateOwner struct {
 }
 
 type Session struct {
-	ID    string
-	Agent AgentKind
-	Path  string
+	ID               string
+	Agent            AgentKind
+	Path             string
+	SourceInlineName string `json:",omitempty"`
 	// SourceSize is the byte length that summary parsing read. Detail loading
 	// reads no further. Zero means that the bound is unknown.
 	SourceSize int64
@@ -316,6 +318,28 @@ type Session struct {
 	Events              []Event
 	Group               bool
 	Subagents           []*Session
+}
+
+// SetSourcePath keeps the display path compatible with summaries already on disk.
+func (s *Session) SetSourcePath(file, inlineName string) {
+	s.Path, s.SourceInlineName = file, inlineName
+	if inlineName != "" {
+		s.Path += "#" + inlineName
+	}
+}
+
+func (s *Session) InlineName() string {
+	if s.Group {
+		return s.ID
+	}
+	return s.SourceInlineName
+}
+
+func (s *Session) PhysicalPath() string {
+	if name := s.InlineName(); name != "" {
+		return strings.TrimSuffix(s.Path, "#"+name)
+	}
+	return s.Path
 }
 
 func (s *Session) ObserveTimestamp(stamp time.Time) {

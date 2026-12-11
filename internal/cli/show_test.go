@@ -86,20 +86,27 @@ func TestShowRejectsEventKindsOutsideWireVersion(t *testing.T) {
 }
 
 func TestResolveSelectorAcceptsEverySelectorForm(t *testing.T) {
-	child := &model.Session{ID: "thread-review-789", Agent: model.AgentCodex, AgentPath: "/root/review_x", Path: "/logs/root-a.jsonl#review_x"}
-	root := &model.Session{ID: "session-alpha-123", Agent: model.AgentCodex, Path: "/logs/root-a.jsonl", Subagents: []*model.Session{child}}
+	dir := filepath.Join(t.TempDir(), "project#orbit")
+	rootPath := filepath.Join(dir, "root-a.jsonl")
+	child := &model.Session{ID: "thread-review-789", Agent: model.AgentCodex, AgentPath: "/root/review_x"}
+	child.SetSourcePath(rootPath, "review_x")
+	root := &model.Session{ID: "session-alpha-123", Agent: model.AgentCodex, Path: rootPath, Subagents: []*model.Session{child}}
+	real := &model.Session{ID: "sidecar", Path: filepath.Join(dir, "side#car.jsonl"), Agent: model.AgentCodex}
+	root.Subagents = append(root.Subagents, real)
 	nodes := indexSessionGraphs([]*model.Session{root})
 	tests := []struct {
 		name     string
 		selector string
 		wantRef  string
 	}{
+		{name: "sidecar ID", selector: real.ID, wantRef: "codex:session-alpha-123#sidecar"},
+		{name: "sidecar path", selector: real.Path, wantRef: "codex:session-alpha-123#sidecar"},
 		{name: "canonical root", selector: "codex:session-alpha-123", wantRef: "codex:session-alpha-123"},
 		{name: "canonical child", selector: "codex:session-alpha-123#review_x", wantRef: "codex:session-alpha-123#review_x"},
 		{name: "bare id", selector: "session-alpha-123", wantRef: "codex:session-alpha-123"},
 		{name: "unique prefix", selector: "session-a", wantRef: "codex:session-alpha-123"},
 		{name: "thread id", selector: "thread-review-789", wantRef: "codex:session-alpha-123#review_x"},
-		{name: "absolute path", selector: "/logs/root-a.jsonl", wantRef: "codex:session-alpha-123"},
+		{name: "absolute path", selector: rootPath, wantRef: "codex:session-alpha-123"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -333,7 +340,8 @@ func TestWorkflowGroupRunIDSelectorReportsAmbiguity(t *testing.T) {
 }
 
 func TestCanonicalRefsEscapeDelimitersFromLogs(t *testing.T) {
-	child := &model.Session{ID: "review#one", Agent: model.AgentClaude, AgentPath: "/root/review#one", Path: "/logs/root.jsonl#review#one"}
+	child := &model.Session{ID: "review#one", Agent: model.AgentClaude, AgentPath: "/root/review#one"}
+	child.SetSourcePath("/logs/root.jsonl", "review#one")
 	root := &model.Session{ID: "root#review", Agent: model.AgentClaude, Path: "/logs/root.jsonl", Subagents: []*model.Session{child}}
 	nodes := indexSessionGraphs([]*model.Session{root})
 	if len(nodes) != 2 || nodes[0].ref != "claude:root%23review" || nodes[1].ref != "claude:root%23review#review%23one" {

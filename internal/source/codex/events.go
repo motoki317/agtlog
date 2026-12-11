@@ -42,9 +42,8 @@ func (p Parser) loadEventsRecursive(ctx context.Context, session *model.Session,
 	if depth > maxAgentDepth {
 		return fmt.Errorf("subagent nesting exceeds %d levels", maxAgentDepth)
 	}
-	// A "<file>#<agent path>" placeholder has no sidecar, and the file before
-	// "#" is its parent's, whose records describe the parent.
-	if strings.Contains(session.Path, "#") {
+	// Placeholder events belong to the parent, not to a separate sidecar.
+	if session.InlineName() != "" {
 		return p.loadSubagentEvents(ctx, session, depth, visited, recursive)
 	}
 	path := session.Path

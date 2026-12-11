@@ -27,7 +27,7 @@ func NewParser(calculator cost.Calculator, defaultPricingModel string) Parser {
 }
 
 func (p Parser) CacheFingerprint() string {
-	return "codex-parser-v30"
+	return "codex-parser-v31"
 }
 
 type tokenUsage struct {
@@ -903,7 +903,6 @@ func addSubagent(root *model.Session, sourcePath, agentPath, threadID string, ti
 			child = &model.Session{
 				ID:        name,
 				Agent:     model.AgentCodex,
-				Path:      sourcePath + "#" + strings.Join(parts[:index+1], "/"),
 				CWD:       root.CWD,
 				Project:   root.Project,
 				Title:     name,
@@ -911,12 +910,13 @@ func addSubagent(root *model.Session, sourcePath, agentPath, threadID string, ti
 				StartedAt: timestamp,
 				UpdatedAt: timestamp,
 			}
+			child.SetSourcePath(sourcePath, strings.Join(parts[:index+1], "/"))
 			parent.Subagents = append(parent.Subagents, child)
 		}
 		if index == len(parts)-1 && threadID != "" {
 			child.ID = threadID
 			if rollout := siblingRollout(sourcePath, threadID); rollout != "" {
-				child.Path = rollout
+				child.SetSourcePath(rollout, "")
 			}
 		}
 		parent = child

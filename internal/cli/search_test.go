@@ -417,14 +417,14 @@ func TestSearchScopedFailsForKnownUnreadableDescendant(t *testing.T) {
 	root := &model.Session{
 		ID:        "root-session",
 		Agent:     model.AgentClaude,
-		Path:      "/logs/project-orbit/root-session.jsonl",
+		Path:      "/logs/project#orbit/root-session.jsonl",
 		UpdatedAt: time.Now(),
 	}
 	registry := &fakeRegistry{
 		sessions: []*model.Session{root},
 		diagnostics: []source.DiscoveryDiagnostic{{
 			Agent: model.AgentClaude,
-			Path:  "/logs/project-orbit/root-session/subagents/agent-broken.jsonl",
+			Path:  "/logs/project#orbit/root-session/subagents/agent-broken.jsonl",
 			Err:   errors.New("session path is not a regular file"),
 		}},
 	}
@@ -439,14 +439,14 @@ func TestSearchScopedChildIgnoresUnreadableSibling(t *testing.T) {
 	child := &model.Session{
 		ID:        "good-child",
 		Agent:     model.AgentClaude,
-		Path:      "/logs/project-orbit/root-session/subagents/agent-good.jsonl",
+		Path:      "/logs/project#orbit/root-session/subagents/agent-good.jsonl",
 		UpdatedAt: time.Now(),
 		Events:    []model.Event{{Kind: model.EventUser, Text: "needle"}},
 	}
 	root := &model.Session{
 		ID:        "root-session",
 		Agent:     model.AgentClaude,
-		Path:      "/logs/project-orbit/root-session.jsonl",
+		Path:      "/logs/project#orbit/root-session.jsonl",
 		UpdatedAt: time.Now(),
 		Subagents: []*model.Session{child},
 	}
@@ -454,7 +454,7 @@ func TestSearchScopedChildIgnoresUnreadableSibling(t *testing.T) {
 		sessions: []*model.Session{root},
 		diagnostics: []source.DiscoveryDiagnostic{{
 			Agent: model.AgentClaude,
-			Path:  "/logs/project-orbit/root-session/subagents/agent-broken.jsonl",
+			Path:  "/logs/project#orbit/root-session/subagents/agent-broken.jsonl",
 			Err:   errors.New("session path is not a regular file"),
 		}},
 	}
@@ -472,9 +472,9 @@ func TestSearchScopedChildIgnoresUnreadableSibling(t *testing.T) {
 }
 
 func TestSearchKeepsReadableRootHitsWhenDescendantFails(t *testing.T) {
-	child := &model.Session{ID: "child-session", Agent: model.AgentClaude, Path: "/logs/child.jsonl"}
+	child := &model.Session{ID: "child-session", Agent: model.AgentClaude, Path: "/logs/project#orbit/child#1.jsonl"}
 	root := &model.Session{
-		ID: "root-session", Agent: model.AgentClaude, Path: "/logs/root.jsonl", UpdatedAt: time.Now(), Subagents: []*model.Session{child},
+		ID: "root-session", Agent: model.AgentClaude, Path: "/logs/project#orbit/root.jsonl", UpdatedAt: time.Now(), Subagents: []*model.Session{child},
 		Events: []model.Event{{Kind: model.EventUser, Text: "relay signal"}},
 	}
 	registry := &fakeRegistry{sessions: []*model.Session{root}, load: func(session *model.Session) error {
