@@ -18,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/motoki317/agtlog/internal/logfile"
 )
 
 //go:embed data/litellm-pricing.json
@@ -179,23 +181,12 @@ func readPricingResponse(reader io.Reader, limit int64) ([]byte, error) {
 }
 
 func readPricingFile(path string) ([]byte, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("pricing file is not a regular file")
-	}
-	file, err := os.Open(path)
+	file, opened, err := logfile.OpenRegularPath(path)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
-	opened, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !opened.Mode().IsRegular() || opened.Size() > maxPricingBytes {
+	if opened.Size() > maxPricingBytes {
 		return nil, fmt.Errorf("pricing file is not a bounded regular file")
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxPricingBytes+1))

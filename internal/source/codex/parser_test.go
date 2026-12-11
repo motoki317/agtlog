@@ -3229,6 +3229,9 @@ func TestLoadEventsRejectsSymlinkSwap(t *testing.T) {
 	if err := os.Symlink(realPath, linkPath); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := testParser().ParseContext(context.Background(), linkPath); err == nil {
+		t.Fatal("ParseContext() accepted a symlinked session")
+	}
 	session := &model.Session{Path: linkPath, Agent: model.AgentCodex}
 	if err := testParser().LoadEvents(context.Background(), session); err == nil {
 		t.Fatal("LoadEvents() accepted a symlinked session")

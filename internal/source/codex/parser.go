@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/motoki317/agtlog/internal/cost"
+	"github.com/motoki317/agtlog/internal/logfile"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source/jsonl"
 )
@@ -403,16 +404,12 @@ func (p Parser) parseResumableContextAfterValidation(ctx context.Context, path s
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	file, err := os.Open(path)
+	file, info, err := logfile.OpenRegularPathEntry(path)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer file.Close()
 
-	info, err := file.Stat()
-	if err != nil {
-		return nil, nil, err
-	}
 	var accumulator *summaryAccumulator
 	resumeAt := int64(0)
 	lastLineBytes := int64(0)

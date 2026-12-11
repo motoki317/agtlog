@@ -5,10 +5,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path"
 	"slices"
 	"strconv"
@@ -17,6 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/motoki317/agtlog/internal/logfile"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source/jsonl"
 )
@@ -53,11 +52,7 @@ func (p Parser) loadEventsRecursive(ctx context.Context, session *model.Session,
 	}
 	visited[path] = true
 	defer delete(visited, path)
-	info, err := os.Lstat(path)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return errors.New("session path is not a regular file")
-	}
-	file, err := os.Open(path)
+	file, _, err := logfile.OpenRegularPathEntry(path)
 	if err != nil {
 		return err
 	}

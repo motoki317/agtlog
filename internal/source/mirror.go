@@ -4,12 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"io"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"sync/atomic"
 
+	"github.com/motoki317/agtlog/internal/logfile"
 	"github.com/motoki317/agtlog/internal/model"
 )
 
@@ -194,17 +194,12 @@ func digestSessionSourceContext(ctx context.Context, session *model.Session, dig
 	if digest, exists := digests[path]; exists {
 		return digest, nil
 	}
-	file, err := os.Open(path)
+	file, _, err := logfile.OpenRegularPath(path)
 	if err != nil {
 		digests[path] = sourceDigest{}
 		return sourceDigest{}, nil
 	}
 	defer func() { _ = file.Close() }()
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		digests[path] = sourceDigest{}
-		return sourceDigest{}, nil
-	}
 	hash := sha256.New()
 	if _, err := io.Copy(hash, &contextReader{ctx: ctx, reader: file}); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {

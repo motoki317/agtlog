@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/motoki317/agtlog/internal/logfile"
 	"github.com/motoki317/agtlog/internal/model"
-	"github.com/motoki317/agtlog/internal/source/internal/logfile"
 	"github.com/motoki317/agtlog/internal/source/jsonl"
 )
 

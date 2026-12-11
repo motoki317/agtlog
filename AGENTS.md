@@ -23,9 +23,8 @@ subcommands give scripts the same sessions as JSON.
   `CacheFingerprint` so that agtlog parses cached sessions again.
 - `internal/source/jsonl` reads size-bounded JSONL lines with their byte offsets and decodes
   records.
-- `internal/source/internal` holds code that the adapters share: root normalization, and in
-  `logfile`, opening a log file only if it is a regular file, so a FIFO or device cannot block a
-  read.
+- `internal/source/internal` holds shared adapter root normalization.
+- `internal/logfile` checks file type and identity when opening regular files for source and pricing reads.
 - `internal/cli` implements the subcommands. `docs/cli.md` is their versioned JSON contract.
 - `internal/tui` contains the session list, detail screens, key map, help, and styles.
   `docs/design.md` records the rules that a new screen, column, or key must follow.

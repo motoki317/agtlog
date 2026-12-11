@@ -262,3 +262,40 @@ func TestSourceLinksLegacyAgentFileToParent(t *testing.T) {
 		t.Fatalf("AffectedPath() = %q, want %q", got, parentPath)
 	}
 }
+
+func TestLegacyLookupSkipsSymlinkedParent(t *testing.T) {
+	root := tempRoot(t)
+	agent := filepath.Join(root, "agent-scout.jsonl")
+	if err := os.WriteFile(agent, []byte(`{"sessionId":"example"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(agent, filepath.Join(root, "parent.jsonl")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	source := NewSource(testParser(), []string{root})
+	if got := source.AffectedPath(agent); got != agent {
+		t.Fatalf("AffectedPath() = %q, want unmatched legacy file %q", got, agent)
+	}
+}
+
+func TestLegacyLookupNeedsSessionID(t *testing.T) {
+	root := tempRoot(t)
+	agent := filepath.Join(root, "agent-scout.jsonl")
+	parentPath := filepath.Join(root, "parent.jsonl")
+	for _, path := range []string{agent, parentPath} {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := NewSource(testParser(), []string{root})
+	if got := source.AffectedPath(agent); got != agent {
+		t.Fatalf("AffectedPath() = %q, want unmatched legacy file %q", got, agent)
+	}
+	parent, err := source.Parse(parentPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(parent.Subagents) != 0 {
+		t.Fatalf("parsed parent has %d legacy children, want none", len(parent.Subagents))
+	}
+}

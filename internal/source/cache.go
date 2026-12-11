@@ -16,6 +16,7 @@ import (
 	"time"
 
 	jsoniter "github.com/json-iterator/go"
+	"github.com/motoki317/agtlog/internal/logfile"
 	"github.com/motoki317/agtlog/internal/model"
 )
 
@@ -83,11 +84,7 @@ func loadCacheDataFromRootContext(ctx context.Context, root *os.Root, adapter So
 		return nil, false
 	}
 	defer func() { _ = namespaceRoot.Close() }()
-	info, err = namespaceRoot.Lstat(entryPath)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 || info.Size() > maxSummaryCacheBytes {
-		return nil, false
-	}
-	data, err := readRootFileContext(ctx, namespaceRoot, entryPath, info.Size())
+	data, err := readRootFileContext(ctx, namespaceRoot, entryPath)
 	return data, err == nil
 }
 
@@ -139,13 +136,16 @@ func (r *contextReader) Read(buffer []byte) (int, error) {
 	return r.reader.Read(buffer)
 }
 
-func readRootFileContext(ctx context.Context, root *os.Root, path string, size int64) ([]byte, error) {
-	file, err := root.Open(path)
+func readRootFileContext(ctx context.Context, root *os.Root, path string) ([]byte, error) {
+	file, info, err := logfile.OpenRegularEntry(root, path)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = file.Close() }()
-	data := make([]byte, 0, min(size, maxSummaryCacheBytes))
+	if info.Mode().Perm()&0o022 != 0 || info.Size() > maxSummaryCacheBytes {
+		return nil, errors.New("invalid cache entry permissions or size")
+	}
+	data := make([]byte, 0, info.Size())
 	buffer := make([]byte, 128<<10)
 	for {
 		if err := ctx.Err(); err != nil {

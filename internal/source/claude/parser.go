@@ -19,6 +19,7 @@ import (
 	"unicode"
 
 	"github.com/motoki317/agtlog/internal/cost"
+	"github.com/motoki317/agtlog/internal/logfile"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source/jsonl"
 )
@@ -176,7 +177,7 @@ func NewParser(calculator cost.Calculator) Parser {
 }
 
 func (p Parser) CacheFingerprint() string {
-	return "claude-parser-v22"
+	return "claude-parser-v23"
 }
 
 func (p Parser) Parse(path string) (*model.Session, error) {
@@ -244,11 +245,7 @@ func (p Parser) loadEvents(ctx context.Context, session *model.Session, depth in
 		return nil
 	}
 
-	info, err := os.Lstat(session.Path)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return errors.New("session path is not a regular file")
-	}
-	file, err := os.Open(session.Path)
+	file, _, err := logfile.OpenRegularPathEntry(session.Path)
 	if err != nil {
 		return err
 	}
@@ -1071,7 +1068,7 @@ func (p Parser) parse(ctx context.Context, path string, depth int, visited map[s
 			}
 		}
 	}
-	if depth == 0 {
+	if depth == 0 && session.ID != "" {
 		legacyPaths, _ := filepath.Glob(filepath.Join(filepath.Dir(path), "agent-*.jsonl"))
 		for _, legacyPath := range legacyPaths {
 			if err := ctx.Err(); err != nil {
@@ -1124,25 +1121,11 @@ func (p Parser) readClaudeSubagentSidecar(path string) claudeSubagentSidecar {
 }
 
 func readClaudeSubagentMetadata(path string) ([]byte, error) {
-	pathInfo, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if pathInfo.Mode()&os.ModeSymlink != 0 || !pathInfo.Mode().IsRegular() {
-		return nil, errors.New("subagent metadata is not a regular file")
-	}
-	file, err := os.Open(path)
+	file, _, err := logfile.OpenRegularPathEntry(path)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = file.Close() }()
-	openedInfo, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !openedInfo.Mode().IsRegular() || !os.SameFile(pathInfo, openedInfo) {
-		return nil, errors.New("subagent metadata changed while opening")
-	}
 	content, err := io.ReadAll(io.LimitReader(file, maxClaudeSubagentMetadataBytes+1))
 	if err != nil {
 		return nil, err
@@ -1379,7 +1362,7 @@ func attachSubagent(parent, subagent *model.Session) {
 }
 
 func sessionIDFromFileContext(ctx context.Context, path string) string {
-	file, err := os.Open(path)
+	file, _, err := logfile.OpenRegularPathEntry(path)
 	if err != nil {
 		return ""
 	}
@@ -1400,7 +1383,7 @@ func sessionIDFromFileContext(ctx context.Context, path string) string {
 }
 
 func (p Parser) parseFile(ctx context.Context, path string) (*model.Session, map[string]string, string, error) {
-	file, err := os.Open(path)
+	file, _, err := logfile.OpenRegularPathEntry(path)
 	if err != nil {
 		return nil, nil, "", err
 	}

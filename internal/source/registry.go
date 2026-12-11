@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/motoki317/agtlog/internal/logfile"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source/jsonl"
 )
@@ -30,28 +31,14 @@ func ReadRecord(ctx context.Context, ref model.RecordRef) ([]byte, error) {
 	if ref.Path == "" || ref.Offset < 0 || ref.Length <= 0 || ref.Length > jsonl.MaxLineBytes {
 		return nil, fmt.Errorf("%w: invalid record reference", ErrRecordRead)
 	}
-	info, err := os.Lstat(ref.Path)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRecordRead, err)
+	file, _, err := logfile.OpenRegularPathEntry(ref.Path)
+	if errors.Is(err, logfile.ErrIdentityChanged) {
+		return nil, ErrRecordChanged
 	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%w: source path is not a regular file", ErrRecordRead)
-	}
-	file, err := os.Open(ref.Path)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrRecordRead, err)
 	}
 	defer func() { _ = file.Close() }()
-	openedInfo, err := file.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRecordRead, err)
-	}
-	if !openedInfo.Mode().IsRegular() {
-		return nil, fmt.Errorf("%w: source path is not a regular file", ErrRecordRead)
-	}
-	if !os.SameFile(info, openedInfo) {
-		return nil, ErrRecordChanged
-	}
 	record := make([]byte, int(ref.Length))
 	if _, err := file.ReadAt(record, ref.Offset); err != nil {
 		if errors.Is(err, io.EOF) {

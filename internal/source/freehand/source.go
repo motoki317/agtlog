@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/motoki317/agtlog/internal/cost"
+	"github.com/motoki317/agtlog/internal/logfile"
 	"github.com/motoki317/agtlog/internal/model"
 	sourceinternal "github.com/motoki317/agtlog/internal/source/internal"
-	"github.com/motoki317/agtlog/internal/source/internal/logfile"
 	"github.com/motoki317/agtlog/internal/source/jsonl"
 )
 
