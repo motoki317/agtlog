@@ -101,6 +101,9 @@ func loadCachedFromRootContext(ctx context.Context, root *os.Root, adapter Sourc
 	if decoder.Decode(&entry) != nil || decoder.Decode(&struct{}{}) != io.EOF || entry.Version != cacheVersion || entry.Agent != adapter.Agent() || entry.Fingerprint != fingerprint || entry.Session == nil || entry.Session.Path != path {
 		return nil, nil, false
 	}
+	if !validCachedSessionTree(ctx, entry.Session) {
+		return nil, nil, false
+	}
 	diagnostics := make([]DiscoveryDiagnostic, 0, len(entry.Diagnostics))
 	for _, diagnostic := range entry.Diagnostics {
 		if ctx.Err() != nil {
@@ -109,6 +112,18 @@ func loadCachedFromRootContext(ctx context.Context, root *os.Root, adapter Sourc
 		diagnostics = append(diagnostics, DiscoveryDiagnostic{Agent: adapter.Agent(), Path: diagnostic.Path, Err: errors.New(diagnostic.Message)})
 	}
 	return entry.Session, diagnostics, true
+}
+
+func validCachedSessionTree(ctx context.Context, session *model.Session) bool {
+	if ctx.Err() != nil || session == nil {
+		return false
+	}
+	for _, child := range session.Subagents {
+		if !validCachedSessionTree(ctx, child) {
+			return false
+		}
+	}
+	return true
 }
 
 func loadPartFromRootContext(ctx context.Context, root *os.Root, adapter Source, path string) ([]byte, bool) {
