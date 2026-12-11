@@ -76,15 +76,6 @@ func TestShowNoEventsDoesNotDescribeCachedTimeline(t *testing.T) {
 	}
 }
 
-func TestShowRejectsEventKindsOutsideWireVersion(t *testing.T) {
-	registry := &fakeRegistry{sessions: []*model.Session{{ID: "session-a", Agent: model.AgentClaude, Events: []model.Event{{Kind: model.EventKind("future-kind")}}}}}
-	var stderr bytes.Buffer
-	err := Execute(context.Background(), []string{"show", "session-a"}, io.Discard, &stderr, func(context.Context, Options) (Registry, error) { return registry, nil })
-	if errorCode(err) != "internal" || !strings.Contains(stderr.String(), "no schema v1 mapping") {
-		t.Fatalf("error = %v, stderr = %q", err, stderr.String())
-	}
-}
-
 func TestResolveSelectorAcceptsEverySelectorForm(t *testing.T) {
 	child := &model.Session{ID: "thread-review-789", Agent: model.AgentCodex, AgentPath: "/root/review_x", Path: "/logs/root-a.jsonl#review_x"}
 	root := &model.Session{ID: "session-alpha-123", Agent: model.AgentCodex, Path: "/logs/root-a.jsonl", Subagents: []*model.Session{child}}

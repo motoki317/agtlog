@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -45,6 +46,10 @@ func wireEventKind(kind model.EventKind) (string, bool) {
 		return "", false
 	}
 	return string(kind), true
+}
+
+func unmappedEventKindError(kind model.EventKind) error {
+	return fmt.Errorf("event kind %q has no schema v%d mapping", kind, SchemaVersion)
 }
 
 type Warning struct {
