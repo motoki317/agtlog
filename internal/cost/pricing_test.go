@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/motoki317/agtlog/internal/cachedir"
 	"github.com/motoki317/agtlog/internal/model"
 )
 
@@ -773,6 +774,16 @@ func TestReadPricingFileSupportsParseableXDGFiles(t *testing.T) {
 	})
 }
 
+func writePricingFixture(t *testing.T, dir string, data []byte) error {
+	t.Helper()
+	root, err := cachedir.OpenOrCreate(dir, nil)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return storePricingCache(t.Context(), root, data)
+}
+
 func TestStorePricingCacheSupportsXDGDirectoryLayouts(t *testing.T) {
 	t.Run("symlink", func(t *testing.T) {
 		parent := t.TempDir()
@@ -781,7 +792,7 @@ func TestStorePricingCacheSupportsXDGDirectoryLayouts(t *testing.T) {
 		if err := os.Symlink(target, cacheDir); err != nil {
 			t.Fatal(err)
 		}
-		if err := storePricingCache(cacheDir, []byte("{}")); err != nil {
+		if err := writePricingFixture(t, cacheDir, []byte("{}")); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := os.Stat(filepath.Join(target, pricingCacheName)); err != nil {
@@ -793,7 +804,7 @@ func TestStorePricingCacheSupportsXDGDirectoryLayouts(t *testing.T) {
 		if err := os.Chmod(cacheDir, 0o770); err != nil {
 			t.Fatal(err)
 		}
-		if err := storePricingCache(cacheDir, []byte("{}")); err != nil {
+		if err := writePricingFixture(t, cacheDir, []byte("{}")); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -805,7 +816,7 @@ func TestStorePricingCacheSupportsXDGDirectoryLayouts(t *testing.T) {
 			t.Fatal(err)
 		}
 		cacheDir := filepath.Join(linkedParent, "agtlog")
-		if err := storePricingCache(cacheDir, []byte("{}")); err != nil {
+		if err := writePricingFixture(t, cacheDir, []byte("{}")); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := os.Stat(filepath.Join(target, "agtlog", pricingCacheName)); err != nil {
@@ -1007,5 +1018,73 @@ func TestResolveAgyPrefersUserPricingOverStandIn(t *testing.T) {
 				t.Fatalf("ResolveAgy(%q) = %q, exact %t, ok %t, want exact %q", full, key, exact, ok, test.key)
 			}
 		})
+	}
+}
+
+func TestPricingRefreshPreparesDestinationBeforeFetch(t *testing.T) {
+	for _, mode := range []string{"explicit", "background"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "cache", "agtlog")
+			var destination *os.Root
+			observe := func() {
+				t.Helper()
+				root, err := os.OpenRoot(dir)
+				if err != nil {
+					t.Fatalf("refresh destination not ready: %v", err)
+				}
+				destination = root
+				t.Cleanup(func() { _ = root.Close() })
+				if err := os.Rename(dir, dir+"-original"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const payload = `{"fixture":{"input_cost_per_token":1}}`
+			opts := runtimePricingOptions{ctx: t.Context(), cacheDir: dir, fetch: func(context.Context) ([]byte, error) {
+				if mode == "explicit" {
+					observe()
+				}
+				return []byte(payload), nil
+			}, start: func(task func()) { observe(); task() }}
+			var err error
+			if mode == "explicit" {
+				_, err = refreshTable(opts)
+			} else {
+				_, err = runtimeTable(opts)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if destination == nil {
+				t.Fatal("refresh did not run")
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+				t.Fatalf("replacement entries = %v, err = %v", entries, err)
+			}
+			if data, err := destination.ReadFile(pricingCacheName); err != nil || string(data) != payload {
+				t.Fatalf("cached payload = %q, err = %v", data, err)
+			}
+		})
+	}
+}
+
+func TestRefreshSkipsProtectedDestinationBeforeFetch(t *testing.T) {
+	protected := t.TempDir()
+	dir := filepath.Join(protected, "cache")
+	options := runtimePricingOptions{
+		ctx: t.Context(), cacheDir: dir, protectedRoots: []string{protected},
+		fetch: func(context.Context) ([]byte, error) { t.Fatal("fetched for a protected destination"); return nil, nil },
+		start: func(func()) { t.Fatal("scheduled refresh for a protected destination") },
+	}
+	if _, err := refreshTable(options); err == nil {
+		t.Fatal("explicit refresh accepted protected destination")
+	}
+	if _, err := runtimeTable(options); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("protected destination stat = %v, want not exist", err)
 	}
 }

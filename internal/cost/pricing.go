@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/motoki317/agtlog/internal/cachedir"
 	"github.com/motoki317/agtlog/internal/logfile"
 )
 
@@ -38,13 +40,14 @@ const (
 var pricingProviderPrefixes = [...]string{"anthropic.", "anthropic/", "openai/", geminiProvider}
 
 type runtimePricingOptions struct {
-	ctx         context.Context
-	cacheDir    string
-	userPricing Table
-	offline     bool
-	now         func() time.Time
-	fetch       func(context.Context) ([]byte, error)
-	start       func(func())
+	ctx            context.Context
+	cacheDir       string
+	protectedRoots []string
+	userPricing    Table
+	offline        bool
+	now            func() time.Time
+	fetch          func(context.Context) ([]byte, error)
+	start          func(func())
 }
 
 func EmbeddedTable(userPricing Table) (Table, error) {
@@ -66,28 +69,43 @@ func ReadUserPricing(path string) (Table, error) {
 	return table, nil
 }
 
+type PricingCache struct {
+	Dir            string
+	ProtectedRoots []string
+}
+
 // RuntimeTable can start a background fetch that replaces the cache file after
 // RuntimeTable returns. The returned table does not change.
 func RuntimeTable(cacheDir string, offline bool, userPricing Table) (Table, error) {
+	return (PricingCache{Dir: cacheDir}).RuntimeTable(offline, userPricing)
+}
+
+func (cache PricingCache) RuntimeTable(offline bool, userPricing Table) (Table, error) {
 	client := &http.Client{Timeout: 5 * time.Second}
 	return runtimeTable(runtimePricingOptions{
-		cacheDir:    cacheDir,
-		userPricing: userPricing,
-		offline:     offline,
-		now:         time.Now,
-		fetch:       func(ctx context.Context) ([]byte, error) { return fetchPricing(ctx, client) },
-		start:       func(task func()) { go task() },
+		cacheDir:       cache.Dir,
+		protectedRoots: cache.ProtectedRoots,
+		userPricing:    userPricing,
+		offline:        offline,
+		now:            time.Now,
+		fetch:          func(ctx context.Context) ([]byte, error) { return fetchPricing(ctx, client) },
+		start:          func(task func()) { go task() },
 	})
 }
 
 func RefreshTable(ctx context.Context, cacheDir string, userPricing Table) (Table, error) {
+	return (PricingCache{Dir: cacheDir}).RefreshTable(ctx, userPricing)
+}
+
+func (cache PricingCache) RefreshTable(ctx context.Context, userPricing Table) (Table, error) {
 	client := &http.Client{}
 	return refreshTable(runtimePricingOptions{
-		ctx:         ctx,
-		cacheDir:    cacheDir,
-		userPricing: userPricing,
-		now:         time.Now,
-		fetch:       func(ctx context.Context) ([]byte, error) { return fetchPricing(ctx, client) },
+		ctx:            ctx,
+		cacheDir:       cache.Dir,
+		protectedRoots: cache.ProtectedRoots,
+		userPricing:    userPricing,
+		now:            time.Now,
+		fetch:          func(ctx context.Context) ([]byte, error) { return fetchPricing(ctx, client) },
 	})
 }
 
@@ -108,7 +126,12 @@ func runtimeTable(options runtimePricingOptions) (Table, error) {
 		}
 	}
 	if !options.offline && (!cacheValid || pricingCacheNeedsRefresh(cachePath, options.now())) {
+		root, err := cachedir.OpenOrCreate(options.cacheDir, options.protectedRoots)
+		if err != nil {
+			return addFallbackPricing(table, options.userPricing)
+		}
 		options.start(func() {
+			defer root.Close()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			data, fetchErr := options.fetch(ctx)
@@ -118,7 +141,7 @@ func runtimeTable(options runtimePricingOptions) (Table, error) {
 			if _, parseErr := runtimePricingTable(data); parseErr != nil {
 				return
 			}
-			_ = storePricingCache(options.cacheDir, data)
+			_ = storePricingCache(ctx, root, data)
 		})
 	}
 	return addFallbackPricing(table, options.userPricing)
@@ -132,6 +155,14 @@ func refreshTable(options runtimePricingOptions) (Table, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := options.ctx.Err(); err != nil {
+		return nil, err
+	}
+	root, err := cachedir.OpenOrCreate(options.cacheDir, options.protectedRoots)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
 	fetchCtx, cancel := context.WithTimeout(options.ctx, 30*time.Second)
 	defer cancel()
 	data, err := options.fetch(fetchCtx)
@@ -147,7 +178,7 @@ func refreshTable(options runtimePricingOptions) (Table, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := storePricingCache(options.cacheDir, data); err != nil {
+	if err := storePricingCache(fetchCtx, root, data); err != nil {
 		return nil, err
 	}
 	return table, nil
@@ -199,20 +230,16 @@ func readPricingFile(path string) ([]byte, error) {
 	return data, nil
 }
 
-func storePricingCache(cacheDir string, data []byte) error {
-	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+func storePricingCache(ctx context.Context, root *os.Root, data []byte) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	info, err := os.Stat(cacheDir)
-	if err != nil || !info.IsDir() {
-		return fmt.Errorf("pricing cache path is not a directory")
-	}
-	temporary, err := os.CreateTemp(cacheDir, ".pricing-*.tmp")
+	temporaryPath := ".pricing-" + rand.Text() + ".tmp"
+	temporary, err := root.OpenFile(temporaryPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	temporaryPath := temporary.Name()
-	defer os.Remove(temporaryPath)
+	defer root.Remove(temporaryPath)
 	if err := temporary.Chmod(0o600); err != nil {
 		temporary.Close()
 		return err
@@ -224,7 +251,10 @@ func storePricingCache(cacheDir string, data []byte) error {
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	return os.Rename(temporaryPath, filepath.Join(cacheDir, pricingCacheName))
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return root.Rename(temporaryPath, pricingCacheName)
 }
 
 func pricingTable(data []byte, userPricing Table) (Table, error) {

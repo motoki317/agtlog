@@ -96,11 +96,12 @@ func defaultRegistry(ctx context.Context, options cliOptions) (*source.Registry,
 		}
 		cacheDir = ""
 	}
+	pricing := cost.PricingCache{Dir: cacheDir, ProtectedRoots: cacheRoots}
 	var table cost.Table
 	if options.refreshPrices {
-		table, err = cost.RefreshTable(ctx, cacheDir, userPricing)
+		table, err = pricing.RefreshTable(ctx, userPricing)
 	} else {
-		table, err = cost.RuntimeTable(cacheDir, options.offline, userPricing)
+		table, err = pricing.RuntimeTable(options.offline, userPricing)
 	}
 	if err != nil {
 		return nil, err
