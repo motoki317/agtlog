@@ -152,6 +152,8 @@ func TestParseTimeFilterAcceptsSupportedForms(t *testing.T) {
 		{value: "2026-08-01T00:00:00-04:00", want: time.Date(2026, 8, 1, 0, 0, 0, 0, time.FixedZone("", -4*60*60))},
 		{value: "2026-08-01", want: time.Date(2026, 8, 1, 0, 0, 0, 0, location)},
 		{value: "7d", want: now.Add(-7 * 24 * time.Hour)},
+		{value: "1.5d", want: now.Add(-36 * time.Hour)},
+		{value: "1.2e-14d", want: now.Add(-time.Nanosecond)},
 		{value: "24h", want: now.Add(-24 * time.Hour)},
 		{value: "90m", want: now.Add(-90 * time.Minute)},
 	}
@@ -372,6 +374,11 @@ func TestInvalidTimeFilterIsUsageErrorBeforeRegistry(t *testing.T) {
 		{"list", "--until", "last-week"},
 		{"search", "needle", "--since", "last-week"},
 		{"search", "needle", "--until", "last-week"},
+		{"list", "--since", "NaNd"},
+		{"list", "--until", "+Infd"},
+		{"search", "needle", "--since", "1e-14d"},
+		{"search", "needle", "--until", "106751.99116730065d"},
+		{"list", "--until", "1e300d"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
