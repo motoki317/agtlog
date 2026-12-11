@@ -158,7 +158,7 @@ func (s graphSource) ParseContext(_ context.Context, path string) (*model.Sessio
 }
 func (s graphSource) Reprice(*model.Session) {}
 
-func (s *changingFingerprintSource) Fingerprint(string) (string, error) {
+func (s *changingFingerprintSource) FingerprintContext(context.Context, string) (string, error) {
 	s.fingerprints++
 	if s.fingerprints == 1 {
 		return "before", nil
@@ -195,7 +195,7 @@ func (s *countingSource) CacheFingerprint() string {
 	}
 	return s.cacheFingerprint
 }
-func (s *countingSource) Fingerprint(path string) (string, error) {
+func (s *countingSource) FingerprintContext(_ context.Context, path string) (string, error) {
 	fingerprint, err := fileFingerprint(path)
 	if err != nil {
 		return "", err

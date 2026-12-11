@@ -116,10 +116,6 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 	return s.parser.LoadNodeEvents(ctx, session)
 }
 
-func (s Source) Fingerprint(path string) (string, error) {
-	return s.FingerprintContext(context.Background(), path)
-}
-
 func (s Source) FingerprintContext(ctx context.Context, path string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -145,11 +141,6 @@ func (s Source) FingerprintContext(ctx context.Context, path string) (string, er
 		}
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
-}
-
-func (s Source) AffectedPath(path string) string {
-	affected, _ := s.AffectedPathContext(context.Background(), path)
-	return affected
 }
 
 func (s Source) AffectedPathContext(ctx context.Context, path string) (string, error) {

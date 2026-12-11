@@ -500,10 +500,6 @@ func (f *Follower) Close() error {
 	return err
 }
 
-type affectedPathMapper interface {
-	AffectedPath(string) string
-}
-
 type affectedPathContextMapper interface {
 	AffectedPathContext(context.Context, string) (string, error)
 }
@@ -514,9 +510,6 @@ func affectedPath(ctx context.Context, adapter Source, path string) (string, err
 	}
 	if mapper, ok := adapter.(affectedPathContextMapper); ok {
 		return mapper.AffectedPathContext(ctx, path)
-	}
-	if mapper, ok := adapter.(affectedPathMapper); ok {
-		return mapper.AffectedPath(path), nil
 	}
 	return path, nil
 }

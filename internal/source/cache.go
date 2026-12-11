@@ -59,10 +59,6 @@ const (
 	staleCacheTempAge         = 24 * time.Hour
 )
 
-type fingerprinter interface {
-	Fingerprint(string) (string, error)
-}
-
 type contextFingerprinter interface {
 	FingerprintContext(context.Context, string) (string, error)
 }
@@ -709,9 +705,6 @@ func sourceFingerprintContext(ctx context.Context, adapter Source, path string) 
 	}
 	if custom, ok := adapter.(contextFingerprinter); ok {
 		return custom.FingerprintContext(ctx, path)
-	}
-	if custom, ok := adapter.(fingerprinter); ok {
-		return custom.Fingerprint(path)
 	}
 	return fileFingerprint(path)
 }
