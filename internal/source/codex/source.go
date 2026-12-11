@@ -110,10 +110,6 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 	return s.parser.LoadNodeEvents(ctx, session)
 }
 
-func (s Source) Fingerprint(path string) (string, error) {
-	return s.FingerprintContext(context.Background(), path)
-}
-
 func (s Source) FingerprintContext(ctx context.Context, path string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err

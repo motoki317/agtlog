@@ -38,11 +38,11 @@ func TestSourceFingerprintExcludesPricingTable(t *testing.T) {
 	first := NewSource(NewParser(cost.NewCalculator(cost.Table{"model-a": {Input: 1}})), nil)
 	second := NewSource(NewParser(cost.NewCalculator(cost.Table{"model-a": {Input: 2}})), nil)
 
-	firstFingerprint, err := first.Fingerprint(path)
+	firstFingerprint, err := first.FingerprintContext(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondFingerprint, err := second.Fingerprint(path)
+	secondFingerprint, err := second.FingerprintContext(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,8 +208,8 @@ func TestAffectedPathMapsSubagentToParent(t *testing.T) {
 	source := NewSource(testParser(), []string{root})
 
 	want := filepath.Join(root, "project-alpha", "session-main.jsonl")
-	if got := source.AffectedPath(path); got != want {
-		t.Fatalf("AffectedPath() = %q, want %q", got, want)
+	if got, err := source.AffectedPathContext(t.Context(), path); err != nil || got != want {
+		t.Fatalf("AffectedPathContext() = %q, %v; want %q, nil", got, err, want)
 	}
 }
 
@@ -221,8 +221,9 @@ func TestAffectedPathMapsNestedSubagentToTopLevelSession(t *testing.T) {
 	path := filepath.Join(session, "subagents", "workflows", "run-river", "agent-mapper", "subagents", "agent-reviewer.jsonl")
 	source := NewSource(testParser(), []string{root})
 
-	if got, want := source.AffectedPath(path), session+".jsonl"; got != want {
-		t.Fatalf("AffectedPath() = %q, want %q", got, want)
+	want := session + ".jsonl"
+	if got, err := source.AffectedPathContext(t.Context(), path); err != nil || got != want {
+		t.Fatalf("AffectedPathContext() = %q, %v; want %q, nil", got, err, want)
 	}
 }
 
@@ -258,7 +259,7 @@ func TestSourceLinksLegacyAgentFileToParent(t *testing.T) {
 	if len(session.Subagents) != 1 || session.Subagents[0].ID != "scout" || session.TotalUsage().InputTokens != 5 {
 		t.Fatalf("Parse() = %#v, want linked scout with five tokens", session)
 	}
-	if got := source.AffectedPath(agentPath); got != parentPath {
-		t.Fatalf("AffectedPath() = %q, want %q", got, parentPath)
+	if got, err := source.AffectedPathContext(t.Context(), agentPath); err != nil || got != parentPath {
+		t.Fatalf("AffectedPathContext() = %q, %v; want %q, nil", got, err, parentPath)
 	}
 }

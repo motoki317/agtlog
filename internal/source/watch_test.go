@@ -229,11 +229,6 @@ func (s *cancelableFingerprintSource) ParseContext(context.Context, string) (*mo
 	return &model.Session{Agent: model.AgentClaude, Path: s.path}, nil
 }
 func (s *cancelableFingerprintSource) Reprice(*model.Session) {}
-func (s *cancelableFingerprintSource) Fingerprint(string) (string, error) {
-	s.startedOnce.Do(func() { close(s.started) })
-	<-s.release
-	return "released", nil
-}
 func (s *cancelableFingerprintSource) FingerprintContext(ctx context.Context, _ string) (string, error) {
 	s.startedOnce.Do(func() { close(s.started) })
 	select {

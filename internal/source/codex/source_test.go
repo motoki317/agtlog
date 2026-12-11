@@ -37,11 +37,11 @@ func TestSourceFingerprintExcludesPricingPolicy(t *testing.T) {
 	first := NewSource(NewParser(cost.NewCalculator(cost.Table{"fallback-a": {Input: 1}}), "fallback-a"), nil)
 	second := NewSource(NewParser(cost.NewCalculator(cost.Table{"fallback-b": {Input: 2}}), "fallback-b"), nil)
 
-	firstFingerprint, err := first.Fingerprint(path)
+	firstFingerprint, err := first.FingerprintContext(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondFingerprint, err := second.Fingerprint(path)
+	secondFingerprint, err := second.FingerprintContext(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
