@@ -484,6 +484,41 @@ func TestShowBudgetStopsAtResumableEvent(t *testing.T) {
 	}
 }
 
+func TestShowEmptyPageBudget(t *testing.T) {
+	session := &model.Session{ID: "empty-page", Agent: model.AgentClaude, Models: []string{"m"}}
+	for range 12 {
+		session.Events = append(session.Events, model.Event{Kind: model.EventUser})
+	}
+	registry := &fakeRegistry{sessions: []*model.Session{session}}
+	var output bytes.Buffer
+	run := func() error {
+		output.Reset()
+		return Execute(context.Background(), []string{"show", session.ID, "--offset", "1000", "--limit", "200"}, &output, io.Discard, func(context.Context, Options) (Registry, error) { return registry, nil })
+	}
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	session.Models[0] += strings.Repeat("m", machineResponseBudgetBytes-output.Len())
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	if output.Len() != machineResponseBudgetBytes || !bytes.HasSuffix(output.Bytes(), []byte("\n")) {
+		t.Fatalf("expected a newline-terminated page at the budget, got %d bytes", output.Len())
+	}
+	var response ShowResponse
+	if err := json.Unmarshal(output.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	want := ShowPage{Offset: 1000, Limit: 200, Total: 12, NextOffset: 1000, Complete: true}
+	if response.Page != want || response.Events == nil || len(response.Events) != 0 {
+		t.Fatalf("page = %#v, events = %#v", response.Page, response.Events)
+	}
+	session.Models[0] += "m"
+	if err := run(); errorCode(err) != "internal" || output.Len() != 0 {
+		t.Fatalf("over budget: error = %v, stdout bytes = %d", err, output.Len())
+	}
+}
+
 func TestShowBudgetBoundsOneFullEvent(t *testing.T) {
 	session := &model.Session{ID: "oversized-session", Agent: model.AgentClaude, Events: []model.Event{{Kind: model.EventUser, Text: strings.Repeat("x", machineResponseBudgetBytes*2)}}}
 	node := indexSessionGraphs([]*model.Session{session})[0]
