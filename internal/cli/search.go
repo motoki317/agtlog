@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -69,7 +70,7 @@ type textMatcher struct {
 
 func runSearch(ctx context.Context, args []string, help io.Writer, factory RegistryFactory) (any, string, error) {
 	options, pattern, err := parseSearchOptions(args, help)
-	if errorsIsHelp(err) {
+	if err == flag.ErrHelp {
 		return nil, "", nil
 	}
 	if err != nil {
@@ -499,9 +500,7 @@ func scanCandidate(ctx context.Context, registry Registry, candidate searchCandi
 				})
 				if capHits > 0 && len(result.hits) >= capHits {
 					result.complete = false
-					if matchedSession {
-						result.matched++
-					}
+					result.matched++
 					return result
 				}
 			}

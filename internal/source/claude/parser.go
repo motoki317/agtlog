@@ -180,16 +180,8 @@ func (p Parser) CacheFingerprint() string {
 	return "claude-parser-v23"
 }
 
-func (p Parser) Parse(path string) (*model.Session, error) {
-	return p.parseSummary(context.Background(), path, nil, partCache{})
-}
-
 func (p Parser) ParseContext(ctx context.Context, path string) (*model.Session, error) {
 	return p.parseSummary(ctx, path, nil, partCache{})
-}
-
-func (p Parser) ParseWithDiagnostics(path string, report func(string, error)) (*model.Session, error) {
-	return p.parseSummary(context.Background(), path, report, partCache{})
 }
 
 func (p Parser) ParseWithDiagnosticsContext(ctx context.Context, path string, report func(string, error)) (*model.Session, error) {

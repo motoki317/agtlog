@@ -84,10 +84,6 @@ func (s Source) Discover(ctx context.Context) ([]string, error) {
 	return paths, nil
 }
 
-func (s Source) Parse(path string) (*model.Session, error) {
-	return s.parser.Parse(path)
-}
-
 func (s Source) ParseContext(ctx context.Context, path string) (*model.Session, error) {
 	return s.parser.ParseContext(ctx, path)
 }

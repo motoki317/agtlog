@@ -172,10 +172,6 @@ func (r *Registry) Discover(ctx context.Context) ([]*model.Session, error) {
 }
 
 func (r *Registry) DiscoverWithDiagnostics(ctx context.Context) ([]*model.Session, []DiscoveryDiagnostic, error) {
-	return r.discoverWithDiagnostics(ctx)
-}
-
-func (r *Registry) discoverWithDiagnostics(ctx context.Context) ([]*model.Session, []DiscoveryDiagnostic, error) {
 	allSessions, diagnostics, _, err := r.discoverSessionsWithDiagnostics(ctx)
 	if err != nil {
 		return nil, nil, err

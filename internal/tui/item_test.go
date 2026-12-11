@@ -22,6 +22,10 @@ import (
 	"github.com/motoki317/agtlog/internal/source/jsonl"
 )
 
+func newItemView(event model.Event, agent model.AgentKind, crumbs []string, width, height int, styles styles) *itemView {
+	return newItemViewWithState(event, agent, crumbs, width, height, styles, event.Timestamp, true)
+}
+
 func TestOpenItemFollowsRootLiveUpdate(t *testing.T) {
 	now := time.Date(2026, time.July, 20, 12, 0, 0, 0, time.UTC)
 	running := []byte(`{"status":"running","padding":"` + strings.Repeat("x", 300) + `"}`)

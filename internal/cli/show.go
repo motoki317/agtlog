@@ -34,7 +34,7 @@ type showOptions struct {
 
 func runShow(ctx context.Context, args []string, help io.Writer, factory RegistryFactory) (any, string, error) {
 	options, selector, err := parseShowOptions(args, help)
-	if errorsIsHelp(err) {
+	if err == flag.ErrHelp {
 		return nil, "", nil
 	}
 	if err != nil {
