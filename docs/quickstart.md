@@ -14,7 +14,7 @@ Press `j` or `↓` to select a session and `enter` to open its Timeline. If the 
 
 ## Other ways to install
 
-With Go 1.26.2 or later:
+With Go 1.27.4 or later:
 
 ```bash
 go install github.com/motoki317/agtlog/cmd/agtlog@latest
