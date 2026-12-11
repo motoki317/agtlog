@@ -12,9 +12,9 @@ func TestDeduplicatePrefersNonSidechainRecord(t *testing.T) {
 		{MessageID: "message-a", RequestID: "request-a", Usage: model.Usage{InputTokens: 10}},
 	}
 
-	got := deduplicate(records)
-	if len(got) != 1 || got[0].IsSidechain {
-		t.Fatalf("deduplicate() = %#v, want one non-sidechain record", got)
+	got, err := deduplicateContext(t.Context(), records)
+	if err != nil || len(got) != 1 || got[0].IsSidechain {
+		t.Fatalf("deduplicateContext() = %#v, %v, want one non-sidechain record", got, err)
 	}
 }
 
@@ -24,9 +24,9 @@ func TestDeduplicatePrefersHigherTokenTotal(t *testing.T) {
 		{MessageID: "message-a", RequestID: "request-a", Usage: model.Usage{InputTokens: 20}},
 	}
 
-	got := deduplicate(records)
-	if len(got) != 1 || got[0].Usage.InputTokens != 20 {
-		t.Fatalf("deduplicate() = %#v, want higher-token record", got)
+	got, err := deduplicateContext(t.Context(), records)
+	if err != nil || len(got) != 1 || got[0].Usage.InputTokens != 20 {
+		t.Fatalf("deduplicateContext() = %#v, %v, want higher-token record", got, err)
 	}
 }
 
@@ -36,9 +36,9 @@ func TestDeduplicatePrefersRecordWithSpeed(t *testing.T) {
 		{MessageID: "message-a", RequestID: "request-a", Usage: model.Usage{InputTokens: 10, Speed: "fast"}},
 	}
 
-	got := deduplicate(records)
-	if len(got) != 1 || got[0].Usage.Speed != "fast" {
-		t.Fatalf("deduplicate() = %#v, want record with speed", got)
+	got, err := deduplicateContext(t.Context(), records)
+	if err != nil || len(got) != 1 || got[0].Usage.Speed != "fast" {
+		t.Fatalf("deduplicateContext() = %#v, %v, want record with speed", got, err)
 	}
 }
 
@@ -48,9 +48,9 @@ func TestDeduplicateUsesSidechainFallbackWhenRequestIDDiffers(t *testing.T) {
 		{MessageID: "message-a", RequestID: "request-a", Usage: model.Usage{InputTokens: 10}},
 	}
 
-	got := deduplicate(records)
-	if len(got) != 1 || got[0].IsSidechain || got[0].RequestID != "request-a" {
-		t.Fatalf("deduplicate() = %#v, want one non-sidechain request-a record", got)
+	got, err := deduplicateContext(t.Context(), records)
+	if err != nil || len(got) != 1 || got[0].IsSidechain || got[0].RequestID != "request-a" {
+		t.Fatalf("deduplicateContext() = %#v, %v, want one non-sidechain request-a record", got, err)
 	}
 }
 
@@ -60,15 +60,15 @@ func TestDeduplicateKeepsDistinctNonemptyRequestIDs(t *testing.T) {
 		{MessageID: "message-a", RequestID: "request-b"},
 	}
 
-	if got := deduplicate(records); len(got) != 2 {
-		t.Fatalf("deduplicate() = %#v, want two distinct requests", got)
+	if got, err := deduplicateContext(t.Context(), records); err != nil || len(got) != 2 {
+		t.Fatalf("deduplicateContext() = %#v, %v, want two distinct requests", got, err)
 	}
 }
 
 func TestDeduplicateNeverMergesRecordsWithoutMessageID(t *testing.T) {
 	records := []usageRecord{{RequestID: "request-a"}, {RequestID: "request-a"}}
 
-	if got := deduplicate(records); len(got) != 2 {
-		t.Fatalf("deduplicate() = %#v, want two records", got)
+	if got, err := deduplicateContext(t.Context(), records); err != nil || len(got) != 2 {
+		t.Fatalf("deduplicateContext() = %#v, %v, want two records", got, err)
 	}
 }

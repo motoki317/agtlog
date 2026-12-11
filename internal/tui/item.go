@@ -47,10 +47,6 @@ var (
 	_ detailScreen = (*itemView)(nil)
 )
 
-func newItemView(event model.Event, agent model.AgentKind, crumbs []string, width, height int, styles styles) *itemView {
-	return newItemViewWithState(event, agent, crumbs, width, height, styles, event.Timestamp, true)
-}
-
 func newItemViewWithState(event model.Event, agent model.AgentKind, crumbs []string, width, height int, styles styles, now time.Time, wrap bool) *itemView {
 	item := &itemView{
 		event: event, agent: agent, crumbs: append([]string(nil), crumbs...), styles: styles,

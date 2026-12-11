@@ -70,7 +70,7 @@ func assertResumedPartsParity(t *testing.T, parser Parser, path string, parts *m
 
 func assertPartsParityWithCache(t *testing.T, parser Parser, path string, parts partCache) *model.Session {
 	t.Helper()
-	want, err := parser.Parse(path)
+	want, err := parser.ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}

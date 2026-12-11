@@ -264,7 +264,7 @@ func TestShowRetainsUnaddressableChildUsage(t *testing.T) {
 func TestShowListsAndResolvesNestedWorkflowRef(t *testing.T) {
 	parser := claude.NewParser(cost.NewCalculator(cost.Table{}))
 	fixture := filepath.Join("..", "source", "claude", "testdata", "workflow", "subagents", "session-workflow.jsonl")
-	root, err := parser.Parse(fixture)
+	root, err := parser.ParseContext(t.Context(), fixture)
 	if err != nil {
 		t.Fatal(err)
 	}

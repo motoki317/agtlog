@@ -662,6 +662,10 @@ func (s staticSource) ParseContext(_ context.Context, path string) (*model.Sessi
 }
 func (s staticSource) Reprice(*model.Session) {}
 
+func run(ctx context.Context, args []string, output io.Writer, registry *source.Registry) error {
+	return executeWithDiagnostics(ctx, args, output, output, func(context.Context, cliOptions) (*source.Registry, error) { return registry, nil })
+}
+
 func TestRunPrintsVersionWithoutDiscovery(t *testing.T) {
 	registry := source.NewRegistry(nil, source.Options{})
 	var output bytes.Buffer
@@ -677,7 +681,7 @@ func TestRunPrintsVersionWithoutDiscovery(t *testing.T) {
 func TestExecutePrintsVersionBeforeBuildingRegistry(t *testing.T) {
 	var output bytes.Buffer
 	called := false
-	err := execute(context.Background(), []string{"--version", "--refresh-prices"}, &output, func(context.Context, cliOptions) (*source.Registry, error) {
+	err := executeWithDiagnostics(context.Background(), []string{"--version", "--refresh-prices"}, &output, &output, func(context.Context, cliOptions) (*source.Registry, error) {
 		called = true
 		return nil, errors.New("registry unavailable")
 	})
@@ -692,7 +696,7 @@ func TestExecutePrintsVersionBeforeBuildingRegistry(t *testing.T) {
 func TestExecutePrintsHelpBeforeBuildingRegistry(t *testing.T) {
 	var output bytes.Buffer
 	called := false
-	err := execute(context.Background(), []string{"--refresh-prices", "--help"}, &output, func(context.Context, cliOptions) (*source.Registry, error) {
+	err := executeWithDiagnostics(context.Background(), []string{"--refresh-prices", "--help"}, &output, &output, func(context.Context, cliOptions) (*source.Registry, error) {
 		called = true
 		return nil, errors.New("registry unavailable")
 	})
@@ -1240,9 +1244,18 @@ func TestExecuteTUINonTerminalWaitsForDiscovery(t *testing.T) {
 	}
 }
 
+func staticModel(t *testing.T, sessions []*model.Session) tui.Model {
+	t.Helper()
+	theme, err := tui.ResolveTheme("default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tui.NewModelWithContextAndTheme(t.Context(), sessions, nil, theme)
+}
+
 func TestBubbleTeaRunnerDegradesToStaticFrameOffTerminal(t *testing.T) {
 	session := &model.Session{ID: "session-a", Agent: model.AgentClaude, Title: "Plan the launch"}
-	initial := tui.NewModel([]*model.Session{session}, nil)
+	initial := staticModel(t, []*model.Session{session})
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	var output bytes.Buffer
@@ -1259,7 +1272,7 @@ func TestStaticFrameStripsEscapeSequencesFromTitle(t *testing.T) {
 	session := &model.Session{ID: "session-a", Agent: model.AgentClaude, Title: "\x1b[31mRed\x1b[0m alert"}
 	var output bytes.Buffer
 
-	if err := runBubbleTea(context.Background(), strings.NewReader(""), &output, tui.NewModel([]*model.Session{session}, nil), nil); err != nil {
+	if err := runBubbleTea(context.Background(), strings.NewReader(""), &output, staticModel(t, []*model.Session{session}), nil); err != nil {
 		t.Fatalf("runBubbleTea() error = %v", err)
 	}
 	if !strings.Contains(output.String(), "Red alert") || strings.Contains(output.String(), "[31m") || strings.Contains(output.String(), "[0m") {
@@ -1290,7 +1303,7 @@ func TestListQueryMatchesLikeTheTUIFilter(t *testing.T) {
 			}
 			cliMatched := len(response.Sessions) == 1
 
-			var m tea.Model = tui.NewModel([]*model.Session{session}, nil)
+			var m tea.Model = staticModel(t, []*model.Session{session})
 			m, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
 			m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/" + test.query)})
 			tuiMatched := strings.Contains(m.View(), test.shown)
@@ -1308,7 +1321,7 @@ func TestBubbleTeaRunnerPrintsEverySessionOffTerminal(t *testing.T) {
 		sessions[index] = &model.Session{ID: fmt.Sprintf("session-%02d", index), Agent: model.AgentClaude, Title: fmt.Sprintf("Survey %02d", index)}
 	}
 	var output bytes.Buffer
-	if err := runBubbleTea(context.Background(), strings.NewReader(""), &output, tui.NewModel(sessions, nil), nil); err != nil {
+	if err := runBubbleTea(context.Background(), strings.NewReader(""), &output, staticModel(t, sessions), nil); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(output.String(), "Survey 00") || !strings.Contains(output.String(), "Survey 19") {

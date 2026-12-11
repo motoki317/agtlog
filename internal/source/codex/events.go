@@ -1143,11 +1143,6 @@ func (state *codexJSONNesting) advance(char byte) {
 	}
 }
 
-func codexStripExecPreamble(output string) string {
-	body, _ := codexNormalizeExecOutput(output)
-	return body
-}
-
 func codexNormalizeExecOutput(output string) (string, string) {
 	header, rest, _ := strings.Cut(output, "\n")
 	header = strings.TrimSpace(header)

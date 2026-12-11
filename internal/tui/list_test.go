@@ -18,6 +18,18 @@ import (
 	"github.com/muesli/termenv"
 )
 
+func NewModel(sessions []*model.Session, registry *source.Registry) Model {
+	return newModelWithClock(sessions, registry, time.Now)
+}
+
+func newModelWithClock(sessions []*model.Session, registry *source.Registry, now func() time.Time) Model {
+	theme, err := ResolveTheme("")
+	if err != nil {
+		theme = themes["default"]
+	}
+	return newModelWithClockAndTheme(sessions, registry, now, theme)
+}
+
 type refreshTestSource struct {
 	session *model.Session
 }

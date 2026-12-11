@@ -46,7 +46,7 @@ func parseTieredSession(t *testing.T, events ...string) *model.Session {
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	session, err := tieredTestParser().Parse(path)
+	session, err := tieredTestParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -146,7 +146,7 @@ func TestLoadEventsAttachesTokenCountUsageToAssistantTurn(t *testing.T) {
 	if err := os.WriteFile(path, []byte(lines), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -201,7 +201,7 @@ func parsePlaceholderScout(t *testing.T) (root, scout *model.Session) {
 	if err := os.WriteFile(rootPath, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	root, err := testParser().Parse(rootPath)
+	root, err := testParser().ParseContext(t.Context(), rootPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +253,7 @@ func TestParseLinksSidecarOnlyAtThreadIDBoundary(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	session, err := testParser().Parse(rootPath)
+	session, err := testParser().ParseContext(t.Context(), rootPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +275,7 @@ func TestLoadEventsPricesUsageFromStringSummaryTurnContextModel(t *testing.T) {
 	if err := os.WriteFile(path, []byte(lines), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -310,7 +310,7 @@ func TestLoadEventsLeavesOwnPublishedRateExact(t *testing.T) {
 	parser := NewParser(cost.NewCalculator(cost.Table{
 		"gpt-5.6-sol": {Input: 2, Output: 3},
 	}), "gpt-5")
-	session, err := parser.Parse(path)
+	session, err := parser.ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -339,7 +339,7 @@ func TestLoadEventsKeepsSubagentTurnContextModel(t *testing.T) {
 	if err := os.WriteFile(childPath, []byte(childLines), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	child, err := testParser().Parse(childPath)
+	child, err := testParser().ParseContext(t.Context(), childPath)
 	if err != nil {
 		t.Fatalf("Parse(child) error = %v", err)
 	}
@@ -371,7 +371,7 @@ func TestLoadEventsSuppressesDuplicateTokenCountFromLedger(t *testing.T) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -400,7 +400,7 @@ func TestLoadEventsStopsAtParsedSourceSize(t *testing.T) {
 	if err := os.WriteFile(path, []byte(snapshot), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -438,7 +438,7 @@ func TestLoadEventsRendersUsageWithoutEligibleTarget(t *testing.T) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -467,7 +467,7 @@ func TestLoadEventsNeverAttributesUsageToCompaction(t *testing.T) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -490,7 +490,7 @@ func TestLoadEventsNeverAttributesUsageToSubagent(t *testing.T) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -515,7 +515,7 @@ func TestLoadEventsNeverAttributesUsageToToolResult(t *testing.T) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -546,7 +546,7 @@ func TestLoadEventsIgnoresParentInjectedSystemUsageTarget(t *testing.T) {
 	if err := os.WriteFile(childPath, []byte(childContent), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	child, err := testParser().Parse(childPath)
+	child, err := testParser().ParseContext(t.Context(), childPath)
 	if err != nil {
 		t.Fatalf("Parse(child) error = %v", err)
 	}
@@ -573,7 +573,7 @@ func TestLoadEventsPreservesUsageAcrossPreWindowMessageDedup(t *testing.T) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -603,7 +603,7 @@ func TestLoadEventsRollsBackBridgePrefixWithoutDroppingUsage(t *testing.T) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -632,7 +632,7 @@ func TestLoadEventsLeavesUncleanPartitionUnpriced(t *testing.T) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -704,7 +704,7 @@ func TestLoadEventsTreatsBridgeLessSidecarAsActive(t *testing.T) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -723,7 +723,7 @@ func fixture(name string) string {
 }
 
 func TestParseUsesLastCumulativeTokenCount(t *testing.T) {
-	session, err := testParser().Parse(fixture("rollout-session-main.jsonl"))
+	session, err := testParser().ParseContext(t.Context(), fixture("rollout-session-main.jsonl"))
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -748,7 +748,7 @@ func TestParseFinalizesCleanRequestLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -796,7 +796,7 @@ func TestParseBillsOwnThreadUsageRecords(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -862,7 +862,7 @@ func TestParseKeepsTokenCountLedgerAcrossFormatUpgrade(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -902,7 +902,7 @@ func TestReplayedCountsDoNotBlockUsageRecordLedger(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -945,7 +945,7 @@ func TestParseRejectsInvalidUsageRecords(t *testing.T) {
 				if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				session, err := testParser().Parse(path)
+				session, err := testParser().ParseContext(t.Context(), path)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -979,7 +979,7 @@ func TestParseIgnoresUsageShapesOutsideTokenUsageRecords(t *testing.T) {
 			if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			session, err := testParser().Parse(path)
+			session, err := testParser().ParseContext(t.Context(), path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1007,7 +1007,7 @@ func TestLoadEventsIgnoresRejectedUsageRecords(t *testing.T) {
 			if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			session, err := testParser().Parse(path)
+			session, err := testParser().ParseContext(t.Context(), path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1055,7 +1055,7 @@ func TestParseRejectsUsageRecordOverflow(t *testing.T) {
 			if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			session, err := testParser().Parse(path)
+			session, err := testParser().ParseContext(t.Context(), path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1095,7 +1095,7 @@ func TestSummaryAccumulatorFinishRebuildsDerivedSlices(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second finish() error = %v", err)
 	}
-	full, err := testParser().Parse(path)
+	full, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -1453,7 +1453,7 @@ func TestParseRecordsConsumedSourceSize(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -1478,7 +1478,7 @@ func TestCodexUsageCountsReasoningWithinOutput(t *testing.T) {
 }
 
 func TestParseSumsLastUsageWhenCumulativeTotalMissing(t *testing.T) {
-	session, err := testParser().Parse(fixture("rollout-deltas-only.jsonl"))
+	session, err := testParser().ParseContext(t.Context(), fixture("rollout-deltas-only.jsonl"))
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -1496,7 +1496,7 @@ func TestParseSumsLastUsageWhenCumulativeTotalMissing(t *testing.T) {
 }
 
 func TestParseBuildsUnifiedSessionMetadata(t *testing.T) {
-	session, err := testParser().Parse(fixture("rollout-session-main.jsonl"))
+	session, err := testParser().ParseContext(t.Context(), fixture("rollout-session-main.jsonl"))
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -1532,7 +1532,7 @@ func TestParseDerivesTitleFromMeaningfulBriefLine(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -1557,7 +1557,7 @@ func TestParseDerivesTitleFromRealTask(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			path := filepath.Join("testdata", "titles", test.name)
-			session, err := testParser().Parse(path)
+			session, err := testParser().ParseContext(t.Context(), path)
 			if err != nil {
 				t.Fatalf("Parse() error = %v", err)
 			}
@@ -1615,7 +1615,7 @@ func TestTitleSkipsPlainDelegationBoilerplate(t *testing.T) {
 }
 
 func TestParseTitlesSubagentFromAgentPath(t *testing.T) {
-	session, err := testParser().Parse(filepath.Join("testdata", "rollout-subagent-title.jsonl"))
+	session, err := testParser().ParseContext(t.Context(), filepath.Join("testdata", "rollout-subagent-title.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1625,7 +1625,7 @@ func TestParseTitlesSubagentFromAgentPath(t *testing.T) {
 }
 
 func TestParseKeepsFirstSubagentMetadata(t *testing.T) {
-	session, err := testParser().Parse(filepath.Join("testdata", "rollout-subagent-title.jsonl"))
+	session, err := testParser().ParseContext(t.Context(), filepath.Join("testdata", "rollout-subagent-title.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1641,7 +1641,7 @@ func TestParseKeepsFirstSubagentMetadata(t *testing.T) {
 }
 
 func TestParseWrappedEnvelopeMessagesAndSubagents(t *testing.T) {
-	session, err := testParser().Parse(filepath.Join("testdata", "rollout-wrapped-envelope.jsonl"))
+	session, err := testParser().ParseContext(t.Context(), filepath.Join("testdata", "rollout-wrapped-envelope.jsonl"))
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -1666,7 +1666,7 @@ func TestParseWrappedEnvelopeMessagesAndSubagents(t *testing.T) {
 		t.Fatalf("LoadEvents() reviewer events = %#v, want mapper marker", reviewer.Events)
 	}
 
-	child, err := testParser().Parse(filepath.Join("testdata", "rollout-wrapped-child.jsonl"))
+	child, err := testParser().ParseContext(t.Context(), filepath.Join("testdata", "rollout-wrapped-child.jsonl"))
 	if err != nil {
 		t.Fatalf("Parse(child) error = %v", err)
 	}
@@ -1682,7 +1682,7 @@ func TestParseWrappedEnvelopeMessagesAndSubagents(t *testing.T) {
 }
 
 func TestParseCalculatesEstimatedCodexCost(t *testing.T) {
-	session, err := testParser().Parse(fixture("rollout-session-main.jsonl"))
+	session, err := testParser().ParseContext(t.Context(), fixture("rollout-session-main.jsonl"))
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -1708,7 +1708,7 @@ func TestParseLeavesOwnPublishedCodexRatesExact(t *testing.T) {
 		"gpt-5.6-sol": {Input: 2, Output: 3, CacheRead: &cacheRead},
 	}), "gpt-5")
 
-	session, err := parser.Parse(fixture("rollout-session-main.jsonl"))
+	session, err := parser.ParseContext(t.Context(), fixture("rollout-session-main.jsonl"))
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -1888,7 +1888,7 @@ func TestParsePaginatedSubagentKeepsSameSecondRequest(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Join(paginatedSubagentFixtureLines(), "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2092,7 +2092,7 @@ func TestParsePricesDeltasWithoutCumulativeAsAggregateFallback(t *testing.T) {
 }
 
 func TestParseBuildsInlineSubagentTree(t *testing.T) {
-	session, err := testParser().Parse(fixture("rollout-session-main.jsonl"))
+	session, err := testParser().ParseContext(t.Context(), fixture("rollout-session-main.jsonl"))
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -2113,7 +2113,7 @@ func TestParseBuildsInlineSubagentTree(t *testing.T) {
 }
 
 func TestParseLeavesEmptySessionCostExact(t *testing.T) {
-	session, err := testParser().Parse(filepath.Join("testdata", "rollout-no-usage.jsonl"))
+	session, err := testParser().ParseContext(t.Context(), filepath.Join("testdata", "rollout-no-usage.jsonl"))
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -2134,7 +2134,7 @@ func TestParseAttributesPerTurnUsageToActiveModel(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -2162,7 +2162,7 @@ func TestParseRecordsOnlySubstitutedRates(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -2203,7 +2203,7 @@ func TestParseSkipsOversizedRecordAndContinues(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -2241,7 +2241,7 @@ func TestParsePrefersCumulativeTotalWhenDeltasAreIncomplete(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -2269,7 +2269,7 @@ func TestParseSkipsNegativeTokenCount(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -2288,7 +2288,7 @@ func TestParseDoesNotAddReasoningToMaximumOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -2602,7 +2602,7 @@ func TestLoadEventsPopulatesCodexSubagentFromItsRollout(t *testing.T) {
 	if err := os.WriteFile(childPath, []byte(child), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	parsedChild, err := testParser().Parse(childPath)
+	parsedChild, err := testParser().ParseContext(t.Context(), childPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2612,7 +2612,7 @@ func TestLoadEventsPopulatesCodexSubagentFromItsRollout(t *testing.T) {
 	if parsedChild.Title != "scout" {
 		t.Fatalf("child title = %q, want agent path label", parsedChild.Title)
 	}
-	session, err := testParser().Parse(rootPath)
+	session, err := testParser().ParseContext(t.Context(), rootPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3045,36 +3045,36 @@ func TestLoadEventsStripsCodexWaitRunningPreamble(t *testing.T) {
 
 func TestCodexStripExecPreambleLeavesOrdinaryOutputUnchanged(t *testing.T) {
 	output := "route clear\n  retry advised  "
-	if got := codexStripExecPreamble(output); got != output {
-		t.Fatalf("codexStripExecPreamble() = %q, want exact ordinary output", got)
+	if got, _ := codexNormalizeExecOutput(output); got != output {
+		t.Fatalf("codexNormalizeExecOutput() = %q, want exact ordinary output", got)
 	}
 }
 
 func TestCodexStripExecPreambleKeepsHeaderLikeOutputWithoutWallTime(t *testing.T) {
 	output := "Script completed\nimportant diagnostic\nOutput:\nroute clear"
-	if got := codexStripExecPreamble(output); got != output {
-		t.Fatalf("codexStripExecPreamble() = %q, want non-preamble output unchanged", got)
+	if got, _ := codexNormalizeExecOutput(output); got != output {
+		t.Fatalf("codexNormalizeExecOutput() = %q, want non-preamble output unchanged", got)
 	}
 }
 
 func TestCodexStripExecPreambleRequiresRunningCellID(t *testing.T) {
 	output := "Script running with cell ID \nWall time 2.1 seconds\nOutput:\nroute clear"
-	if got := codexStripExecPreamble(output); got != output {
-		t.Fatalf("codexStripExecPreamble() = %q, want invalid running header unchanged", got)
+	if got, _ := codexNormalizeExecOutput(output); got != output {
+		t.Fatalf("codexNormalizeExecOutput() = %q, want invalid running header unchanged", got)
 	}
 }
 
 func TestCodexStripExecPreambleAcceptsOpaqueRunningCellID(t *testing.T) {
 	output := "Script running with cell ID cell-alpha-17\nWall time 2.1 seconds\nOutput:\nroute clear"
-	if got := codexStripExecPreamble(output); got != "route clear" {
-		t.Fatalf("codexStripExecPreamble() = %q, want body for opaque cell ID", got)
+	if got, _ := codexNormalizeExecOutput(output); got != "route clear" {
+		t.Fatalf("codexNormalizeExecOutput() = %q, want body for opaque cell ID", got)
 	}
 }
 
 func TestCodexStripExecPreambleHandlesImmediateProcessOutput(t *testing.T) {
 	output := "Process exited with code 2\nFinal output:\nbuild failed"
-	if got := codexStripExecPreamble(output); got != "build failed" {
-		t.Fatalf("codexStripExecPreamble() = %q, want failure body", got)
+	if got, _ := codexNormalizeExecOutput(output); got != "build failed" {
+		t.Fatalf("codexNormalizeExecOutput() = %q, want failure body", got)
 	}
 	if code, ok := codexExecPreambleExit(output); !ok || code != "2" {
 		t.Fatalf("codexExecPreambleExit() = %q, %v, want 2, true", code, ok)

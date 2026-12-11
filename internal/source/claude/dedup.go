@@ -14,11 +14,6 @@ type usageRecord struct {
 	Usage       model.Usage
 }
 
-func deduplicate(records []usageRecord) []usageRecord {
-	deduplicated, _ := deduplicateContext(context.Background(), records)
-	return deduplicated
-}
-
 func deduplicateContext(ctx context.Context, records []usageRecord) ([]usageRecord, error) {
 	out := make([]usageRecord, 0, len(records))
 	indices := make(map[[32]byte]int)

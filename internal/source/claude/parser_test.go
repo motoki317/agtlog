@@ -92,7 +92,7 @@ func parseTitlePromptSession(t *testing.T, children []titlePromptFixture, groupe
 			t.Fatal(err)
 		}
 	}
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func parseFlatSidecarBaseline(t *testing.T) *model.Session {
 			t.Fatal(err)
 		}
 	}
-	session, err := testParser().Parse(targetPath)
+	session, err := testParser().ParseContext(t.Context(), targetPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestParseContextStopsForCancellation(t *testing.T) {
 }
 
 func TestParseReparentsFlatSubagentsFromSidecars(t *testing.T) {
-	session, err := testParser().Parse(flatSidecarFixture())
+	session, err := testParser().ParseContext(t.Context(), flatSidecarFixture())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +312,7 @@ func TestParseKeepsInvalidSidecarChildrenAtRoot(t *testing.T) {
 				return readClaudeSubagentMetadata(path)
 			}
 			var diagnostics []string
-			session, err := parser.ParseWithDiagnostics(path, func(path string, _ error) {
+			session, err := parser.ParseWithDiagnosticsContext(t.Context(), path, func(path string, _ error) {
 				diagnostics = append(diagnostics, path)
 			})
 			if err != nil {
@@ -369,7 +369,7 @@ func TestParseAcceptsMetadataAtSizeLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,7 +438,7 @@ func TestParseLeavesChildAtRootWhenParentIDIsAmbiguous(t *testing.T) {
 			}
 
 			var diagnostics []string
-			session, err := testParser().ParseWithDiagnostics(path, func(path string, _ error) {
+			session, err := testParser().ParseWithDiagnosticsContext(t.Context(), path, func(path string, _ error) {
 				diagnostics = append(diagnostics, path)
 			})
 			if err != nil {
@@ -475,7 +475,7 @@ func TestParseDoesNotUseFilenameWhenTranscriptHasID(t *testing.T) {
 		}
 	}
 
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,7 +511,7 @@ func TestParseRerootsFlatSubagentBeyondDepthLimit(t *testing.T) {
 
 	var diagnostics []string
 	parser := testParser()
-	session, err := parser.ParseWithDiagnostics(path, func(path string, _ error) {
+	session, err := parser.ParseWithDiagnosticsContext(t.Context(), path, func(path string, _ error) {
 		diagnostics = append(diagnostics, path)
 	})
 	if err != nil {
@@ -578,7 +578,7 @@ func TestParseRerootsFlatParentWhoseDirectorySubtreeWouldExceedDepthLimit(t *tes
 	}
 
 	parser := testParser()
-	session, err := parser.Parse(path)
+	session, err := parser.ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -628,7 +628,7 @@ func TestParseResolvesMixedDirectoryAndSidecarSiblingTitles(t *testing.T) {
 		}
 	}
 
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -643,7 +643,7 @@ func TestParseResolvesMixedDirectoryAndSidecarSiblingTitles(t *testing.T) {
 }
 
 func TestParseUsesFirstUniqueWorkflowSiblingTitle(t *testing.T) {
-	session, err := testParser().Parse(workflowTitleFixture())
+	session, err := testParser().ParseContext(t.Context(), workflowTitleFixture())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -837,7 +837,7 @@ func TestParseGroupWithModelessChildrenKeepsEmptyModelMetadata(t *testing.T) {
 }
 
 func TestParseDiscoversWorkflowSubagentGroup(t *testing.T) {
-	session, err := testParser().Parse(workflowFixture())
+	session, err := testParser().ParseContext(t.Context(), workflowFixture())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -887,7 +887,7 @@ func TestGroupTimestampsCoverEveryImmediateChild(t *testing.T) {
 }
 
 func TestParseExcludesWorkflowJournal(t *testing.T) {
-	session, err := testParser().Parse(workflowFixture())
+	session, err := testParser().ParseContext(t.Context(), workflowFixture())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -912,7 +912,7 @@ func TestParseKeepsDepthOneJSONLWithoutAgentPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -938,7 +938,7 @@ func TestParseKeysGroupsByImmediateParentDirectory(t *testing.T) {
 		}
 	}
 
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -998,7 +998,7 @@ func TestUserTextJoinsClaudeTextBlocks(t *testing.T) {
 }
 
 func TestParseUsesAITitle(t *testing.T) {
-	session, err := testParser().Parse(mainFixture())
+	session, err := testParser().ParseContext(t.Context(), mainFixture())
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -1015,7 +1015,7 @@ func TestParseCleansAndCapsAITitle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -1027,7 +1027,7 @@ func TestParseCleansAndCapsAITitle(t *testing.T) {
 
 func TestParseFallsBackToFirstUserText(t *testing.T) {
 	path := filepath.Join("testdata", "project-alpha", "session-main", "subagents", "agent-scout.jsonl")
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -1038,7 +1038,7 @@ func TestParseFallsBackToFirstUserText(t *testing.T) {
 
 func TestParseReadsUserTextBlocks(t *testing.T) {
 	path := filepath.Join("testdata", "project-alpha", "session-main", "subagents", "agent-builder.jsonl")
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -1054,7 +1054,7 @@ func TestParseFlagsAPIErrorSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1064,7 +1064,7 @@ func TestParseFlagsAPIErrorSession(t *testing.T) {
 }
 
 func TestParseBuildsDeduplicatedBillableUsage(t *testing.T) {
-	session, err := testParser().Parse(mainFixture())
+	session, err := testParser().ParseContext(t.Context(), mainFixture())
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -1111,7 +1111,7 @@ func TestParseBuildsDeduplicatedBillableUsage(t *testing.T) {
 }
 
 func TestParseCalculatesOwnCostPerMessageModel(t *testing.T) {
-	session, err := testParser().Parse(mainFixture())
+	session, err := testParser().ParseContext(t.Context(), mainFixture())
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -1142,7 +1142,7 @@ func TestParseDoesNotInventBreakdownForRecordedCostWithoutPricing(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1177,7 +1177,7 @@ func TestParseBreakdownTotalMatchesMultiRowModelCostToDisplayedPrecision(t *test
 		t.Fatal(err)
 	}
 
-	session, err := NewParser(calculator).Parse(path)
+	session, err := NewParser(calculator).ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1188,7 +1188,7 @@ func TestParseBreakdownTotalMatchesMultiRowModelCostToDisplayedPrecision(t *test
 }
 
 func TestParseBuildsUnifiedSessionMetadata(t *testing.T) {
-	session, err := testParser().Parse(mainFixture())
+	session, err := testParser().ParseContext(t.Context(), mainFixture())
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -1220,7 +1220,7 @@ func TestParseCountsMessagesAndToolCalls(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -1235,7 +1235,7 @@ func TestParseCountsMessagesAndToolCalls(t *testing.T) {
 }
 
 func TestParseLinksSubagentFiles(t *testing.T) {
-	session, err := testParser().Parse(mainFixture())
+	session, err := testParser().ParseContext(t.Context(), mainFixture())
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -1265,7 +1265,7 @@ func TestParsePropagatesSubagentUpdateTime(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -1296,7 +1296,7 @@ func TestParseDoesNotFollowSymlinkedSubagentDirectory(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -1329,7 +1329,7 @@ func TestParseReportsNestedWalkErrorAndKeepsHealthyChildren(t *testing.T) {
 		})
 	}
 	var diagnostics []string
-	session, err := parser.ParseWithDiagnostics(path, func(path string, _ error) {
+	session, err := parser.ParseWithDiagnosticsContext(t.Context(), path, func(path string, _ error) {
 		diagnostics = append(diagnostics, path)
 	})
 	if err != nil {
@@ -1364,7 +1364,7 @@ func TestParseSkipsOversizedRecordAndContinues(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -1383,7 +1383,7 @@ func TestParseSkipsNegativeUsageRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -1403,7 +1403,7 @@ func TestParseAndLoadEventsPriceFastModeFromMessageUsage(t *testing.T) {
 	pricing.ProviderSpecificEntry.Fast = 3
 	parser := NewParser(cost.NewCalculator(cost.Table{"model-a": pricing}))
 
-	session, err := parser.Parse(path)
+	session, err := parser.ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -1431,7 +1431,7 @@ func TestParseKeepsAdvisorUsageWithoutMessageIDSeparate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -1564,7 +1564,7 @@ func TestLoadEventsLinksAndLoadsSubagentAtSpawn(t *testing.T) {
 }
 
 func TestLoadEventsTaskFallbackSkipsWorkflowGroup(t *testing.T) {
-	parsed, err := testParser().Parse(workflowFixture())
+	parsed, err := testParser().ParseContext(t.Context(), workflowFixture())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1586,7 +1586,7 @@ func TestLoadEventsTaskFallbackSkipsWorkflowGroup(t *testing.T) {
 }
 
 func TestLoadEventsLinksWorkflowByRunIDAndNamesGroup(t *testing.T) {
-	session, err := testParser().Parse(workflowFixture())
+	session, err := testParser().ParseContext(t.Context(), workflowFixture())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1619,7 +1619,7 @@ func TestLoadEventsLinksWorkflowByRunIDAndNamesGroup(t *testing.T) {
 
 func TestLoadEventsKeepsInflightWorkflowEventWithoutGroup(t *testing.T) {
 	path := filepath.Join("testdata", "workflow", "subagents", "session-workflow", "subagents", "workflows", "fixture-inflight.jsonl")
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1726,7 +1726,7 @@ func spawnLine(callID, description string) string {
 // transcript order. An unlinked spawn yields "".
 func spawnAgentIDs(t *testing.T, path string) (*model.Session, []string) {
 	t.Helper()
-	session, err := testParser().Parse(path)
+	session, err := testParser().ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2060,7 +2060,7 @@ func TestQueuedCommandsAppearAsUserTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 	parser := testParser()
-	session, err := parser.Parse(path)
+	session, err := parser.ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2140,7 +2140,7 @@ func TestQueuedCommandTextAndHarness(t *testing.T) {
 				t.Fatal(err)
 			}
 			parser := testParser()
-			session, err := parser.Parse(path)
+			session, err := parser.ParseContext(t.Context(), path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -2200,7 +2200,7 @@ func TestInvalidAttachmentKeepsTimestampsAndNormalRecords(t *testing.T) {
 				t.Fatal(err)
 			}
 			parser := testParser()
-			session, err := parser.Parse(path)
+			session, err := parser.ParseContext(t.Context(), path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -2501,7 +2501,7 @@ func TestLoadEventsCostsAdvisorSubInference(t *testing.T) {
 	}
 
 	p := testParser()
-	session, err := p.Parse(path)
+	session, err := p.ParseContext(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}

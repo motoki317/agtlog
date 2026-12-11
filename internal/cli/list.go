@@ -33,7 +33,7 @@ type listOptions struct {
 
 func runList(ctx context.Context, args []string, help io.Writer, factory RegistryFactory) (any, string, error) {
 	options, err := parseListOptions(args, help)
-	if errorsIsHelp(err) {
+	if err == flag.ErrHelp {
 		return nil, "", nil
 	}
 	if err != nil {
@@ -125,10 +125,6 @@ func listUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, "Usage: agtlog list [flags]")
 	_, _ = fmt.Fprintln(output, "Lists top-level sessions as indented JSON by default.")
 	_, _ = fmt.Fprintln(output, "Use --format text for a terminal-safe table.")
-}
-
-func errorsIsHelp(err error) bool {
-	return err == flag.ErrHelp
 }
 
 func filterListSessions(sessions []*model.Session, options listOptions) []*model.Session {

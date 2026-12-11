@@ -84,22 +84,10 @@ const (
 	screenDetail
 )
 
-func NewModel(sessions []*model.Session, registry *source.Registry) Model {
-	return newModelWithClock(sessions, registry, time.Now)
-}
-
 func NewModelWithContextAndTheme(ctx context.Context, sessions []*model.Session, registry *source.Registry, theme Theme) Model {
 	m := newModelWithClockAndTheme(sessions, registry, time.Now, theme)
 	m.ctx = ctx
 	return m
-}
-
-func newModelWithClock(sessions []*model.Session, registry *source.Registry, now func() time.Time) Model {
-	theme, err := ResolveTheme("")
-	if err != nil {
-		theme = themes["default"]
-	}
-	return newModelWithClockAndTheme(sessions, registry, now, theme)
 }
 
 func newModelWithClockAndTheme(sessions []*model.Session, registry *source.Registry, now func() time.Time, theme Theme) Model {

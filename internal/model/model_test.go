@@ -376,40 +376,26 @@ func TestSessionJSONKeepsEventPricing(t *testing.T) {
 	}
 }
 
-func TestRequestUsageJSONCarriesSourceOffset(t *testing.T) {
-	var request RequestUsage
-	if err := json.Unmarshal([]byte(`{"Offset":42}`), &request); err != nil {
-		t.Fatal(err)
+func TestCachedJSONFieldsRoundTrip(t *testing.T) {
+	check := func(t *testing.T, input string, value any, key string, want float64) {
+		t.Helper()
+		if err := json.Unmarshal([]byte(input), value); err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(encoded, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if got := fields[key]; got != want {
+			t.Fatalf("cached %s = %#v, want %v", key, got, want)
+		}
 	}
-	encoded, err := json.Marshal(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fields map[string]any
-	if err := json.Unmarshal(encoded, &fields); err != nil {
-		t.Fatal(err)
-	}
-	if got := fields["Offset"]; got != float64(42) {
-		t.Fatalf("cached request offset = %#v, want 42", got)
-	}
-}
-
-func TestSessionJSONCarriesSourceSize(t *testing.T) {
-	var session Session
-	if err := json.Unmarshal([]byte(`{"SourceSize":8192}`), &session); err != nil {
-		t.Fatal(err)
-	}
-	encoded, err := json.Marshal(session)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fields map[string]any
-	if err := json.Unmarshal(encoded, &fields); err != nil {
-		t.Fatal(err)
-	}
-	if got := fields["SourceSize"]; got != float64(8192) {
-		t.Fatalf("cached source size = %#v, want 8192", got)
-	}
+	t.Run("request offset", func(t *testing.T) { check(t, `{"Offset":42}`, &RequestUsage{}, "Offset", 42) })
+	t.Run("session source size", func(t *testing.T) { check(t, `{"SourceSize":8192}`, &Session{}, "SourceSize", 8192) })
 }
 
 func TestCleanTitleRemovesClosingXMLTag(t *testing.T) {

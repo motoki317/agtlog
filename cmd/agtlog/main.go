@@ -124,10 +124,6 @@ func xdgAppDir(home, xdg, fallback string) string {
 	return filepath.Join(xdg, "agtlog")
 }
 
-func run(ctx context.Context, args []string, output io.Writer, registry *source.Registry) error {
-	return execute(ctx, args, output, func(context.Context, cliOptions) (*source.Registry, error) { return registry, nil })
-}
-
 type cliOptions struct {
 	showVersion   bool
 	help          bool
@@ -376,10 +372,6 @@ func parseOptions(args []string, output io.Writer) (cliOptions, error) {
 		noWatch: *noWatch, agent: *agent, theme: *theme,
 		agentDirs: agentDirs,
 	}, nil
-}
-
-func execute(ctx context.Context, args []string, output io.Writer, registryFactory registryFactory) error {
-	return executeWithDiagnostics(ctx, args, output, output, registryFactory)
 }
 
 func executeWithDiagnostics(ctx context.Context, args []string, output, diagnostics io.Writer, factory registryFactory) error {

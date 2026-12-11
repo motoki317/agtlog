@@ -386,10 +386,6 @@ func (a *summaryAccumulator) finish(ctx context.Context, sourceSize int64) (*mod
 	return session, nil
 }
 
-func (p Parser) Parse(path string) (*model.Session, error) {
-	return p.ParseContext(context.Background(), path)
-}
-
 func (p Parser) ParseContext(ctx context.Context, path string) (*model.Session, error) {
 	session, _, err := p.parseResumableContext(ctx, path, nil)
 	return session, err

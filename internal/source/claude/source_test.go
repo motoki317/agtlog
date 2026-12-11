@@ -251,7 +251,7 @@ func TestSourceLinksLegacyAgentFileToParent(t *testing.T) {
 	if !reflect.DeepEqual(paths, []string{parentPath}) {
 		t.Fatalf("Discover() = %v, want only parent %v", paths, parentPath)
 	}
-	session, err := source.Parse(parentPath)
+	session, err := source.ParseContext(t.Context(), parentPath)
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
