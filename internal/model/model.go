@@ -51,6 +51,10 @@ func (u Usage) Add(other Usage) Usage {
 	}
 }
 
+func (u Usage) CacheWriteTokens() int64 {
+	return saturatingAdd(u.CacheCreation5mTokens, u.CacheCreation1hTokens)
+}
+
 func (u Usage) TotalTokens() int64 {
 	total := saturatingAdd(u.InputTokens, u.OutputTokens)
 	total = saturatingAdd(total, u.CacheCreation5mTokens)

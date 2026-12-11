@@ -104,10 +104,6 @@ func normalizeFlowUsage(usage model.Usage) model.Usage {
 
 func formatTokenFlow(usage model.Usage) string {
 	usage = normalizeFlowUsage(usage)
-	cacheWrite := model.Usage{
-		CacheCreation5mTokens: usage.CacheCreation5mTokens,
-		CacheCreation1hTokens: usage.CacheCreation1hTokens,
-	}.TotalTokens()
 	return fmt.Sprintf("↑%s/%s/%s ↓%s",
-		humanTokens(usage.CacheReadTokens), humanTokens(cacheWrite), humanTokens(usage.InputTokens), humanTokens(usage.OutputTokens))
+		humanTokens(usage.CacheReadTokens), humanTokens(usage.CacheWriteTokens()), humanTokens(usage.InputTokens), humanTokens(usage.OutputTokens))
 }

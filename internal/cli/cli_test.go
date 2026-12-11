@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -142,6 +143,24 @@ func TestParseTimeFilterAcceptsSupportedForms(t *testing.T) {
 	}
 	if _, err := parseTimeFilter("last-week", now, location); err == nil {
 		t.Fatal("malformed time was accepted")
+	}
+}
+
+func TestTokenTotalsCacheWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		fiveMin, oneHour, want int64
+	}{
+		{"ordinary", 3, 2, 5},
+		{"exact limit", math.MaxInt64 - 1, 1, math.MaxInt64},
+		{"one past limit", math.MaxInt64, 1, math.MaxInt64},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tokenTotals(model.Usage{CacheCreation5mTokens: tc.fiveMin, CacheCreation1hTokens: tc.oneHour})
+			if got.CacheWrite != tc.want {
+				t.Errorf("cache_write = %d, want %d", got.CacheWrite, tc.want)
+			}
+		})
 	}
 }
 
