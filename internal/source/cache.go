@@ -16,6 +16,7 @@ import (
 	"time"
 
 	jsoniter "github.com/json-iterator/go"
+	"github.com/motoki317/agtlog/internal/cachedir"
 	"github.com/motoki317/agtlog/internal/logfile"
 	"github.com/motoki317/agtlog/internal/model"
 )
@@ -279,27 +280,15 @@ func ensureCacheDirectory(root *os.Root, path string) bool {
 		return false
 	}
 	info, err := root.Lstat(path)
-	return err == nil && cacheDirectorySafe(info)
-}
-
-func cacheDirectorySafe(info os.FileInfo) bool {
-	return info.Mode()&os.ModeSymlink == 0 && info.IsDir() && info.Mode().Perm()&0o022 == 0
+	return err == nil && cachedir.PrivateDirectory(info)
 }
 
 func openCacheDirectory(root *os.Root, path string, expected os.FileInfo) (*os.Root, bool) {
-	if !cacheDirectorySafe(expected) {
+	if !cachedir.PrivateDirectory(expected) {
 		return nil, false
 	}
-	opened, err := root.OpenRoot(path)
-	if err != nil {
-		return nil, false
-	}
-	actual, err := opened.Stat(".")
-	if err != nil || !os.SameFile(expected, actual) {
-		_ = opened.Close()
-		return nil, false
-	}
-	return opened, true
+	opened, err := cachedir.OpenChild(root, path, expected)
+	return opened, err == nil
 }
 
 func createCacheTemp(root *os.Root) (*os.File, string, error) {
@@ -322,7 +311,7 @@ func (r *Registry) openCacheRoot() (*os.Root, bool) {
 	if err != nil {
 		return nil, false
 	}
-	if !r.cacheDirSafe() {
+	if !CacheDirOutsideRoots(r.options.CacheDir, r.cacheRoots()) {
 		_ = root.Close()
 		return nil, false
 	}
@@ -336,72 +325,14 @@ func (r *Registry) openCacheRoot() (*os.Root, bool) {
 }
 
 func (r *Registry) openOrCreateCacheRoot() (*os.Root, bool) {
+	if r.options.CacheDir == "" {
+		return nil, false
+	}
 	if root, ok := r.openCacheRoot(); ok {
 		return root, true
 	}
-	if r.options.CacheDir == "" || !r.cacheDirSafe() {
-		return nil, false
-	}
-	current := r.options.CacheDir
-	var missing []string
-	var currentInfo os.FileInfo
-	for {
-		info, err := os.Lstat(current)
-		if err == nil {
-			if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-				return nil, false
-			}
-			currentInfo = info
-			break
-		}
-		if !os.IsNotExist(err) {
-			return nil, false
-		}
-		parent := filepath.Dir(current)
-		if parent == current {
-			return nil, false
-		}
-		missing = append(missing, filepath.Base(current))
-		current = parent
-	}
-	root, err := os.OpenRoot(current)
-	if err != nil {
-		return nil, false
-	}
-	openedInfo, err := root.Stat(".")
-	if err != nil || !os.SameFile(currentInfo, openedInfo) {
-		_ = root.Close()
-		return nil, false
-	}
-	for index := len(missing) - 1; index >= 0; index-- {
-		name := missing[index]
-		if err := root.Mkdir(name, 0o700); err != nil && !os.IsExist(err) {
-			_ = root.Close()
-			return nil, false
-		}
-		info, err := root.Lstat(name)
-		if err != nil {
-			_ = root.Close()
-			return nil, false
-		}
-		next, ok := openCacheDirectory(root, name, info)
-		_ = root.Close()
-		if !ok {
-			return nil, false
-		}
-		root = next
-	}
-	if !r.cacheDirSafe() {
-		_ = root.Close()
-		return nil, false
-	}
-	openedInfo, openedErr := root.Stat(".")
-	pathInfo, pathErr := os.Stat(r.options.CacheDir)
-	if openedErr != nil || pathErr != nil || !os.SameFile(openedInfo, pathInfo) {
-		_ = root.Close()
-		return nil, false
-	}
-	return root, true
+	root, err := cachedir.OpenOrCreate(r.options.CacheDir, r.cacheRoots())
+	return root, err == nil
 }
 
 func (r *Registry) sweepStaleCacheTemps(now time.Time) {
@@ -487,7 +418,7 @@ func sweepCacheTempDirectory(root *os.Root, directoryPath string, now time.Time,
 	}
 	if directoryPath != "." {
 		info, err := root.Lstat(directoryPath)
-		if err != nil || !cacheDirectorySafe(info) {
+		if err != nil || !cachedir.PrivateDirectory(info) {
 			return
 		}
 	}
@@ -544,12 +475,12 @@ func (r *Registry) removeCached(adapter Source, path string) {
 	_ = namespaceRoot.Remove(cacheEntryName(adapter, path))
 }
 
-func (r *Registry) cacheDirSafe() bool {
+func (r *Registry) cacheRoots() []string {
 	var roots []string
 	for _, adapter := range r.sources {
 		roots = append(roots, adapter.Roots()...)
 	}
-	return CacheDirOutsideRoots(r.options.CacheDir, roots)
+	return roots
 }
 
 func CacheDirOutsideRoots(cacheDir string, roots []string) bool {
@@ -562,52 +493,7 @@ func CacheDirOutsideRoots(cacheDir string, roots []string) bool {
 // fails to resolve, or if the cache directory contains or falls inside a root.
 // See docs/ADR/20260823-extra-agent-home-directories.md.
 func ResolveCacheDir(cacheDir string, roots []string) (string, bool) {
-	cachePath, err := resolveExistingPath(cacheDir)
-	if err != nil {
-		return "", false
-	}
-	for _, root := range roots {
-		rootPath, resolveErr := resolveExistingPath(root)
-		if resolveErr != nil {
-			return "", false
-		}
-		if pathWithin(cachePath, rootPath) || pathWithin(rootPath, cachePath) {
-			return "", false
-		}
-	}
-	return cachePath, true
-}
-
-func pathWithin(path, root string) bool {
-	relative, err := filepath.Rel(root, path)
-	return err == nil && (relative == "." || relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)))
-}
-
-func resolveExistingPath(path string) (string, error) {
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
-	current := absolute
-	var missing []string
-	for {
-		resolved, resolveErr := filepath.EvalSymlinks(current)
-		if resolveErr == nil {
-			for index := len(missing) - 1; index >= 0; index-- {
-				resolved = filepath.Join(resolved, missing[index])
-			}
-			return filepath.Clean(resolved), nil
-		}
-		if !os.IsNotExist(resolveErr) {
-			return "", resolveErr
-		}
-		parent := filepath.Dir(current)
-		if parent == current {
-			return "", resolveErr
-		}
-		missing = append(missing, filepath.Base(current))
-		current = parent
-	}
+	return cachedir.Resolve(cacheDir, roots)
 }
 
 func (r *Registry) discoverSessionWithCacheContext(ctx context.Context, root *os.Root, adapter Source, path string) (*model.Session, []DiscoveryDiagnostic, error) {
