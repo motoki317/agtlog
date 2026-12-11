@@ -565,8 +565,8 @@ func TestResolveVersionUsesLinkerThenModuleMetadata(t *testing.T) {
 		module string
 		want   string
 	}{
-		{name: "linked release", linked: "v1.2.3", module: "v1.2.2", want: "v1.2.3"},
-		{name: "go install module", linked: "dev", module: "v1.2.3", want: "v1.2.3"},
+		{name: "release archive", linked: "0.5.0", module: "v0.4.4", want: "0.5.0"},
+		{name: "go install module", linked: "dev", module: "v0.5.0", want: "0.5.0"},
 		{name: "local build", linked: "dev", module: "(devel)", want: "dev"},
 		{name: "missing metadata", linked: "dev", want: "dev"},
 	}

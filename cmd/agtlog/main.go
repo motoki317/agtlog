@@ -430,7 +430,7 @@ func resolveVersion(linked, module string) string {
 		return linked
 	}
 	if module != "" && module != "(devel)" {
-		return module
+		return strings.TrimPrefix(module, "v")
 	}
 	return linked
 }
