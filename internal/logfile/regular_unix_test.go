@@ -3,6 +3,7 @@
 package logfile
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -40,7 +41,7 @@ func TestRegularFileGuardRejectsFIFO(t *testing.T) {
 		}
 		done := make(chan error, 1)
 		go func() {
-			file, _, err := openRegular(root, name, func(string) (fs.FileInfo, error) { return before, nil })
+			file, _, err := openRegular(root.OpenFile, name, func(string) (fs.FileInfo, error) { return before, nil })
 			if file != nil {
 				file.Close()
 			}
@@ -50,6 +51,9 @@ func TestRegularFileGuardRejectsFIFO(t *testing.T) {
 		case err := <-done:
 			if err == nil || !strings.Contains(err.Error(), "changed while opening") {
 				t.Fatalf("opening swapped FIFO = %v, want changed-file error", err)
+			}
+			if errors.Is(err, ErrIdentityChanged) {
+				t.Fatalf("opening FIFO reported a regular-file identity change: %v", err)
 			}
 		case <-time.After(time.Second):
 			t.Fatal("opening a swapped FIFO blocked")

@@ -148,8 +148,8 @@ func parseFlatSidecarBaseline(t *testing.T) *model.Session {
 }
 
 func TestParserFingerprintInvalidatesRawPresentation(t *testing.T) {
-	if got := testParser().CacheFingerprint(); got != "claude-parser-v22" {
-		t.Fatalf("CacheFingerprint() = %q, want queued-command v22 fingerprint", got)
+	if got := testParser().CacheFingerprint(); got != "claude-parser-v23" {
+		t.Fatalf("CacheFingerprint() = %q, want legacy-child v23 fingerprint", got)
 	}
 }
 

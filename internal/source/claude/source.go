@@ -172,6 +172,9 @@ func (s Source) AffectedPathContext(ctx context.Context, path string) (string, e
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
+		if parentID == "" {
+			return path, nil
+		}
 		candidates, _ := filepath.Glob(filepath.Join(filepath.Dir(path), "*.jsonl"))
 		for _, candidate := range candidates {
 			if err := ctx.Err(); err != nil {
