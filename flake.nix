@@ -14,12 +14,13 @@
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = import nixpkgs { inherit system; };
-        buildGoModule = pkgs.buildGoModule.override { go = pkgs.go_1_26; };
+        go = pkgs.go_1_27;
+        buildGoModule = pkgs.buildGoModule.override { inherit go; };
         version = self.shortRev or self.dirtyShortRev or "dev";
 
         preCommitHook = pkgs.writeShellApplication {
           name = "agtlog-pre-commit";
-          runtimeInputs = [ pkgs.go_1_26 pkgs.just ];
+          runtimeInputs = [ go pkgs.just ];
           text = ''
             export GOTOOLCHAIN=local
             just pre-commit
@@ -82,8 +83,7 @@
 
         devShells.default = pkgs.mkShell {
           inherit (preCommitCheck) shellHook;
-          packages = (with pkgs; [
-            go_1_26
+          packages = [ go ] ++ (with pkgs; [
             gopls
             golangci-lint
             just
