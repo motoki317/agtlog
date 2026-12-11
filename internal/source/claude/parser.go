@@ -856,8 +856,7 @@ func claudeMultiEditDiff(edits json.RawMessage) (string, bool) {
 }
 
 func writeReplaceBlock(output *strings.Builder, oldText, newText string) {
-	// The output replaces whole blocks and is not a minimal diff. If noisy
-	// replacements make that a problem, add a line-level LCS.
+	// The diff replaces whole blocks rather than minimizing changed lines.
 	if oldText != "" {
 		writePrefixedLines(output, '-', oldText)
 	}

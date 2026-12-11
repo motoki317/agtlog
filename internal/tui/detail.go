@@ -271,8 +271,7 @@ func (d *detailState) markLoadFailed(err error) {
 	d.err = err
 }
 
-// timelineSession returns the session whose events the timeline shows, or nil
-// when no rows exist yet.
+// A reload can show the previous timeline; nil means there are no rows yet.
 func (d *detailState) timelineSession() *model.Session {
 	switch d.loadStatus {
 	case detailStatusLoaded:

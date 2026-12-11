@@ -583,9 +583,7 @@ func scanSummaryPrefix(ctx context.Context, file *os.File) (string, bool, error)
 		return "", false, err
 	}
 	var replaySecond string
-	// Detection needs the first two token_count records in one second, so a replay
-	// with spaced timestamps counts as child usage. Revisit this when real logs
-	// show such replays, and do not read the parent rollout to find the boundary.
+	// Do not read the parent rollout to resolve ambiguous timestamps; spaced records count as child usage.
 	if replayPossible && !replayCandidateInvalid && len(replayCandidates) == 2 && replayCandidates[0] == replayCandidates[1] {
 		replaySecond = replayCandidates[0]
 	}

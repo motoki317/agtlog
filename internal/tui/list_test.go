@@ -1175,7 +1175,6 @@ func TestListMouseWheelUpScrollsContent(t *testing.T) {
 	}
 }
 
-// scrolledSurveyList returns a list scrolled by the wheel to offset 9 while row 0 stays selected.
 func scrolledSurveyList(t *testing.T) (Model, []*model.Session) {
 	t.Helper()
 	sessions := make([]*model.Session, 20)

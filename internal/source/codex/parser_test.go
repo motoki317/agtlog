@@ -1509,7 +1509,6 @@ func TestParseBuildsUnifiedSessionMetadata(t *testing.T) {
 	if session.Title != "Design a rover" || session.GitBranch != "orbit/alpha" {
 		t.Errorf("Parse() label = title %q, branch %q", session.Title, session.GitBranch)
 	}
-	// The fixture has one user prompt and one agent reply.
 	if !reflect.DeepEqual(session.Models, []string{"gpt-5.6-sol"}) || session.Messages != 2 {
 		t.Errorf("Parse() models/messages = %v, %d", session.Models, session.Messages)
 	}

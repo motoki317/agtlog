@@ -631,7 +631,6 @@ func TestPricingTableDecodesContextLengthTiers(t *testing.T) {
 	}
 }
 
-// tiersJSON shows rates where %#v would show the addresses of the *float64 fields.
 func tiersJSON(t *testing.T, tiers []PriceTier) string {
 	t.Helper()
 	data, err := json.Marshal(tiers)

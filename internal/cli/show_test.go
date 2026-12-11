@@ -766,3 +766,26 @@ func errorCode(err error) string {
 	}
 	return ""
 }
+
+func TestDocumentedRawRecordLength(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/cli.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalized := strings.ReplaceAll(string(doc), "\r\n", "\n")
+	for _, block := range strings.Split(normalized, "```json\n")[1:] {
+		example, _, _ := strings.Cut(block, "\n```")
+		var response RawResponse
+		if err := json.Unmarshal([]byte(example), &response); err != nil {
+			t.Fatal(err)
+		}
+		if response.Command != "show" || response.RawRecord.Path == "" {
+			continue
+		}
+		if got, want := response.RawRecord.Length, int64(len(response.RawRecord.RawJSON)); got != want {
+			t.Fatalf("docs/cli.md: raw_record.length = %d, raw_json contains %d bytes", got, want)
+		}
+		return
+	}
+	t.Fatal("docs/cli.md has no show --raw example")
+}

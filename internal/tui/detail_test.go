@@ -4802,7 +4802,6 @@ func TestTimeToggleSwitchesSubagentsAgeToTime(t *testing.T) {
 		updated, _ := m.Update(msg)
 		m = updated.(Model)
 	}
-	// lastCells returns the last header and row cells of the Subagents table.
 	lastCells := func() (string, string, string) {
 		_, table, _ := strings.Cut(ansi.Strip(m.View()), "Subagents (1)")
 		var cells []string

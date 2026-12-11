@@ -22,7 +22,8 @@ GoReleaser is not in the dev shell. Run it as `nix run nixpkgs#goreleaser -- <ar
 6. Stop and ask the user to authorize publishing. Do not continue without that approval.
 7. Create a lightweight tag on the pushed `main` commit, and push it:
    `git tag vX.Y.Z main && git push origin vX.Y.Z`.
-8. Find the Release run with `gh run list --workflow release.yaml --limit 1`. Then run
+8. Find the Release run with `gh run list --workflow release.yaml --commit "$(git rev-parse vX.Y.Z)"`.
+   Select the push for tag `vX.Y.Z`, not another tag on the same commit. Then run
    `gh run watch <run-id>` until it succeeds.
 9. Run `gh release view vX.Y.Z --json assets --jq '.assets[].name'`. Check that it lists
    `checksums.txt` and four archives named `agtlog-X.Y.Z-<os>-<arch>.tar.gz`, one for each of

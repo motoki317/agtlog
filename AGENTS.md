@@ -1,11 +1,5 @@
 # Agent guide
 
-agtlog reads local Claude Code, Codex, Antigravity CLI (`agy`), and FreeHand JSONL logs,
-normalizes sessions, and estimates API-equivalent cost. It never writes to agent configuration
-or log directories. The keyboard-first terminal UI lists top-level sessions and loads a detail
-timeline with nested subagents when the user opens a session. The `list`, `show`, and `search`
-subcommands give scripts the same sessions as JSON.
-
 ## Repository map
 
 - `internal/model` contains the unified session and usage model.
@@ -27,12 +21,13 @@ subcommands give scripts the same sessions as JSON.
 - `internal/logfile` checks file type and identity when opening regular files for source and pricing reads.
 - `internal/cli` implements the subcommands. `docs/cli.md` is their versioned JSON contract.
 - `internal/tui` contains the session list, detail screens, key map, help, and styles.
-  `docs/design.md` records the rules that a new screen, column, or key must follow.
+  [Interface design](docs/design.md) records the rules that a new screen, column, or key must follow.
 - `internal/leakcheck` guards committable files against local identifiers.
 - `docs/plans` is gitignored planning scratch.
 
 ## Build and test
 
+Enter the dev shell with `nix develop`, or run `direnv allow` to load it with direnv.
 Run `just` to list the recipes. Every commit must pass `just pre-commit`: the build, `gofmt`,
 `go vet`, the leak check, and `go test ./...`. The Nix dev shell installs a Git hook that runs
 it. If a commit changes `go.mod`, `go.sum`, `flake.nix`, or `flake.lock`, the hook also runs
@@ -45,13 +40,13 @@ because the race detector needs it.
 ## Conventions
 
 - Use Conventional Commits in English.
-- Runtime writes stay beneath the XDG cache directory. Tests create fixtures in temporary or
-  `testdata` directories.
+- Never write to agent configuration or log directories. Runtime writes stay beneath the XDG cache directory.
+  Tests create fixtures in temporary or `testdata` directories.
 - Never commit machine-local paths, hostnames, account IDs, local project names, or other
   environment identifiers. Use fictional values in tests and examples.
-- The leak check finds local paths, hostnames, and project names only when the gitignored
-  `.leakcheck` file lists them. Copy `.leakcheck.example` to `.leakcheck` and add yours.
+- For identifiers the leak check cannot derive, configure the denylist as described in
+  [.leakcheck.example](.leakcheck.example).
 - Comments explain a constraint or a rejected alternative at that spot in the code, not what the
   code does. Record a decision that shapes more than one place in a dated ADR.
-  `docs/ADR/README.md` describes the format.
+  [The ADR index](docs/ADR/README.md) describes the format.
 - Use TDD for pure logic and fixture-driven tests for adapters.

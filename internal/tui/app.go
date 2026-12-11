@@ -541,8 +541,7 @@ func (m *Model) activateDetailSelection() (bool, tea.Cmd) {
 	return false, nil
 }
 
-// startChildDetailLoad marks detail as loading and returns the load command.
-// previous is the screen that detail replaces, or nil for a new screen.
+// previous is the screen being replaced, or nil when opening a new one.
 func (m *Model) startChildDetailLoad(detail, previous *detailState) tea.Cmd {
 	m.childGeneration++
 	if previous != nil && previous.timelineSession() != nil {
@@ -848,8 +847,6 @@ func (m *Model) replacementDetailStateFromRestore(restore detailRestoreState, se
 	return replacement
 }
 
-// restoreView rebuilds the rows at the given size and returns the focus and the
-// scroll position to where restore recorded them.
 func (d *detailState) restoreView(restore detailRestoreState, width, height int) {
 	d.tabFocusKeys = restore.tabFocusKeys
 	d.focus = restore.focus
@@ -1037,9 +1034,7 @@ func (m Model) snapshotOpenDetail() (openDetailSnapshot, bool) {
 	return openDetailSnapshot{path: root.session.Path, ownership: snapshotOwnershipAttribution(root.session)}, true
 }
 
-// reconcileOpenDetail brings the open detail in line with the session list.
-// It matches the open root by path, like list rows, so the detail follows a
-// session whose ID changed.
+// Match by path because the open session’s ID can change.
 func (m *Model) reconcileOpenDetail(open openDetailSnapshot, changed bool) tea.Cmd {
 	if !changed {
 		m.refreshOpenOwnership(open.path, open.ownership)
@@ -1059,9 +1054,7 @@ func (m *Model) reconcileOpenDetail(open openDetailSnapshot, changed bool) tea.C
 	return nil
 }
 
-// refreshOpenOwnership copies replay attribution into the open root detail.
-// Ownership spans every session, so an update to another session can change
-// the open session's share.
+// An update to another session can change the open session’s share.
 func (m *Model) refreshOpenOwnership(path string, previous ownershipAttribution) {
 	var summary *model.Session
 	for _, session := range m.sessions {
