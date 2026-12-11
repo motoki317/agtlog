@@ -353,7 +353,12 @@ func (s diagnosticSource) ParseContext(_ context.Context, path string) (*model.S
 func (s diagnosticSource) Reprice(*model.Session) {}
 
 func TestRegistryLinksCodexSubagentSidecarUsage(t *testing.T) {
-	roots := []string{t.TempDir(), t.TempDir()}
+	roots := []string{filepath.Join(t.TempDir(), "home#one"), filepath.Join(t.TempDir(), "home#two")}
+	for _, root := range roots {
+		if err := os.Mkdir(root, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	parent := strings.Join([]string{
 		`{"timestamp":"2026-01-02T03:00:00Z","type":"session_meta","payload":{"id":"thread-root","session_id":"thread-root","cwd":"/workspace/lunar-lab"}}`,
 		`{"timestamp":"2026-01-02T03:00:01Z","type":"event_msg","payload":{"type":"sub_agent_activity","agent_thread_id":"thread-review","agent_path":"/root/review_x","kind":"started"}}`,
@@ -369,7 +374,7 @@ func TestRegistryLinksCodexSubagentSidecarUsage(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(root, "rollout-thread-root.jsonl"), []byte(parent), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(root, "rollout-thread-review.jsonl"), []byte(child), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(root, "rollout-#1-thread-review.jsonl"), []byte(child), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -387,6 +392,9 @@ func TestRegistryLinksCodexSubagentSidecarUsage(t *testing.T) {
 	childSession := sessions[0].Subagents[0]
 	if childSession.ID != "thread-review" || childSession.ParentID != "thread-root" || childSession.Title != "review_x" {
 		t.Fatalf("linked child identity = ID %q, parent %q, title %q", childSession.ID, childSession.ParentID, childSession.Title)
+	}
+	if err := registry.LoadNodeDetail(context.Background(), childSession); err != nil || len(childSession.Events) == 0 {
+		t.Fatalf("sidecar detail: %d events, error %v", len(childSession.Events), err)
 	}
 	if got := childSession.TotalUsage().TotalTokens(); got != 128 {
 		t.Fatalf("linked child usage = %d tokens, want 128", got)

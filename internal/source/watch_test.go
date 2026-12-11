@@ -722,8 +722,8 @@ func TestFollowerPromotesSurvivingClaudeMirrorAfterWinnerRemoval(t *testing.T) {
 }
 
 func TestFollowerPromotesMirroredCodexSidecarGraphAfterWinnerRemoval(t *testing.T) {
-	firstRoot := filepath.Join(t.TempDir(), "a-home")
-	secondRoot := filepath.Join(t.TempDir(), "z-home")
+	firstRoot := filepath.Join(t.TempDir(), "a#home")
+	secondRoot := filepath.Join(t.TempDir(), "z#home")
 	for _, root := range []string{firstRoot, secondRoot} {
 		if err := os.MkdirAll(root, 0o700); err != nil {
 			t.Fatal(err)

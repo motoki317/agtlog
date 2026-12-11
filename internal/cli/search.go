@@ -209,7 +209,7 @@ func searchCandidates(roots []*model.Session, allNodes []graphNode, nodesBySessi
 
 func hasUnreadableDescendant(selected graphNode, diagnostics []commandDiagnostic) bool {
 	path := selected.session.Path
-	if path == "" || strings.Contains(path, "#") {
+	if path == "" || selected.session.InlineName() != "" {
 		return false
 	}
 	// Claude stores the subagent transcripts of <session>.jsonl below <session>/.
@@ -444,7 +444,7 @@ func scanCandidate(ctx context.Context, registry Registry, candidate searchCandi
 	failedPaths := make(map[string]bool)
 	loadedPaths := make(map[string]bool)
 	for _, node := range candidate.nodes {
-		path := physicalSessionPath(node.session.Path)
+		path := node.session.PhysicalPath()
 		if loadedPaths[path] {
 			continue
 		}
@@ -463,7 +463,7 @@ func scanCandidate(ctx context.Context, registry Registry, candidate searchCandi
 		}
 	}
 	for _, node := range candidate.nodes {
-		if failedPaths[physicalSessionPath(node.session.Path)] {
+		if failedPaths[node.session.PhysicalPath()] {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
@@ -510,13 +510,6 @@ func scanCandidate(ctx context.Context, registry Registry, candidate searchCandi
 		}
 	}
 	return result
-}
-
-// physicalSessionPath strips the #suffix that marks an inline child stored in
-// its parent's file.
-func physicalSessionPath(path string) string {
-	path, _, _ = strings.Cut(path, "#")
-	return path
 }
 
 func eventSearchFields(event model.Event) []searchableField {

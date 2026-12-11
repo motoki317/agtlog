@@ -6,7 +6,6 @@ import (
 	"io"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"sync/atomic"
 
 	"github.com/motoki317/agtlog/internal/logfile"
@@ -97,10 +96,7 @@ func collectMirrorSourcePaths(session *model.Session, paths map[string]bool) {
 	if session == nil {
 		return
 	}
-	path := session.Path
-	if separator := strings.IndexByte(path, '#'); separator >= 0 {
-		path = path[:separator]
-	}
+	path := session.PhysicalPath()
 	if path != "" {
 		paths[filepath.Clean(path)] = true
 	}
@@ -182,11 +178,7 @@ func digestSessionSourceContext(ctx context.Context, session *model.Session, dig
 	if err := ctx.Err(); err != nil {
 		return sourceDigest{}, err
 	}
-	path := session.Path
-	// The part before # is the physical file. The suffix names a logical node inside it.
-	if separator := strings.IndexByte(path, '#'); separator >= 0 {
-		path = path[:separator]
-	}
+	path := session.PhysicalPath()
 	if path == "" {
 		return sourceDigest{}, nil
 	}

@@ -20,6 +20,7 @@ import (
 
 	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/model"
+	"github.com/motoki317/agtlog/internal/source/codex"
 )
 
 type countingSource struct {
@@ -1041,8 +1042,8 @@ func TestRegistryKeepsOrphanedCodexChildInspectable(t *testing.T) {
 
 func TestLinkSessionGraphsRevertsMissingCachedChildToSpawnPlaceholder(t *testing.T) {
 	root := t.TempDir()
-	parentPath := filepath.Join(root, "root.jsonl")
-	missingChildPath := filepath.Join(root, "child.jsonl")
+	parentPath := filepath.Join(root, "root#1.jsonl")
+	missingChildPath := filepath.Join(root, "child#2.jsonl")
 	parent := &model.Session{
 		ID:    "root",
 		Agent: model.AgentCodex,
@@ -1133,6 +1134,87 @@ func TestRegistryInvalidatesVersionThreeCache(t *testing.T) {
 	}
 	if adapter.parses != 2 {
 		t.Fatalf("Parse() called %d times, want version 3 cache reparsed", adapter.parses)
+	}
+}
+
+func TestCachedCodexNodePaths(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "root#1.jsonl")
+	adapter := &countingSource{path: path, agent: model.AgentCodex, cacheFingerprint: (codex.Parser{}).CacheFingerprint()}
+	for _, tc := range []struct {
+		name, path, agentPath, inline string
+		ambiguous                     bool
+	}{
+		{"placeholder", path + "#scout#1/reader", "/root/scout#1/reader", "scout#1/reader", false},
+		{"sidecar", path + "#other-child.jsonl", "/root/scout", "", false},
+		{"ambiguous legacy sidecar", path + "#scout-child.jsonl", "/root/scout-child.jsonl", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registry := NewRegistry([]Source{adapter}, Options{CacheDir: t.TempDir()})
+			node := &model.Session{ID: "child", Path: tc.path, AgentPath: tc.agentPath}
+			if tc.inline != "" {
+				node.SetSourcePath(path, tc.inline)
+			}
+			writer := *adapter
+			if tc.ambiguous {
+				writer.cacheFingerprint = "codex-parser-v30"
+			}
+			registry.storeCached(&writer, path, "fixture", &model.Session{Path: path, Subagents: []*model.Session{node}}, nil)
+			loaded, _, ok := registry.loadCached(adapter, path, "fixture")
+			if ok == tc.ambiguous {
+				t.Fatalf("cache hit = %v", ok)
+			}
+			if !ok {
+				return
+			}
+			child := loaded.Subagents[0]
+			want := tc.path
+			if tc.inline != "" {
+				want = path
+			}
+			if child.InlineName() != tc.inline || child.PhysicalPath() != want {
+				t.Fatalf("got (%q, %q), want (%q, %q)", child.InlineName(), child.PhysicalPath(), tc.inline, want)
+			}
+		})
+	}
+}
+
+func TestCachedCodexReusedChildKeepsSidecarEvents(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout-root.jsonl")
+	sidecar := path + "#scout-first.jsonl"
+	parent := `{"type":"session_meta","payload":{"id":"root"}}
+{"type":"event_msg","payload":{"type":"sub_agent_activity","agent_thread_id":"first","agent_path":"/root/scout-first.jsonl","kind":"started"}}
+{"type":"event_msg","payload":{"type":"sub_agent_activity","agent_thread_id":"second","agent_path":"/root/scout-first.jsonl","kind":"started"}}
+{"type":"event_msg","payload":{"type":"sub_agent_activity","agent_thread_id":"third","agent_path":"/root/inline.jsonl","kind":"started"}}
+`
+	if err := os.WriteFile(path, []byte(parent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sidecar, []byte(`{"type":"event_msg","payload":{"type":"agent_message","message":"Sidecar event"}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	adapter := codex.NewSource(codex.NewParser(cost.NewCalculator(nil), ""), []string{filepath.Dir(path)})
+	registry := NewRegistry([]Source{adapter}, Options{CacheDir: t.TempDir()})
+	registry.storeCached(adapter, path, "old-fingerprint", &model.Session{Path: path}, nil)
+	if _, _, err := registry.discoverSession(adapter, path); err != nil {
+		t.Fatal(err)
+	}
+	fingerprint, err := sourceFingerprint(adapter, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, _, ok := registry.loadCached(adapter, path, fingerprint)
+	if !ok || len(loaded.Subagents) != 2 {
+		t.Fatalf("second cache read = %#v, hit %v", loaded, ok)
+	}
+	child, inline := loaded.Subagents[0], loaded.Subagents[1]
+	if child.ID != "second" || child.PhysicalPath() != sidecar || child.InlineName() != "" {
+		t.Fatalf("cached sidecar = %#v", child)
+	}
+	if inline.PhysicalPath() != path || inline.InlineName() != "inline.jsonl" {
+		t.Fatalf("cached placeholder = %#v", inline)
+	}
+	if err := registry.LoadNodeDetail(t.Context(), child); err != nil || len(child.Events) != 1 || child.Events[0].Text != "Sidecar event" {
+		t.Fatalf("cached sidecar events = %#v, err %v", child.Events, err)
 	}
 }
 

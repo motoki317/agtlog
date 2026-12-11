@@ -70,10 +70,7 @@ func (r *Registry) loadDetail(ctx context.Context, session *model.Session, nodeO
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	path := session.Path
-	if separator := strings.IndexByte(path, '#'); separator >= 0 {
-		path = path[:separator]
-	}
+	path := session.PhysicalPath()
 	for _, adapter := range r.sources {
 		loader, ok := adapter.(detailLoader)
 		if !ok || adapter.Agent() != session.Agent {
@@ -440,15 +437,16 @@ func linkSessionGraphsContext(ctx context.Context, sessions []*model.Session) (m
 					session.Subagents[index] = actual
 					child = actual
 				}
-			} else if child.Path != "" && !strings.Contains(child.Path, "#") {
+			} else if child.Path != "" && child.InlineName() == "" {
 				info, err := os.Lstat(child.Path)
 				if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-					basePath := strings.SplitN(session.Path, "#", 2)[0]
 					name := strings.TrimPrefix(child.AgentPath, "/root/")
 					if name == "" {
 						name = child.ID
 					}
-					child.Path = basePath + "#" + name
+					if name != "" {
+						child.SetSourcePath(session.PhysicalPath(), name)
+					}
 				}
 			}
 			if parsed[child] {

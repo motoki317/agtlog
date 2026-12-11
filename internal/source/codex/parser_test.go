@@ -85,8 +85,8 @@ func assertCleanRequests(t *testing.T, session *model.Session, want ...model.Usa
 }
 
 func TestParserFingerprintInvalidatesCodexPresentation(t *testing.T) {
-	if got := testParser().CacheFingerprint(); got != "codex-parser-v30" {
-		t.Fatalf("CacheFingerprint() = %q, want paginated replay boundary v30 fingerprint", got)
+	if got := testParser().CacheFingerprint(); got != "codex-parser-v31" {
+		t.Fatalf("CacheFingerprint() = %q, want inline name v31 fingerprint", got)
 	}
 }
 
@@ -226,7 +226,7 @@ func TestLoadEventsReadsNothingForPlaceholderSubagent(t *testing.T) {
 
 func TestLoadEventsReadsSidecarBelowPlaceholderSubagent(t *testing.T) {
 	root, scout := parsePlaceholderScout(t)
-	mapperPath := filepath.Join(t.TempDir(), "rollout-thread-mapper.jsonl")
+	mapperPath := filepath.Join(t.TempDir(), "rollout-#1-thread-mapper.jsonl")
 	content := `{"timestamp":"2026-01-02T03:00:04Z","type":"event_msg","payload":{"type":"agent_message","message":"Ridge mapped"}}` + "\n"
 	if err := os.WriteFile(mapperPath, []byte(content), 0o600); err != nil {
 		t.Fatal(err)

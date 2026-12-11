@@ -108,11 +108,7 @@ func canonicalChildPath(child *model.Session, parentPath string) string {
 			return escapeRefPath(path)
 		}
 	}
-	return canonicalChildPathFallback(child, parentPath)
-}
-
-func canonicalChildPathFallback(child *model.Session, parentPath string) string {
-	if _, suffix, ok := strings.Cut(child.Path, "#"); ok && suffix != "" {
+	if suffix := child.InlineName(); suffix != "" {
 		return escapeRefPath(strings.Trim(suffix, "/"))
 	}
 	return canonicalChildIDPath(child, parentPath)
@@ -151,7 +147,7 @@ func resolveSelector(selector string, nodes []graphNode, diagnostics []commandDi
 	}
 	if filepath.IsAbs(selector) {
 		matches := matchNodes(nodes, func(node graphNode) bool {
-			return !strings.Contains(node.session.Path, "#") && filepath.Clean(node.session.Path) == filepath.Clean(selector)
+			return node.session.InlineName() == "" && filepath.Clean(node.session.Path) == filepath.Clean(selector)
 		})
 		if len(matches) > 0 {
 			return uniqueSelector(selector, matches)
@@ -193,7 +189,7 @@ func selectorEligible(node graphNode) bool {
 	if node.session.Group {
 		return true
 	}
-	if node.path == "" || !strings.Contains(node.session.Path, "#") {
+	if node.path == "" || node.session.InlineName() == "" {
 		return true
 	}
 	parts := strings.Split(node.path, "/")
