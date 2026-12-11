@@ -15,7 +15,7 @@
 │    input         40k × $10/Mtok  = ~$0.40                                                                            │
 │    output       8000 × $30/Mtok  = ~$0.24                                                                            │
 │    subtotal                      = ~$0.84                                                                            │
-│  Both agents use the same rate table. ~ means the applied rate is not the logged model's own published rate.         │
+│  ~ means the applied rate is not the logged model's own published rate.                                              │
 │                                                                                                                      │
 │  Subagents (0)                                                                                                       │
 │  No subagents                                                                                                        │
