@@ -476,7 +476,7 @@ func scanCandidate(ctx context.Context, registry Registry, candidate searchCandi
 		for index, event := range node.session.Events {
 			kindName, valid := wireEventKind(event.Kind)
 			if !valid {
-				result.err = fmt.Errorf("event kind %q has no schema v1 mapping", event.Kind)
+				result.err = unmappedEventKindError(event.Kind)
 				result.fatal = true
 				result.complete = false
 				return result

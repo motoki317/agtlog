@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -18,6 +19,28 @@ import (
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
 )
+
+func TestCommandsRejectEventKindsOutsideWireVersion(t *testing.T) {
+	for _, args := range [][]string{{"show", "session-a"}, {"search", "needle"}} {
+		t.Run(args[0], func(t *testing.T) {
+			session := &model.Session{ID: "session-a", Agent: model.AgentClaude, Events: []model.Event{{Kind: "future-kind"}}}
+			var stdout, stderr bytes.Buffer
+			err := Execute(context.Background(), args, &stdout, &stderr, func(context.Context, Options) (Registry, error) {
+				return &fakeRegistry{sessions: []*model.Session{session}}, nil
+			})
+			if errorCode(err) != "internal" || stdout.Len() != 0 {
+				t.Fatalf("error = %v, stdout = %q", err, stdout.String())
+			}
+			var response ErrorResponse
+			if err := json.Unmarshal(stderr.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			if want := fmt.Sprintf(`event kind "future-kind" has no schema v%d mapping`, SchemaVersion); response.Error.Message != want {
+				t.Errorf("message = %q, want %q", response.Error.Message, want)
+			}
+		})
+	}
+}
 
 type fakeRegistry struct {
 	sessions    []*model.Session

@@ -74,7 +74,7 @@ func runShow(ctx context.Context, args []string, help io.Writer, factory Registr
 func validateWireEventKinds(events []model.Event) error {
 	for _, event := range events {
 		if _, valid := wireEventKind(event.Kind); !valid {
-			return fmt.Errorf("event kind %q has no schema v1 mapping", event.Kind)
+			return unmappedEventKindError(event.Kind)
 		}
 	}
 	return nil
