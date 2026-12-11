@@ -93,7 +93,7 @@ func (d *detailState) overviewLines() []detailLine {
 		}
 	}
 	if estimated {
-		lines = append(lines, overviewLine("Both agents use the same rate table. ~ means the applied rate is not the logged model's own published rate.", detailSecondary))
+		lines = append(lines, overviewLine("~ means the applied rate is not the logged model's own published rate.", detailSecondary))
 	}
 	lines = append(lines, overviewLine("", detailRow), overviewLine(fmt.Sprintf("Subagents (%d)", d.subagentTotal), detailHeader))
 	d.subagents = flattenSubagents(d.session, d.subagentSort)
