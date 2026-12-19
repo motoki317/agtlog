@@ -13,7 +13,7 @@ require (
 	github.com/muesli/termenv v0.16.0
 	github.com/sahilm/fuzzy v0.1.3
 	golang.org/x/term v0.49.0
-	golang.org/x/text v0.43.0
+	golang.org/x/text v0.45.0
 	k8s.io/client-go v0.37.4
 )
 
