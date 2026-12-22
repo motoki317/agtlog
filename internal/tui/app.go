@@ -26,6 +26,7 @@ type Model struct {
 	visible         []*model.Session
 	visibleProjects int
 	visibleCost     model.Cost
+	costs           [len(topViews)][]model.CostGroup
 	filter          textinput.Model
 	filtering       bool
 	sortState       sortState
@@ -311,7 +312,7 @@ func (m *Model) activateDetailSelection() tea.Cmd {
 		if label := detailCrumbLabel(detail.session); label != "" {
 			crumbs = append(crumbs, label)
 		}
-		if detail.tab == tabOverview {
+		if detail.tab == tabSubagents {
 			crumbs = append(crumbs, subagentCrumbLabels(detail.session, subagent)...)
 		}
 		m.detailStack = append(m.detailStack, m.detail)
@@ -395,12 +396,16 @@ func (m *Model) failLoadingChildDetails(err error) {
 }
 
 func (m *Model) openListSelection() tea.Cmd {
-	if len(m.visible) == 0 {
+	if m.count == 0 {
 		return nil
 	}
-	index := min(m.cursor, len(m.visible)-1)
+	index := m.cursor
 	m.detailStack = nil
-	detail := newDetailStateBase(m.visible[index], m.styles)
+	session := m.visible[index]
+	if m.tab == tabSessionCosts {
+		session = m.costs[m.tab][index].Session
+	}
+	detail := newDetailStateBase(session, m.styles)
 	detail.now = m.now()
 	detail.absoluteTime = m.absoluteTime
 	var cmd tea.Cmd
@@ -822,7 +827,8 @@ func (m *Model) refreshOpenOwnership(path string, previous ownershipAttribution)
 		return
 	}
 	copyOwnershipAttribution(root.session, summary)
-	if root.tab == tabOverview {
+	root.updateCosts()
+	if detailViews[root.tab].dimension != "" {
 		root.rebuild()
 	}
 }
@@ -978,23 +984,37 @@ func (m *Model) rebuildList() {
 
 func (m Model) listPosition() anchor { return m.anchor(m.selectedIdentity()) }
 
+func (m *Model) listKey(index int) string {
+	if m.tab == tabSessions {
+		return sessionIdentity(m.visible[index])
+	}
+	g := m.costs[m.tab][index]
+	if g.Session != nil {
+		return sessionIdentity(g.Session)
+	}
+	return "group:" + g.Label
+}
+
 func (m Model) selectedIdentity() string {
-	if len(m.visible) == 0 {
+	if m.count == 0 {
 		return ""
 	}
-	index := max(0, min(m.cursor, len(m.visible)-1))
-	return sessionIdentity(m.visible[index])
+	return m.listKey(m.cursor)
 }
 
 func (m *Model) syncList(selected anchor) {
+	count := len(m.visible)
+	if m.tab != tabSessions {
+		count = len(m.costs[m.tab])
+	}
 	cursor := selected.row
-	for index, session := range m.visible {
-		if sessionIdentity(session) == selected.key {
-			cursor = index
+	for i := range count {
+		if m.listKey(i) == selected.key {
+			cursor = i
 			break
 		}
 	}
-	m.restore(cursor, selected.screenRow, len(m.visible), m.listLayout().rowCapacity)
+	m.restore(cursor, selected.screenRow, count, m.listLayout().rowCapacity)
 }
 
 func (m *Model) applyFilter() {
@@ -1024,12 +1044,14 @@ func (m *Model) applyFilter() {
 }
 
 func (m *Model) updateVisibleSummary() {
+	groups := model.ListCosts(m.visible)
+	m.costs[tabAgents], m.costs[tabSessionCosts], m.costs[tabModels] = groups.ByAgent, groups.BySession, groups.ByModel
 	projects := make(map[string]bool)
 	missing := make(map[string]bool)
 	total := model.Cost{}
-	for _, session := range m.visible {
-		projects[session.Project] = true
-		cost := session.OwnedCost()
+	for _, row := range groups.BySession {
+		projects[row.Session.Project] = true
+		cost := row.Cost
 		total.USD += cost.USD
 		total.Estimated = total.Estimated || cost.Estimated
 		for _, name := range cost.MissingPricingModels {

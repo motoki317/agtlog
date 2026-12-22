@@ -96,10 +96,15 @@ func (d *detailState) eventRow(index int) int {
 }
 
 func (d *detailState) tabLabel() panelLabel {
-	return (panelNav{views: detailViews[:], active: d.tab}).labels(nil, 0, 0, d.width-5, false, d.styles)
+	return (panelNav{views: d.views(), active: d.tab}).labels(nil, 0, 0, d.width-5, false, d.styles)
 }
 
 func runeKey(value string) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(value)} }
+
+func openSubagents(m Model) Model {
+	right := tea.KeyMsg{Type: tea.KeyRight}
+	return send(m, tea.KeyMsg{Type: tea.KeyEnter}, right, right, right)
+}
 
 func inputScreen(screen string, width, height int) Model {
 	m := send(inputModel(30), tea.WindowSizeMsg{Width: width, Height: height})
@@ -109,8 +114,8 @@ func inputScreen(screen string, width, height int) Model {
 		return send(m, runeKey("/"))
 	case "timeline":
 		return send(m, enter, tea.KeyMsg{Type: tea.KeyHome})
-	case "overview":
-		return send(m, enter, tea.KeyMsg{Type: tea.KeyRight})
+	case "subagents":
+		return openSubagents(m)
 	case "item":
 		return send(m, enter, enter)
 	case "help":
@@ -120,7 +125,7 @@ func inputScreen(screen string, width, height int) Model {
 }
 
 func TestWheelMatchesArrowsAtEveryEdge(t *testing.T) {
-	for _, screen := range []string{"list", "filter", "timeline", "overview", "item", "help"} {
+	for _, screen := range []string{"list", "filter", "timeline", "subagents", "item", "help"} {
 		t.Run(screen, func(t *testing.T) {
 			keys := inputScreen(screen, 80, 12)
 			wheel := inputScreen(screen, 80, 12)
@@ -145,7 +150,7 @@ func TestWheelMatchesArrowsAtEveryEdge(t *testing.T) {
 					if s.cursor < s.offset || s.cursor >= s.offset+s.page {
 						t.Fatalf("invisible cursor %+v", s)
 					}
-					if step.key == tea.KeyDown && screen != "overview" && (s.cursor != min(i+1, s.count-1) || s.offset != max(0, s.cursor+1-s.page)) {
+					if step.key == tea.KeyDown && (s.cursor != min(i+1, s.count-1) || s.offset != max(0, s.cursor+1-s.page)) {
 						t.Fatalf("step %d: %+v", i, s)
 					}
 				}
@@ -155,7 +160,7 @@ func TestWheelMatchesArrowsAtEveryEdge(t *testing.T) {
 }
 
 func TestRemovedKeysLeaveViewsAlone(t *testing.T) {
-	for _, screen := range []string{"list", "timeline", "overview", "item", "help"} {
+	for _, screen := range []string{"list", "timeline", "subagents", "item", "help"} {
 		m := send(inputScreen(screen, 80, 14), tea.KeyMsg{Type: tea.KeyDown})
 		before := m.View()
 		keys := []tea.KeyMsg{{Type: tea.KeyTab}, {Type: tea.KeyShiftTab}}
@@ -218,7 +223,7 @@ func TestTimelineFoldClickAndSecondClick(t *testing.T) {
 			t.Fatal(m.View())
 		}
 		m = clickText(t, m, "esc back")
-		m = clickText(t, m, "Overview")
+		m = clickText(t, m, "Subagents (")
 		m = clickText(t, m, "flight-002")
 		m = clickText(t, m, "flight-002")
 		if m.detail.(*detailState).session.Title != "flight-002" {
@@ -229,7 +234,7 @@ func TestTimelineFoldClickAndSecondClick(t *testing.T) {
 
 func TestHeaderClicksAndSortWalk(t *testing.T) {
 	for _, width := range []int{80, 120, 200} {
-		for _, screen := range []string{"list", "overview"} {
+		for _, screen := range []string{"list", "subagents"} {
 			m := inputScreen(screen, width, 18)
 			state := func(m Model) sortState {
 				if screen == "list" {
@@ -238,7 +243,7 @@ func TestHeaderClicksAndSortWalk(t *testing.T) {
 				return m.detail.(*detailState).subagentSort
 			}
 			titles := []string{"AGENT", "PROJECT", "TITLE", "MODEL", "AGE", "STEPS", "SUBS", "COST"}
-			if screen == "overview" {
+			if screen == "subagents" {
 				titles = []string{"AGENT", "TITLE", "MODEL", "STEPS", "COST", "AGE"}
 			}
 			for _, title := range titles {
@@ -250,7 +255,7 @@ func TestHeaderClicksAndSortWalk(t *testing.T) {
 					target := title
 					if title == "AGE" {
 						target += []string{" ", "↑", "↓"}[i]
-						if screen == "overview" && i == 0 {
+						if screen == "subagents" && i == 0 {
 							target = "AGE│"
 						}
 					}
@@ -286,7 +291,7 @@ func TestHeaderClicksAndSortWalk(t *testing.T) {
 func TestCommandClicks(t *testing.T) {
 	special := map[string]tea.KeyType{"esc": tea.KeyEsc, "enter": tea.KeyEnter, "space": tea.KeySpace, "↑": tea.KeyUp, "↓": tea.KeyDown, "←": tea.KeyLeft, "→": tea.KeyRight, "home": tea.KeyHome, "end": tea.KeyEnd, "pgup": tea.KeyPgUp, "pgdn": tea.KeyPgDown, "ctrl+c": tea.KeyCtrlC}
 	for _, width := range []int{80, 120, 200} {
-		for _, screen := range []string{"list", "timeline", "overview", "item", "filter"} {
+		for _, screen := range []string{"list", "timeline", "subagents", "item", "filter"} {
 			t.Run(fmt.Sprintf("%d/%s", width, screen), func(t *testing.T) {
 				newScreen := func() Model {
 					m := inputScreen(screen, width, 32)
@@ -336,7 +341,7 @@ func TestCommandClicks(t *testing.T) {
 							required += " / a s S enter r"
 						case "timeline":
 							required += " ← → enter space e esc w"
-						case "overview":
+						case "subagents":
 							required += " ← → enter s S esc w"
 						case "item":
 							required += " esc w"
@@ -363,7 +368,7 @@ func TestHelpUsesDisplayedSlice(t *testing.T) {
 		}
 	}
 	m = clickText(t, m, "→ next view")
-	if m.helpOpen || m.detail.(*detailState).tab != tabOverview {
+	if m.helpOpen || m.detail.(*detailState).tab != tabModelCosts {
 		t.Fatal(m.View())
 	}
 	m = send(m, runeKey("?"), tea.KeyMsg{Type: tea.KeyEnd})
@@ -411,7 +416,7 @@ func TestJumpAppearsOnLiveThreshold(t *testing.T) {
 
 func TestCompactControlsLeaveOneClickableRow(t *testing.T) {
 	for _, height := range []int{3, 4, 5, 6, 7, 8, 9, 10} {
-		for _, screen := range []string{"list", "timeline", "overview", "item"} {
+		for _, screen := range []string{"list", "timeline", "subagents", "item"} {
 			m := inputScreen(screen, 24, height)
 			view := ansi.Strip(m.View())
 			if !strings.Contains(view, "? help") || screen != "list" && !strings.Contains(view, "esc back") {
@@ -439,16 +444,16 @@ func TestInactiveAndStackedViewsKeepTheirRows(t *testing.T) {
 	m := inputScreen("timeline", 80, 14)
 	m = send(m, tea.KeyMsg{Type: tea.KeyPgDown}, tea.KeyMsg{Type: tea.KeyUp})
 	timeline := m.detail.(*detailState).position()
-	m = clickText(t, m, "Overview")
+	m = clickText(t, m, "Subagents (")
 	m = send(m, tea.KeyMsg{Type: tea.KeyPgDown}, tea.KeyMsg{Type: tea.KeyUp})
-	overview := m.detail.(*detailState).position()
-	m = clickText(t, m, "[Overview]")
+	subagents := m.detail.(*detailState).position()
+	m = clickText(t, m, "[Subagents (")
 	m = send(m, tea.KeyMsg{Type: tea.KeyEnter})
 	root := cloneSession(m.sessions[0])
 	root.Subagents = append(root.Subagents, &model.Session{ID: "new", Title: "new", UpdatedAt: goldenNow})
 	root.Events = append(root.Events, model.Event{Kind: model.EventUser, Text: "landing"})
 	m = send(m, tea.WindowSizeMsg{Width: 70, Height: 16}, source.SessionUpdate{Sessions: []*model.Session{root}}, tea.KeyMsg{Type: tea.KeyEsc})
-	for _, want := range []anchor{overview, timeline} {
+	for _, want := range []anchor{subagents, timeline} {
 		got := m.detail.(*detailState).position()
 		if got.key != want.key || got.screenRow != want.screenRow || got.within != want.within {
 			t.Fatalf("got %+v want %+v", got, want)

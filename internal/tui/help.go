@@ -3,7 +3,7 @@ package tui
 func (m *Model) helpLines() []command {
 	list := m.commands()
 	list = append(list, command{label: "wheel moves one row"})
-	if _, item := m.detail.(*itemView); !item {
+	if m.canOpen() {
 		list = append(list, command{label: "click to focus, again to open"})
 	}
 	return append(list, command{label: "shift+drag to select text"}, command{label: "option+drag in iTerm2"})

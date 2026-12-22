@@ -10,7 +10,7 @@ import (
 	"github.com/motoki317/agtlog/internal/source"
 )
 
-func overviewCursorSession() *model.Session {
+func costCursorSession() *model.Session {
 	return &model.Session{ID: "route", Agent: model.AgentClaude, Path: "/workspace/route.jsonl",
 		Usage: []model.Usage{{Model: "model-a", InputTokens: 100, OutputTokens: 20}, {Model: "model-b", InputTokens: 200}},
 		Subagents: []*model.Session{
@@ -21,17 +21,17 @@ func overviewCursorSession() *model.Session {
 	}
 }
 
-func newOverviewCursorModel(t *testing.T) Model {
+func newCostCursorModel(t *testing.T) Model {
 	t.Helper()
-	m := NewModel([]*model.Session{overviewCursorSession()}, nil)
-	for _, msg := range []tea.Msg{tea.WindowSizeMsg{Width: 80, Height: 16}, tea.KeyMsg{Type: tea.KeyEnter}, tea.KeyMsg{Type: tea.KeyRight}} {
+	m := NewModel([]*model.Session{costCursorSession()}, nil)
+	for _, msg := range []tea.Msg{tea.WindowSizeMsg{Width: 80, Height: 14}, tea.KeyMsg{Type: tea.KeyEnter}, tea.KeyMsg{Type: tea.KeyRight}} {
 		updated, _ := m.Update(msg)
 		m = updated.(Model)
 	}
 	return m
 }
 
-func overviewCostLine(t *testing.T, detail *detailState) int {
+func rateLine(t *testing.T, detail *detailState) int {
 	t.Helper()
 	for index, line := range detail.lines {
 		if strings.Contains(line.text, "price unavailable") {
@@ -42,13 +42,13 @@ func overviewCostLine(t *testing.T, detail *detailState) int {
 	return -1
 }
 
-func TestOverviewCursorActivation(t *testing.T) {
+func TestCostCursorActivation(t *testing.T) {
 	key := tea.KeyMsg{Type: tea.KeyEnter}
 
-	m := newOverviewCursorModel(t)
+	m := newCostCursorModel(t)
 	detail := detailStateFromScreen(t, m.detail)
-	for line := detail.count - len(detail.subagents) - 1; line >= 0; line-- {
-		detail.press(tea.KeyMsg{Type: tea.KeyUp})
+	for line := 0; line < detail.count; line++ {
+		detail.place(line)
 		updated, cmd := m.Update(key)
 		m = updated.(Model)
 		detail = detailStateFromScreen(t, m.detail)
@@ -56,7 +56,8 @@ func TestOverviewCursorActivation(t *testing.T) {
 			t.Fatalf("open acted on metadata line %d", line)
 		}
 	}
-	detail.place((detail.count - len(detail.subagents) + 1))
+	detail.changeView(tabSubagents)
+	detail.place(1)
 	selected := detail.focusedSubagent()
 	updated, _ := m.Update(key)
 	m = updated.(Model)
@@ -65,23 +66,24 @@ func TestOverviewCursorActivation(t *testing.T) {
 	}
 	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	m = updated.(Model)
-	if got := detailStateFromScreen(t, m.detail); got.tab != tabOverview || got.focusedSubagent() != selected {
+	if got := detailStateFromScreen(t, m.detail); got.tab != tabSubagents || got.focusedSubagent() != selected {
 		t.Fatal("back lost the selected subagent")
 	}
 }
 
-func TestOverviewCursorRebuilds(t *testing.T) {
+func TestCostCursorRebuilds(t *testing.T) {
 	for _, onChild := range []bool{false, true} {
 		for _, msg := range []tea.Msg{
 			tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'w'}}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'T'}}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'t'}},
 			tea.WindowSizeMsg{Width: 28, Height: 14}, tea.WindowSizeMsg{Width: 80, Height: 30},
 		} {
 			t.Run(fmt.Sprintf("child=%t/%v", onChild, msg), func(t *testing.T) {
-				m := newOverviewCursorModel(t)
+				m := newCostCursorModel(t)
 				before := detailStateFromScreen(t, m.detail)
-				line := overviewCostLine(t, before)
+				line := rateLine(t, before)
 				if onChild {
-					line = (before.count - len(before.subagents) + 1)
+					before.changeView(tabSubagents)
+					line = 1
 				}
 				before.place(line)
 				key := before.focusKey()
@@ -97,17 +99,18 @@ func TestOverviewCursorRebuilds(t *testing.T) {
 	}
 }
 
-func TestOverviewCursorLiveUpdate(t *testing.T) {
+func TestCostCursorLiveUpdate(t *testing.T) {
 	for _, target := range []string{"cost", "subagent", "shrinking metadata", "no subagents"} {
 		t.Run(target, func(t *testing.T) {
-			m := newOverviewCursorModel(t)
+			m := newCostCursorModel(t)
 			before := detailStateFromScreen(t, m.detail)
-			line := overviewCostLine(t, before)
+			line := rateLine(t, before)
 			if target == "subagent" {
-				line = (before.count - len(before.subagents) + 1)
+				before.changeView(tabSubagents)
+				line = 1
 			}
 			if target == "shrinking metadata" {
-				line = before.count - len(before.subagents) - 1
+				line = before.count - 1
 			}
 			before.place(line)
 			key := before.focusKey()
@@ -134,51 +137,53 @@ func TestOverviewCursorLiveUpdate(t *testing.T) {
 	}
 }
 
-func TestOverviewCursorTabMemory(t *testing.T) {
-	m := newOverviewCursorModel(t)
+func TestCostCursorTabMemory(t *testing.T) {
+	m := newCostCursorModel(t)
 	detail := detailStateFromScreen(t, m.detail)
-	detail.place((detail.count - len(detail.subagents) + 1))
+	detail.changeView(tabSubagents)
+	detail.place(1)
 	remembered := detail.focusKey()
 	detail.changeView(tabTimeline)
-	detail.changeView(tabOverview)
+	detail.changeView(tabSubagents)
 	if detail.focusKey() != remembered {
 		t.Fatal("return lost remembered subagent")
 	}
-	detail.place(overviewCostLine(t, detail))
+	detail.changeView(tabModelCosts)
+	detail.place(rateLine(t, detail))
 	remembered = detail.focusKey()
 	detail.changeView(tabTimeline)
-	detail.changeView(tabOverview)
+	detail.changeView(tabModelCosts)
 	if detail.focusKey() != remembered {
 		t.Fatal("metadata cursor lost")
 	}
 }
 
-func TestOverviewCursorEdgeKeysAndClicks(t *testing.T) {
-	m := newOverviewCursorModel(t)
+func TestCostCursorEdgeKeysAndClicks(t *testing.T) {
+	m := newCostCursorModel(t)
 	detail := detailStateFromScreen(t, m.detail)
 
 	detail.press(tea.KeyMsg{Type: tea.KeyHome})
 	if detail.cursor != 0 || detail.offset != 0 {
-		t.Fatal("home did not select Activity")
+		t.Fatal("home did not select first model")
 	}
 	if !strings.Contains(detail.render(nil), fmt.Sprintf("1/%d", detail.count)) {
 		t.Fatal("metadata counter missing")
 	}
 	detail.press(tea.KeyMsg{Type: tea.KeyEnd})
-	if detail.cursor != len(detail.lines)-1 || detail.focusedSubagent() == nil || !(detail.offset+detail.page >= detail.count) {
-		t.Fatal("end did not select last subagent")
+	if detail.cursor != len(detail.lines)-1 || detail.focusedSubagent() != nil || !(detail.offset+detail.page >= detail.count) {
+		t.Fatal("end did not select last rate")
 	}
-	m = clickText(t, m, "Subagents (")
+	m = clickText(t, m, "price unavailable")
 	if m.detail.(*detailState).focusedSubagent() != nil {
 		t.Fatal("metadata click drilled")
 	}
 }
 
-func TestOverviewWrappedCursorClick(t *testing.T) {
-	m := newOverviewCursorModel(t)
+func TestCostWrappedCursorClick(t *testing.T) {
+	m := newCostCursorModel(t)
 	detail := detailStateFromScreen(t, m.detail)
 	detail.resize(28, 16)
-	line := overviewCostLine(t, detail)
+	line := rateLine(t, detail)
 	first, end := detail.firstRenderedRow(line), detail.firstRenderedRow(line+1)
 	if end-first < 2 {
 		t.Fatal("fixture cost line must wrap")
@@ -189,17 +194,17 @@ func TestOverviewWrappedCursorClick(t *testing.T) {
 		t.Fatal("expected continuation")
 	}
 	detail.place(first)
-	y := 6 + 1 + first + 1 - detail.offset
+	y := 6 + 2 + first + 1 - detail.offset
 	m = send(m, tea.MouseMsg{X: 2, Y: y, Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft})
 	if m.detail.(*detailState).cursor != first+1 {
 		t.Fatal("continuation click missed")
 	}
 }
 
-func TestOverviewMetadataCursorSurvivesAsyncLoad(t *testing.T) {
+func TestCostMetadataCursorSurvivesAsyncLoad(t *testing.T) {
 	for _, child := range []bool{false, true} {
 		t.Run(fmt.Sprintf("child=%t", child), func(t *testing.T) {
-			session := overviewCursorSession()
+			session := costCursorSession()
 			root := session
 			if child {
 				root = &model.Session{ID: "parent", Agent: model.AgentClaude, Path: "/workspace/parent.jsonl", Subagents: []*model.Session{session}, Events: []model.Event{{Kind: model.EventSubagent, Subagent: session}}}
@@ -218,12 +223,12 @@ func TestOverviewMetadataCursorSurvivesAsyncLoad(t *testing.T) {
 			updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRight})
 			m = updated.(Model)
 			detail := detailStateFromScreen(t, m.detail)
-			line := overviewCostLine(t, detail)
+			line := rateLine(t, detail)
 			detail.place(line)
 			updated, _ = m.Update(cmd())
 			m = updated.(Model)
 			detail = detailStateFromScreen(t, m.detail)
-			if detail.loadStatus != detailStatusLoaded || detail.tab != tabOverview || detail.cursor != line || detail.focusedSubagent() != nil {
+			if detail.loadStatus != detailStatusLoaded || detail.tab != tabModelCosts || detail.cursor != line || detail.focusedSubagent() != nil {
 				t.Fatalf("async load lost metadata cursor: status=%v tab=%v line=%d, want %d", detail.loadStatus, detail.tab, detail.cursor, line)
 			}
 		})

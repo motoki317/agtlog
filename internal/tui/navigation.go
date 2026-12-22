@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -61,13 +62,37 @@ func (s scroll) anchor(key string) anchor {
 
 type viewSpec struct{ title, dimension string }
 
-var topViews = [...]viewSpec{{title: "Sessions"}}
-var detailViews = [...]viewSpec{{title: "Timeline"}, {title: "Overview"}}
-
+const (
+	tabSessions = iota
+	tabAgents
+	tabSessionCosts
+	tabModels
+)
 const (
 	tabTimeline = iota
-	tabOverview
+	tabModelCosts
+	tabActivity
+	tabSubagents
 )
+
+var topViews = [...]viewSpec{
+	tabSessions:     {title: "Sessions"},
+	tabAgents:       {"Cost", "agent"},
+	tabSessionCosts: {"Cost", "session"},
+	tabModels:       {"Cost", "model"},
+}
+var detailViews = [...]viewSpec{
+	tabTimeline:   {title: "Timeline"},
+	tabModelCosts: {"Cost", "model"},
+	tabActivity:   {"Cost", "own/subagents"},
+	tabSubagents:  {title: "Subagents"},
+}
+
+func (d *detailState) views() []viewSpec {
+	views := detailViews
+	views[tabSubagents].title += fmt.Sprintf(" (%d)", d.subagentTotal)
+	return views[:]
+}
 
 type hit struct {
 	compact []command
@@ -164,10 +189,15 @@ func (n panelNav) pinnedLines(h *hit, y, width int, columns []listColumn, state 
 	var lines []panelLine
 	if n.dimensions {
 		label := n.labels(h, y, 1, width, true, st)
-		lines = append(lines, panelLine{plain: fitPlain(label.plain, width, false)})
+		padding := width - ansi.StringWidth(label.plain)
+		lines = append(lines, panelLine{plain: fitPlain(label.plain, width, false), styled: label.styled + st.row.Render(strings.Repeat(" ", max(0, padding)))})
 		y++
 	}
 	if n.header {
+		if n.views[n.active].dimension != "" {
+			h = nil
+			state = sortState{}
+		}
 		lines = append(lines, renderListHeaderLine(columns, width, state, st, h, y))
 	}
 	return lines

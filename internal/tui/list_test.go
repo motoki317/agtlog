@@ -388,7 +388,7 @@ func TestSubagentColumnUsesAccentStyle(t *testing.T) {
 	cell := fitPlain("17", column.width, column.right)
 	presentation := newSessionPresentation(&model.Session{ID: "lunar", Subagents: []*model.Session{{ID: "scout"}}})
 
-	if got, want := styleSessionCell(cell, &model.Session{ID: "lunar"}, presentation, column, styleSet), styleSet.accent.Render(cell); got != want {
+	if got, want := styleSessionCell(cell, "", presentation.cost, column, styleSet), styleSet.accent.Render(cell); got != want {
 		t.Fatalf("subagent cell style = %q, want accent %q", got, want)
 	}
 }
@@ -1377,7 +1377,7 @@ func TestSessionUpdateReattributesOwnershipAfterOriginMutation(t *testing.T) {
 	}
 }
 
-func TestUnrelatedLiveUpdateRefreshesOpenOverviewOwnership(t *testing.T) {
+func TestUnrelatedLiveUpdateRefreshesOpenCostOwnership(t *testing.T) {
 	started := time.Date(2026, time.July, 24, 10, 0, 0, 0, time.UTC)
 	request := model.RequestUsage{MessageID: "message-shared", RequestID: "request-shared", USD: 0.25}
 	currentOwner := &model.Session{
@@ -1392,8 +1392,7 @@ func TestUnrelatedLiveUpdateRefreshesOpenOverviewOwnership(t *testing.T) {
 	m := NewModel([]*model.Session{currentOwner, replay}, nil)
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = updated.(Model)
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRight})
-	m = updated.(Model)
+	m = send(m, tea.KeyMsg{Type: tea.KeyRight}, tea.KeyMsg{Type: tea.KeyRight})
 
 	earlier := &model.Session{
 		ID: "session-earlier", Agent: model.AgentClaude, Path: "/workspace/earlier.jsonl", Title: "Earlier origin",
@@ -1405,7 +1404,7 @@ func TestUnrelatedLiveUpdateRefreshesOpenOverviewOwnership(t *testing.T) {
 	view := ansi.Strip(m.detail.render(nil))
 	if !strings.Contains(view, "owned: $0.00") ||
 		!strings.Contains(view, "replayed −$0.25, 1 request, from Earlier origin (session-earlier)") {
-		t.Fatalf("open Overview tab did not refresh indirect ownership:\n%s", view)
+		t.Fatalf("open Cost tab did not refresh indirect ownership:\n%s", view)
 	}
 }
 
@@ -1425,7 +1424,7 @@ func TestUnrelatedLiveUpdateRefreshesOwnershipInBuriedRootDetail(t *testing.T) {
 	source.AttributeOwnership([]*model.Session{currentOwner, replay})
 	m := NewModel([]*model.Session{currentOwner, replay}, nil)
 	root := newDetailState(currentOwner, 100, 30, m.styles)
-	root.tab = tabOverview
+	root.tab = tabActivity
 	root.rebuild()
 	m.detailStack = []detailScreen{root}
 	m.detail = newDetailState(child, 100, 30, m.styles)
@@ -1441,7 +1440,7 @@ func TestUnrelatedLiveUpdateRefreshesOwnershipInBuriedRootDetail(t *testing.T) {
 	view := ansi.Strip(buried.render(nil))
 	if !strings.Contains(view, "owned: $0.00") ||
 		!strings.Contains(view, "replayed −$0.25, 1 request, from Earlier origin (session-earlier)") {
-		t.Fatalf("buried Overview tab did not refresh indirect ownership:\n%s", view)
+		t.Fatalf("buried Cost tab did not refresh indirect ownership:\n%s", view)
 	}
 	if detailStateFromScreen(t, m.detail).session != child {
 		t.Fatalf("buried-root refresh replaced active child detail: %#v", m.detail)
@@ -1477,8 +1476,7 @@ func TestPendingDetailLoadCannotRestoreStaleOwnership(t *testing.T) {
 		session:    staleLoad,
 	})
 	m = updated.(Model)
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRight})
-	m = updated.(Model)
+	m = send(m, tea.KeyMsg{Type: tea.KeyRight}, tea.KeyMsg{Type: tea.KeyRight})
 
 	view := ansi.Strip(m.detail.render(nil))
 	if !strings.Contains(view, "owned: $0.00") ||
@@ -1690,8 +1688,7 @@ func TestManualRefreshUpdatesOwnershipInOpenDetail(t *testing.T) {
 	m := NewModel([]*model.Session{current}, nil)
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = updated.(Model)
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRight})
-	m = updated.(Model)
+	m = send(m, tea.KeyMsg{Type: tea.KeyRight}, tea.KeyMsg{Type: tea.KeyRight})
 	m.refreshGeneration = 1
 
 	refreshedCurrent := cloneSession(current)
@@ -1707,7 +1704,7 @@ func TestManualRefreshUpdatesOwnershipInOpenDetail(t *testing.T) {
 	view := ansi.Strip(m.detail.render(nil))
 	if !strings.Contains(view, "owned: $0.00") ||
 		!strings.Contains(view, "replayed −$0.25, 1 request, from Earlier origin (session-earlier)") {
-		t.Fatalf("manual refresh left open Overview ownership stale:\n%s", view)
+		t.Fatalf("manual refresh left open Cost ownership stale:\n%s", view)
 	}
 }
 

@@ -34,6 +34,14 @@ func action(key, label string, run func()) command {
 	return command{key, label, func() tea.Cmd { run(); return nil }}
 }
 
+func (m *Model) canOpen() bool {
+	if m.detail == nil {
+		return m.tab == tabSessions || m.tab == tabSessionCosts
+	}
+	d, ok := m.detail.(*detailState)
+	return ok && (d.tab == tabTimeline || d.tab == tabSubagents)
+}
+
 func (m *Model) commands() []command {
 	d, _ := m.detail.(*detailState)
 	item, _ := m.detail.(*itemView)
@@ -51,14 +59,18 @@ func (m *Model) commands() []command {
 		list = append(list, action("esc", "back", m.back))
 	}
 	list = append(list, action("?", "help", func() { m.helpOpen = true; m.helpScroll = scroll{} }))
+	if m.canOpen() {
+		open := m.openListSelection
+		if d != nil {
+			open = m.activateDetailSelection
+		}
+		list = append(list, command{"enter", "open", open})
+	}
 	if m.detail == nil {
 		list = append(list,
-			command{"enter", "open", m.openListSelection},
 			command{"/", "filter", m.startFilter},
 			action("a", "agent", func() { m.agent = agents.Next(m.agent); m.rebuildList() }),
 		)
-	} else if d != nil {
-		list = append(list, command{"enter", "open", m.activateDetailSelection})
 	}
 	if d != nil && d.tab == tabTimeline {
 		label := "expand all"
@@ -70,7 +82,7 @@ func (m *Model) commands() []command {
 			action("e", label, func() { d.setAllExpanded(!d.defaultExpanded) }),
 		)
 	}
-	if m.detail == nil || d != nil && d.tab == tabOverview {
+	if m.detail == nil && m.tab == tabSessions || d != nil && d.tab == tabSubagents {
 		list = append(list,
 			action("s", "sort", func() { m.sort("next", 0) }),
 			action("S", "reverse", func() { m.sort("reverse", 0) }),
@@ -84,7 +96,7 @@ func (m *Model) commands() []command {
 		}
 		list = append(list, action("w", label, func() { m.detail.setWrap(!wrap) }))
 	}
-	if d != nil || m.detail == nil && len(topViews) > 1 {
+	if d != nil || m.detail == nil {
 		index := m.tab
 		if d != nil {
 			index = d.tab
@@ -231,7 +243,9 @@ func (m *Model) updateMouse(mouse tea.MouseMsg) tea.Cmd {
 			return nil
 		}
 	case "view":
-		m.changeView(h.index)
+		if !m.filtering {
+			m.changeView(h.index)
+		}
 		return nil
 	case "sort":
 		m.sort("header", listColumnKind(h.index))

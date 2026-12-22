@@ -67,8 +67,6 @@ type costRateGroup struct {
 }
 
 func costRateGroups(breakdown model.CostBreakdown) []costRateGroup {
-	// The order matches formatTokenFlow. ownModelCosts indexes its token totals
-	// by this order.
 	return []costRateGroup{
 		{label: "cache read", buckets: breakdown.CacheRead},
 		{label: "cache write", buckets: breakdown.CacheWrite},

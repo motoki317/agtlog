@@ -12,8 +12,12 @@ import (
 )
 
 type detailState struct {
-	session *model.Session
-	crumbs  []string
+	session     *model.Session
+	costs       model.TreeCostGroups
+	costColumns []listColumn
+	total       model.Cost
+	splitCosts  string
+	crumbs      []string
 	scroll
 	saved            [len(detailViews)]anchor
 	expanded         map[string]bool
@@ -138,6 +142,7 @@ const (
 
 func newDetailStateBase(session *model.Session, styles styles) *detailState {
 	state := &detailState{session: session, expanded: make(map[string]bool), defaultExpanded: false, loadStatus: detailStatusLoaded, styles: styles, wrap: true, subagentTotal: subagentCount(session)}
+	state.updateCosts()
 	if project := model.TerminalLine(session.Project, 96); project != "" {
 		state.crumbs = []string{project}
 	}
@@ -247,7 +252,8 @@ func (d *detailState) rebuildFold() {
 
 func (d *detailState) rebuild() { d.build(d.position()) }
 func (d *detailState) pins(layout detailLayout) pins {
-	return pinned(layout.contentHeight, detailViews[d.tab], d.tab == tabOverview && len(d.subagents) > 0)
+	header := detailViews[d.tab].dimension != "" || d.tab == tabSubagents && len(d.subagents) > 0
+	return pinned(layout.contentHeight, detailViews[d.tab], d.loadStatus != detailStatusFailed && header)
 }
 
 func (d *detailState) build(pos anchor) {
@@ -259,8 +265,10 @@ func (d *detailState) build(pos anchor) {
 			message = model.TerminalLine(d.err.Error(), 512)
 		}
 		lines = []detailLine{{text: "detail error: " + message, role: detailWarning}}
-	} else if d.tab == tabOverview {
-		lines = d.overviewLines()
+	} else if d.tab == tabSubagents {
+		lines = d.subagentLines()
+	} else if detailViews[d.tab].dimension != "" {
+		lines = d.costLines()
 	} else if timeline := d.timelineSession(); timeline != nil {
 		lines = d.sessionLines(timeline, sessionIdentity(d.session))
 	} else {
@@ -279,15 +287,13 @@ func (d *detailState) build(pos anchor) {
 			owner = len(d.rendered)
 			if line.key == pos.key {
 				match = owner
-			} else if pos.key == "" && d.tab == tabOverview && line.subagent && row == 0 {
-				row = owner
 			}
 		}
 		rows := []string{line.text}
 		if line.metrics != "" {
 			rows = []string{composeMetricRow(line.text, line.metrics, bodyWidth)}
 		} else if d.wrap && !line.nowrap && bodyWidth > 0 && ansi.StringWidth(line.text) > bodyWidth {
-			if d.tab == tabOverview {
+			if d.tab != tabTimeline {
 				rows = wordWrapRows(line.text, bodyWidth)
 			} else {
 				rows = strings.Split(ansi.Hardwrap(line.text, bodyWidth, true), "\n")
@@ -375,7 +381,7 @@ func (d *detailState) eventForKey(key string) (model.Event, bool) {
 func (d *detailState) render(h *hit) string {
 	layout := newDetailLayout(d.height)
 	height := layout.timelineHeight
-	nav := panelNav{views: detailViews[:], active: d.tab, scroll: d.scroll, pins: d.pins(layout)}
+	nav := panelNav{views: d.views(), active: d.tab, scroll: d.scroll, pins: d.pins(layout)}
 	if d.tab == tabTimeline {
 		nav.jumpBottom = "↓ latest · end"
 	}
@@ -394,7 +400,13 @@ func (d *detailState) render(h *hit) string {
 		prefix = d.header() + "\n"
 	}
 	y := layout.headerHeight
-	content = append(content, nav.pinnedLines(h, y+1+len(content), max(0, d.width-2), d.visibleSubagentColumns(), d.subagentSort, d.styles)...)
+	var columns []listColumn
+	if d.tab == tabSubagents {
+		columns = d.visibleSubagentColumns()
+	} else if detailViews[d.tab].dimension != "" {
+		columns = d.costColumns
+	}
+	content = append(content, nav.pinnedLines(h, y+1+len(content), max(0, d.width-2), columns, d.subagentSort, d.styles)...)
 	for i := d.offset; i < min(d.count, d.offset+d.page); i++ {
 		row := d.rendered[i]
 		line := d.lines[row.detailIndex]
@@ -433,9 +445,7 @@ const headerFieldSep = " │ "
 
 func (d *detailState) headerPanelLines() []panelLine {
 	session := d.session
-	totalCost := session.OwnedCost()
-	ownCost := session.OwnedSelfCost()
-	subagentCost := session.OwnedDescendantCost()
+	totalCost := d.total
 	innerWidth := max(0, d.width-2)
 	line1 := firstLine(session.Title)
 
@@ -473,14 +483,10 @@ func (d *detailState) headerPanelLines() []panelLine {
 	} else if updated != "" {
 		line3Parts = append(line3Parts, updated)
 	}
-	detailedUsage := strings.Join([]string{
-		"total " + formatCost(totalCost),
-		"own " + formatCost(ownCost),
-		"subagents " + formatCost(subagentCost),
-	}, headerFieldSep)
 	compactUsage := "total " + formatCost(totalCost)
+	detailedUsage := compactUsage + headerFieldSep + d.splitCosts
 	line3Parts = append(line3Parts, detailedUsage)
-	if ansi.StringWidth(strings.Join(line3Parts, headerFieldSep)) > innerWidth {
+	if d.tab == tabActivity || ansi.StringWidth(strings.Join(line3Parts, headerFieldSep)) > innerWidth {
 		line3Parts[len(line3Parts)-1] = compactUsage
 	}
 	for len(line3Parts) > 1 && ansi.StringWidth(strings.Join(line3Parts, headerFieldSep)) > innerWidth {
@@ -529,6 +535,11 @@ func (d *detailState) styleLineBody(line string, detail detailLine, first bool) 
 		return d.styleSubagentLine(line, detail)
 	}
 	base := d.roleBaseStyle(detail.role)
+	if detail.role == detailSecondary && detail.label != "" {
+		if start := strings.LastIndex(line, detail.label); start >= 0 {
+			return renderStyleCells(line, base, []styleCell{{start, start + len(detail.label), d.styles.row}})
+		}
+	}
 	if !first {
 		return base.Render(line)
 	}

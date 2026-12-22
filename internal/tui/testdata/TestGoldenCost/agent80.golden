@@ -1,0 +1,12 @@
+╭─ agtlog ─────────────────────────────────────────────────────────────────────╮
+│2 sessions · 2 projects · ~$2.12 total · watching 0 roots · theme:mono        │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Sessions  [Cost] ───────────────────────────────────────────────────────────╮
+│by  [agent]  session  model                                                   │
+│  AGENT                    SHARE    COST SESSIONS CACHE R CACHE W INPUT OUTPUT│
+│› claude ██████████▎         60%   $1.28        1     30k    4000  168k    15k│
+│  codex  ██████▊             40%  ~$0.84        1     80k       0   40k   8000│
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+? help   / filter   a agent   ← previous view   → next view   T time   q quit
