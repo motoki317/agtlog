@@ -1050,22 +1050,11 @@ func (m *Model) updateVisibleSummary() {
 	groups := model.ListCosts(m.visible)
 	m.costs[tabAgents], m.costs[tabSessionCosts], m.costs[tabModels] = groups.ByAgent, groups.BySession, groups.ByModel
 	projects := make(map[string]bool)
-	missing := make(map[string]bool)
-	total := model.Cost{}
-	for _, row := range groups.BySession {
-		projects[row.Session.Project] = true
-		cost := row.Cost
-		total.USD += cost.USD
-		total.Estimated = total.Estimated || cost.Estimated
-		for _, name := range cost.MissingPricingModels {
-			if !missing[name] {
-				total.MissingPricingModels = append(total.MissingPricingModels, name)
-				missing[name] = true
-			}
-		}
+	for _, s := range m.visible {
+		projects[s.Project] = true
 	}
 	m.visibleProjects = len(projects)
-	m.visibleCost = total
+	m.visibleCost = groups.Total
 }
 
 func (m Model) View() string { return m.render(nil) }

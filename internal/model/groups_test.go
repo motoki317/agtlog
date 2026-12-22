@@ -2,6 +2,7 @@ package model
 
 import (
 	"math"
+	"reflect"
 	"testing"
 )
 
@@ -28,6 +29,13 @@ func TestCostDimensionsReconcileToOwnedTotals(t *testing.T) {
 		ModelCosts: map[string]float64{"shared": 4}}
 	sessions := []*Session{other, root, {Agent: AgentClaude, Title: "Idle"}}
 	list := ListCosts(sessions)
+	wantTotal := Cost{USD: 8, Estimated: true, EstimatedRates: other.Cost.EstimatedRates, MissingPricingModels: root.Cost.MissingPricingModels}
+	if !reflect.DeepEqual(list.Total, wantTotal) {
+		t.Fatalf("list cost = %+v, want %+v", list.Total, wantTotal)
+	}
+	if got := list.ByAgent[1].Cost; !reflect.DeepEqual(got, other.Cost) {
+		t.Fatalf("agent cost = %+v, want %+v", got, other.Cost)
+	}
 	detail := root.TreeCosts()
 	for _, tc := range []struct {
 		name   string

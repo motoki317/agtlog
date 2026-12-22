@@ -2,7 +2,6 @@ package model
 
 import (
 	"cmp"
-
 	"slices"
 )
 
@@ -22,10 +21,14 @@ type CostGroup struct {
 	Replayed        *Replay
 }
 
-type ListCostGroups struct{ ByAgent, BySession, ByModel []CostGroup }
+type ListCostGroups struct {
+	ByAgent, BySession, ByModel []CostGroup
+	Total                       Cost
+}
 type TreeCostGroups struct{ ByModel, Activity []CostGroup }
 
 func ListCosts(sessions []*Session) ListCostGroups {
+	var total Cost
 	agents := map[AgentKind]*CostGroup{}
 	rows := make([]CostGroup, 0, len(sessions))
 	for _, s := range sessions {
@@ -39,15 +42,10 @@ func ListCosts(sessions []*Session) ListCostGroups {
 		}
 		g.Sessions++
 		g.Usage = g.Usage.Add(usage)
-		g.Cost.USD += cost.USD
-		g.Cost.Estimated = g.Cost.Estimated || cost.Estimated
-		for _, name := range cost.MissingPricingModels {
-			if !slices.Contains(g.Cost.MissingPricingModels, name) {
-				g.Cost.MissingPricingModels = append(g.Cost.MissingPricingModels, name)
-			}
-		}
+		g.Cost.Add(cost)
+		total.Add(cost)
 	}
-	return ListCostGroups{sortedGroups(agents), sortedCosts(rows), modelGroups(sessions, false)}
+	return ListCostGroups{ByAgent: sortedGroups(agents), BySession: sortedCosts(rows), ByModel: modelGroups(sessions, false), Total: total}
 }
 
 func (s *Session) TreeCosts() TreeCostGroups {
@@ -112,16 +110,10 @@ func modelGroups(roots []*Session, rates bool) []CostGroup {
 				}
 			}
 			for _, rate := range s.Cost.EstimatedRates {
-				c := &group(rate.Model).Cost
-				c.Estimated = true
-				if !slices.Contains(c.EstimatedRates, rate) {
-					c.EstimatedRates = append(c.EstimatedRates, rate)
-				}
+				group(rate.Model).Cost.Add(Cost{Estimated: true, EstimatedRates: []EstimatedRate{rate}})
 			}
 			for _, name := range s.Cost.MissingPricingModels {
-				c := &group(name).Cost
-				c.MissingPricingModels = []string{name}
-				c.Estimated = c.Estimated || s.Agent == AgentCodex && s.Cost.Estimated
+				group(name).Cost.Add(Cost{Estimated: s.Agent == AgentCodex && s.Cost.Estimated, MissingPricingModels: []string{name}})
 			}
 			for name, r := range s.DuplicatedByModel {
 				g := group(name)
