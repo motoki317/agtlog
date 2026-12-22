@@ -28,8 +28,9 @@ Every `model_call` line of the copy repeats a request that the parent already pa
 
 We read FreeHand logs with an adapter in `internal/source/freehand`. A session is one
 `log/journal.jsonl`. Its ID is the session directory name. The title, working directory, and project
-come from `session.json`, and the title falls back to the first user prompt without the `<context>`
-block that FreeHand prepends.
+come from `session.json`. Without a title there, agtlog uses the first user prompt without the
+`<context>` block that FreeHand prepends. A headless run writes that prompt only to `task.md`, and a
+later `freehand -c` logs its own prompt in the journal, so agtlog reads `task.md` before the journal.
 
 We never read `transcript.json`. The journal records everything that happened, including content
 that a context edit later removed. A context edit appears as a system event that names its actor,

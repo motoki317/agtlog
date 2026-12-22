@@ -22,7 +22,10 @@ const DefaultHome = ".freehand"
 
 var journalName = filepath.Join("log", "journal.jsonl")
 
-const metadataName = "session.json"
+const (
+	metadataName = "session.json"
+	taskName     = "task.md"
+)
 
 type Source struct {
 	calculator cost.Calculator
@@ -48,7 +51,7 @@ func (s Source) Agent() model.AgentKind { return model.AgentFreeHand }
 
 func (s Source) Roots() []string { return slices.Clone(s.roots) }
 
-func (s Source) CacheFingerprint() string { return "freehand-5" }
+func (s Source) CacheFingerprint() string { return "freehand-6" }
 
 func (s Source) Discover(ctx context.Context) ([]string, error) {
 	var paths []string
@@ -116,6 +119,14 @@ func (s Source) ParseContext(ctx context.Context, path string) (*model.Session, 
 		session.Project = filepath.Base(project)
 	}
 
+	if session.Title == "" {
+		task, err := readFile(root, taskName)
+		if err != nil {
+			return nil, err
+		}
+		session.Title = model.CleanTitle(userText(string(task)))
+	}
+
 	usageIndexes := make(map[string]int)
 	var promptSeen bool
 	size, err := readJournal(ctx, root, 0, func(rec journalRecord, line []byte, offset, _ int64) {
@@ -177,14 +188,18 @@ func (s Source) FingerprintContext(ctx context.Context, path string) (string, er
 		return "", err
 	}
 	fingerprint := fileFingerprint(journal)
-	metadata, err := logfile.StatRegular(root, metadataName)
-	if errors.Is(err, os.ErrNotExist) {
-		return fingerprint + ":missing", nil
+	for _, name := range []string{metadataName, taskName} {
+		info, err := logfile.StatRegular(root, name)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			fingerprint += ":missing"
+		case err != nil:
+			return "", err
+		default:
+			fingerprint += ":" + fileFingerprint(info)
+		}
 	}
-	if err != nil {
-		return "", err
-	}
-	return fingerprint + ":" + fileFingerprint(metadata), nil
+	return fingerprint, nil
 }
 
 func fileFingerprint(info fs.FileInfo) string {
@@ -230,18 +245,7 @@ type sessionMetadata struct {
 }
 
 func readMetadata(root *os.Root) (sessionMetadata, error) {
-	file, info, err := logfile.OpenRegular(root, metadataName)
-	if errors.Is(err, os.ErrNotExist) {
-		return sessionMetadata{}, nil
-	}
-	if err != nil {
-		return sessionMetadata{}, err
-	}
-	defer file.Close()
-	if info.Size() > jsonl.MaxLineBytes {
-		return sessionMetadata{}, fmt.Errorf("%s exceeds %d bytes", metadataName, jsonl.MaxLineBytes)
-	}
-	data, err := io.ReadAll(io.LimitReader(file, info.Size()))
+	data, err := readFile(root, metadataName)
 	if err != nil {
 		return sessionMetadata{}, err
 	}
@@ -250,6 +254,22 @@ func readMetadata(root *os.Root) (sessionMetadata, error) {
 		return sessionMetadata{}, nil
 	}
 	return meta, nil
+}
+
+// readFile returns nil for a missing file.
+func readFile(root *os.Root, name string) ([]byte, error) {
+	file, info, err := logfile.OpenRegular(root, name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	if info.Size() > jsonl.MaxLineBytes {
+		return nil, fmt.Errorf("%s exceeds %d bytes", name, jsonl.MaxLineBytes)
+	}
+	return io.ReadAll(io.LimitReader(file, info.Size()))
 }
 
 func (meta sessionMetadata) createdAt() time.Time {
