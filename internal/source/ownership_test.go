@@ -54,7 +54,7 @@ func TestAttributeOwnershipAssignsSharedRequestToEarliestSession(t *testing.T) {
 	wantUsage := model.Usage{InputTokens: 10, OutputTokens: 2}
 	if replay.DuplicatedUSD != 0.25 || replay.DuplicatedCount != 1 ||
 		!reflect.DeepEqual(replay.DuplicatedUsage, wantUsage) ||
-		!reflect.DeepEqual(replay.DuplicatedByModel, map[string]float64{"claude-fable-5": 0.25}) {
+		!reflect.DeepEqual(replay.DuplicatedByModel, map[string]model.Replay{"claude-fable-5": {USD: 0.25, Usage: wantUsage}}) {
 		t.Fatalf("replay attribution = %#v, want shared request duplicated", replay)
 	}
 	wantOwners := []model.DuplicateOwner{{SessionID: origin.ID, Title: origin.Title, USD: 0.25, Count: 1}}
@@ -232,7 +232,7 @@ func TestAttributeOwnershipAggregatesMultipleOwnersAndModels(t *testing.T) {
 	AttributeOwnership([]*model.Session{replay, secondOwner, firstOwner})
 
 	wantUsage := first.Usage.Add(second.Usage).Add(third.Usage)
-	wantByModel := map[string]float64{"model-a": 1, "model-b": 0.50}
+	wantByModel := map[string]model.Replay{"model-a": {USD: 1, Usage: first.Usage.Add(third.Usage)}, "model-b": {USD: 0.50, Usage: model.Usage{}.Add(second.Usage)}}
 	wantOwners := []model.DuplicateOwner{
 		{SessionID: firstOwner.ID, Title: firstOwner.Title, USD: 0.75, Count: 2},
 		{SessionID: secondOwner.ID, Title: secondOwner.Title, USD: 0.75, Count: 1},

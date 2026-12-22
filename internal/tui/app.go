@@ -2,6 +2,8 @@ package tui
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -735,41 +737,24 @@ type ownershipAttribution struct {
 	usd     float64
 	usage   model.Usage
 	count   int
-	byModel map[string]float64
+	byModel map[string]model.Replay
 	owners  []model.DuplicateOwner
 }
 
 func snapshotOwnershipAttribution(session *model.Session) ownershipAttribution {
-	attribution := ownershipAttribution{
+	return ownershipAttribution{
 		usd:     session.DuplicatedUSD,
 		usage:   session.DuplicatedUsage,
 		count:   session.DuplicatedCount,
-		byModel: make(map[string]float64, len(session.DuplicatedByModel)),
+		byModel: maps.Clone(session.DuplicatedByModel),
 		owners:  append([]model.DuplicateOwner(nil), session.DuplicatedOwners...),
 	}
-	for name, usd := range session.DuplicatedByModel {
-		attribution.byModel[name] = usd
-	}
-	return attribution
+
 }
 
 func (a ownershipAttribution) equalSession(session *model.Session) bool {
-	if a.usd != session.DuplicatedUSD || a.usage != session.DuplicatedUsage ||
-		a.count != session.DuplicatedCount || len(a.byModel) != len(session.DuplicatedByModel) ||
-		len(a.owners) != len(session.DuplicatedOwners) {
-		return false
-	}
-	for name, usd := range a.byModel {
-		if session.DuplicatedByModel[name] != usd {
-			return false
-		}
-	}
-	for index, owner := range a.owners {
-		if session.DuplicatedOwners[index] != owner {
-			return false
-		}
-	}
-	return true
+	return a.usd == session.DuplicatedUSD && a.usage == session.DuplicatedUsage && a.count == session.DuplicatedCount &&
+		maps.Equal(a.byModel, session.DuplicatedByModel) && slices.Equal(a.owners, session.DuplicatedOwners)
 }
 
 type openDetailSnapshot struct {
@@ -849,10 +834,7 @@ func copyOwnershipAttribution(target, source *model.Session) {
 	target.DuplicatedUSD = source.DuplicatedUSD
 	target.DuplicatedUsage = source.DuplicatedUsage
 	target.DuplicatedCount = source.DuplicatedCount
-	target.DuplicatedByModel = make(map[string]float64, len(source.DuplicatedByModel))
-	for name, usd := range source.DuplicatedByModel {
-		target.DuplicatedByModel[name] = usd
-	}
+	target.DuplicatedByModel = maps.Clone(source.DuplicatedByModel)
 	target.DuplicatedOwners = append([]model.DuplicateOwner(nil), source.DuplicatedOwners...)
 }
 

@@ -311,7 +311,7 @@ func TestSessionJSONCachesPricingInputsButNotPricedValues(t *testing.T) {
 		DuplicatedUSD:     0.25,
 		DuplicatedUsage:   Usage{InputTokens: 10},
 		DuplicatedCount:   1,
-		DuplicatedByModel: map[string]float64{"claude-fable-5": 0.25},
+		DuplicatedByModel: map[string]Replay{"claude-fable-5": {USD: 0.25, Usage: Usage{InputTokens: 10}}},
 		DuplicatedOwners: []DuplicateOwner{{
 			SessionID: "session-origin",
 			Title:     "Origin",

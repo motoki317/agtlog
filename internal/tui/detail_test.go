@@ -457,7 +457,7 @@ func TestOverviewTabDisclosesOwnedGrossAndReplayOwners(t *testing.T) {
 		DuplicatedUSD:       0.04,
 		DuplicatedUsage:     model.Usage{InputTokens: 40},
 		DuplicatedCount:     2,
-		DuplicatedByModel:   map[string]float64{"model-a": 0.04},
+		DuplicatedByModel:   map[string]model.Replay{"model-a": {USD: 0.04, Usage: model.Usage{InputTokens: 40}}},
 		DuplicatedOwners: []model.DuplicateOwner{
 			{SessionID: "session-origin", Title: "Original route", USD: 0.03, Count: 1},
 			{SessionID: "session-parent", Title: "Parent branch", USD: 0.01, Count: 1},
@@ -497,7 +497,7 @@ func TestOverviewModelSubtotalUsesAuthoritativeLoggedCost(t *testing.T) {
 		Cost:                model.Cost{USD: 0.10},
 		DuplicatedUSD:       0.04,
 		DuplicatedCount:     1,
-		DuplicatedByModel:   map[string]float64{"model-a": 0.04},
+		DuplicatedByModel:   map[string]model.Replay{"model-a": {USD: 0.04, Usage: model.Usage{InputTokens: 40}}},
 	}
 
 	text := strings.Join(ownModelCostLinesForTest(session), "\n")

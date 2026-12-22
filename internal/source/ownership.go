@@ -80,9 +80,12 @@ func attributeOwnershipContext(ctx context.Context, sessions []*model.Session) e
 			session.DuplicatedUsage = session.DuplicatedUsage.Add(request.Usage)
 			session.DuplicatedCount++
 			if session.DuplicatedByModel == nil {
-				session.DuplicatedByModel = make(map[string]float64)
+				session.DuplicatedByModel = make(map[string]model.Replay)
 			}
-			session.DuplicatedByModel[request.Usage.Model] += request.USD
+			r := session.DuplicatedByModel[request.Usage.Model]
+			r.USD += request.USD
+			r.Usage = r.Usage.Add(request.Usage)
+			session.DuplicatedByModel[request.Usage.Model] = r
 			index, exists := ownerIndexes[owner]
 			if !exists {
 				index = len(session.DuplicatedOwners)

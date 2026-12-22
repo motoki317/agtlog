@@ -316,7 +316,7 @@ type Session struct {
 	DuplicatedUSD       float64                  `json:"-"`
 	DuplicatedUsage     Usage                    `json:"-"`
 	DuplicatedCount     int                      `json:"-"`
-	DuplicatedByModel   map[string]float64       `json:"-"`
+	DuplicatedByModel   map[string]Replay        `json:"-"`
 	DuplicatedOwners    []DuplicateOwner         `json:"-"`
 	Events              []Event
 	Group               bool
@@ -396,13 +396,17 @@ func (s Session) OwnedUsage() Usage {
 func (s Session) OwnedSelfUsage() Usage {
 	var total Usage
 	for _, usage := range s.Usage {
-		total = total.Add(usage)
+		total = total.Add(usage.WithUncachedInput())
 	}
-	total.InputTokens -= s.DuplicatedUsage.InputTokens
-	total.OutputTokens -= s.DuplicatedUsage.OutputTokens
-	total.CacheCreation5mTokens -= s.DuplicatedUsage.CacheCreation5mTokens
-	total.CacheCreation1hTokens -= s.DuplicatedUsage.CacheCreation1hTokens
-	total.CacheReadTokens -= s.DuplicatedUsage.CacheReadTokens
+	return total.minus(s.DuplicatedUsage.WithUncachedInput())
+}
+
+func (total Usage) minus(other Usage) Usage {
+	total.InputTokens -= other.InputTokens
+	total.OutputTokens -= other.OutputTokens
+	total.CacheCreation5mTokens -= other.CacheCreation5mTokens
+	total.CacheCreation1hTokens -= other.CacheCreation1hTokens
+	total.CacheReadTokens -= other.CacheReadTokens
 	return total
 }
 

@@ -305,7 +305,7 @@ func ownModelCosts(session *model.Session) []ownModelCost {
 			lines = append(lines, fmt.Sprintf("  %-12s %-*s = %s",
 				group.label, termsWidth, group.terms, formatCost(groupCost)))
 		}
-		duplicatedUSD := session.DuplicatedByModel[name]
+		duplicatedUSD := session.DuplicatedByModel[name].USD
 		modelUSD, hasModelCost := session.ModelCosts[name]
 		if !hasModelCost {
 			modelUSD = breakdown.Total()
