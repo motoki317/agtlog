@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -69,6 +70,8 @@ var sessionListColumnOrder = []listColumnKind{
 }
 
 type sessionPresentation struct {
+	subagent      *flattenedSubagent
+	subagentCost  string
 	cost          model.Cost
 	subagentCount int
 	turns         int
@@ -145,69 +148,71 @@ func (m Model) compactListIndex() int {
 }
 
 func listColumns(width int, absolute ...bool) []listColumn {
+	return tableColumns(width, len(absolute) > 0 && absolute[0], sessionListColumnOrder, []columnLimit{
+		{columnModel, 0}, {columnTurns, 0}, {columnSubagents, 0}, {columnProject, 0}, {columnAge, 0},
+		{columnTitle, 1}, {columnCost, 0}, {columnAgent, 0},
+	})
+}
+
+type columnLimit struct {
+	kind    listColumnKind
+	minimum int
+}
+
+func tableColumns(width int, absolute bool, order []listColumnKind, shrink []columnLimit) []listColumn {
 	if width <= 0 {
 		return nil
 	}
-	absoluteTime := len(absolute) > 0 && absolute[0]
-	timeTitle, timeWidth := "AGE", listAgeWidth
-	if absoluteTime {
-		timeTitle, timeWidth = "TIME", listTimeWidth
+	specs := [...]listColumn{
+		columnAgent:     {title: "AGENT", width: listAgentWidth},
+		columnProject:   {title: "PROJECT", width: listProjectWidth},
+		columnTitle:     {title: "TITLE", width: listTitleWidth},
+		columnModel:     {title: "MODEL", width: listModelWidth},
+		columnAge:       {title: "AGE", width: listAgeWidth, right: true},
+		columnTurns:     {title: "TURNS", width: listTurnsWidth, right: true},
+		columnSubagents: {title: "SUBS", width: listSubagentsWidth, right: true},
+		columnCost:      {title: "COST", width: listCostWidth, right: true},
 	}
-	columns := []listColumn{
-		{kind: columnAgent, title: "AGENT", width: listAgentWidth},
-		{kind: columnProject, title: "PROJECT", width: listProjectWidth},
-		{kind: columnTitle, title: "TITLE", width: listTitleWidth},
-		{kind: columnModel, title: "MODEL", width: listModelWidth},
-		{kind: columnAge, title: timeTitle, width: timeWidth, right: true, absoluteTime: absoluteTime},
-		{kind: columnTurns, title: "TURNS", width: listTurnsWidth, right: true},
-		{kind: columnSubagents, title: "SUBS", width: listSubagentsWidth, right: true},
-		{kind: columnCost, title: "COST", width: listCostWidth, right: true},
+	if absolute {
+		specs[columnAge] = listColumn{title: "TIME", width: listTimeWidth, right: true, absoluteTime: true}
 	}
-	for _, kind := range []listColumnKind{columnModel, columnTurns, columnSubagents, columnProject, columnAge} {
-		if listColumnsWidth(columns) <= width {
+	columns := make([]listColumn, len(order))
+	for i, kind := range order {
+		columns[i] = specs[kind]
+		columns[i].kind = kind
+	}
+	for _, limit := range shrink {
+		excess := listColumnsWidth(columns) - width
+		if excess <= 0 {
 			break
 		}
-		columns = removeListColumn(columns, kind)
+		for i, c := range columns {
+			if c.kind != limit.kind {
+				continue
+			}
+			if limit.minimum == 0 {
+				columns = slices.Delete(columns, i, i+1)
+			} else {
+				columns[i].width = max(limit.minimum, c.width-excess)
+			}
+			break
+		}
 	}
-	if listColumnsWidth(columns) > width {
-		for index := range columns {
-			if columns[index].kind == columnTitle {
-				columns[index].width = max(1, columns[index].width-(listColumnsWidth(columns)-width))
+	slack := width - listColumnsWidth(columns)
+	for _, growth := range []struct {
+		kind listColumnKind
+		cap  int
+	}{{columnTitle, listTitlePreferred}, {columnProject, listProjectCap}, {columnTitle, width}} {
+		if slack <= 0 {
+			break
+		}
+		for i, c := range columns {
+			if c.kind == growth.kind {
+				n := min(slack, growth.cap-c.width)
+				columns[i].width += n
+				slack -= n
 				break
 			}
-		}
-	}
-	for _, kind := range []listColumnKind{columnCost, columnAgent} {
-		if listColumnsWidth(columns) <= width {
-			break
-		}
-		columns = removeListColumn(columns, kind)
-	}
-	if len(columns) == 1 && listColumnsWidth(columns) > width {
-		columns[0].width = width
-	}
-
-	slack := width - listColumnsWidth(columns)
-	for index := range columns {
-		if columns[index].kind == columnTitle {
-			growth := min(slack, listTitlePreferred-columns[index].width)
-			columns[index].width += growth
-			slack -= growth
-			break
-		}
-	}
-	for index := range columns {
-		if columns[index].kind == columnProject {
-			growth := min(slack, listProjectCap-columns[index].width)
-			columns[index].width += growth
-			slack -= growth
-			break
-		}
-	}
-	for index := range columns {
-		if columns[index].kind == columnTitle {
-			columns[index].width += slack
-			break
 		}
 	}
 	return columns
@@ -225,15 +230,6 @@ func (m Model) visibleListColumns() []listColumn {
 	return listColumns(max(0, m.width-2-listCursorWidth), m.absoluteTime)
 }
 
-func removeListColumn(columns []listColumn, kind listColumnKind) []listColumn {
-	for index, column := range columns {
-		if column.kind == kind {
-			return append(columns[:index:index], columns[index+1:]...)
-		}
-	}
-	return columns
-}
-
 func sessionCellWithPresentation(session *model.Session, presentation sessionPresentation, now time.Time, column listColumn) string {
 	switch column.kind {
 	case columnAgent:
@@ -241,12 +237,18 @@ func sessionCellWithPresentation(session *model.Session, presentation sessionPre
 	case columnProject:
 		return model.TerminalLine(session.Project, 96)
 	case columnTitle:
+		if presentation.subagent != nil {
+			return subagentTitleCell(*presentation.subagent, column.width)
+		}
 		return model.TerminalLine(session.Title, 160)
 	case columnModel:
 		return presentation.model.fit(column.width)
 	case columnAge:
 		if column.absoluteTime {
 			return formatDetailTime(session.UpdatedAt, sessionSpansMultipleDates(session))
+		}
+		if presentation.subagent != nil && now.IsZero() {
+			return ""
 		}
 		return formatAge(now, session.UpdatedAt)
 	case columnTurns:
@@ -257,6 +259,9 @@ func sessionCellWithPresentation(session *model.Session, presentation sessionPre
 		}
 		return compactCount(int64(presentation.subagentCount), column.width)
 	case columnCost:
+		if presentation.subagent != nil {
+			return presentation.subagentCost
+		}
 		return formatCostWidth(presentation.cost, column.width)
 	default:
 		return ""
@@ -590,20 +595,26 @@ func renderListHeaderLine(columns []listColumn, width int, state sortState, focu
 	markerWidth := min(listCursorWidth, max(0, width))
 	bodyWidth := max(0, width-markerWidth)
 	marker := strings.Repeat(" ", markerWidth)
-	plainCells := make([]string, len(columns))
-	cells := make([]string, len(columns))
-	for index, column := range columns {
-		cell := renderHeaderCell(column, state, column.kind == focus, styles)
-		plainCells[index] = cell.plain
-		cells[index] = cell.styled
-	}
 	if len(columns) == 0 {
 		plain := strings.Repeat(" ", width)
 		return panelLine{plain: plain, styled: styles.header.Render(plain)}
 	}
-	plainBody := fitPlain(strings.Join(plainCells, " "), bodyWidth, false)
-	styledBody := strings.Join(cells, styles.header.Render(" "))
-	return panelLine{plain: marker + plainBody, styled: styles.header.Render(marker) + styledBody}
+	header := tableHeader(columns, state, focus, styles)
+	return panelLine{plain: marker + fitPlain(header.plain, bodyWidth, false), styled: styles.header.Render(marker) + header.styled}
+}
+
+func tableHeader(columns []listColumn, state sortState, focus listColumnKind, styles styles) panelLine {
+	plainCells := make([]string, len(columns))
+	styledCells := make([]string, len(columns))
+	for index, column := range columns {
+		cell := renderHeaderCell(column, state, column.kind == focus, styles)
+		plainCells[index] = cell.plain
+		styledCells[index] = cell.styled
+	}
+	return panelLine{
+		plain:  strings.Join(plainCells, " "),
+		styled: strings.Join(styledCells, styles.header.Render(" ")),
+	}
 }
 
 func renderHeaderCell(column listColumn, state sortState, focused bool, styles styles) panelLine {
@@ -629,19 +640,24 @@ func renderHeaderCell(column listColumn, state sortState, focused bool, styles s
 	return panelLine{plain: plain, styled: style.Render(plain)}
 }
 
-func renderSessionPanelLine(session *model.Session, now time.Time, columns []listColumn, width int, selected bool, styles styles) panelLine {
-	markerWidth := min(listCursorWidth, max(0, width))
-	bodyWidth := max(0, width-markerWidth)
-	presentation := newSessionPresentation(session)
+func sessionRow(session *model.Session, presentation sessionPresentation, now time.Time, columns []listColumn) (string, []string) {
 	plainCells := make([]string, len(columns))
 	for index, column := range columns {
 		plainCells[index] = fitPlain(sessionCellWithPresentation(session, presentation, now, column), column.width, column.right)
 	}
+	return strings.Join(plainCells, " "), plainCells
+}
+
+func renderSessionPanelLine(session *model.Session, now time.Time, columns []listColumn, width int, selected bool, styles styles) panelLine {
+	markerWidth := min(listCursorWidth, max(0, width))
+	bodyWidth := max(0, width-markerWidth)
+	presentation := newSessionPresentation(session)
+	body, plainCells := sessionRow(session, presentation, now, columns)
 	marker := fitPlain("  ", markerWidth, false)
 	if selected {
 		marker = fitPlain("› ", markerWidth, false)
 	}
-	plainBody := fitPlain(strings.Join(plainCells, " "), bodyWidth, false)
+	plainBody := fitPlain(body, bodyWidth, false)
 	plainRow := marker + plainBody
 	if selected {
 		return panelLine{plain: plainRow, styled: styles.selected.Render(plainRow)}

@@ -101,7 +101,7 @@ func (d *detailState) overviewLines() []detailLine {
 		return append(lines, overviewLine("No subagents", detailSecondary))
 	}
 	columns := subagentColumns(width, d.absoluteTime)
-	lines = append(lines, detailLine{text: subagentHeader(columns, d.subagentSort, d.subagentColumnFocus, d.styles).plain, nowrap: true, role: detailHeader, subagentHeader: true})
+	lines = append(lines, detailLine{text: tableHeader(columns, d.subagentSort, d.subagentColumnFocus, d.styles).plain, nowrap: true, role: detailHeader, subagentHeader: true})
 	for _, item := range d.subagents {
 		session := item.s
 		totalCost := session.TotalCost()
@@ -351,60 +351,10 @@ func (d *detailState) sortSubagents(kind listColumnKind) {
 }
 
 func subagentColumns(width int, absoluteTime bool) []listColumn {
-	if width <= 0 {
-		return nil
-	}
-	timeTitle, timeWidth := "AGE", listAgeWidth
-	if absoluteTime {
-		timeTitle, timeWidth = "TIME", listTimeWidth
-	}
-	columns := []listColumn{
-		{kind: columnAgent, title: "AGENT", width: listAgentWidth},
-		{kind: columnTitle, title: "TITLE", width: 20},
-		{kind: columnModel, title: "MODEL", width: listModelWidth},
-		{kind: columnTurns, title: "TURNS", width: listTurnsWidth, right: true},
-		{kind: columnCost, title: "COST", width: listCostWidth, right: true},
-		{kind: columnAge, title: timeTitle, width: timeWidth, right: true, absoluteTime: absoluteTime},
-	}
-	if listColumnsWidth(columns) > width {
-		columns = removeListColumn(columns, columnAge)
-	}
-	if listColumnsWidth(columns) > width {
-		columns = removeListColumn(columns, columnTurns)
-	}
-	for _, shrink := range []struct {
-		kind  listColumnKind
-		width int
-	}{{columnTitle, 4}, {columnModel, 9}} {
-		for index := range columns {
-			if columns[index].kind == shrink.kind && listColumnsWidth(columns) > width {
-				columns[index].width -= min(columns[index].width-shrink.width, listColumnsWidth(columns)-width)
-				break
-			}
-		}
-	}
-	if listColumnsWidth(columns) > width {
-		columns = removeListColumn(columns, columnModel)
-	}
-	for _, kind := range []listColumnKind{columnTitle, columnAgent, columnCost} {
-		for index := range columns {
-			if columns[index].kind == kind && listColumnsWidth(columns) > width {
-				columns[index].width -= min(columns[index].width-1, listColumnsWidth(columns)-width)
-				break
-			}
-		}
-	}
-	for len(columns) > 0 && listColumnsWidth(columns) > width {
-		columns = columns[:len(columns)-1]
-	}
-	slack := width - listColumnsWidth(columns)
-	for index := range columns {
-		if columns[index].kind == columnTitle {
-			columns[index].width += slack
-			break
-		}
-	}
-	return columns
+	return tableColumns(width, absoluteTime, subagentColumnOrder, []columnLimit{
+		{columnAge, 0}, {columnTurns, 0}, {columnTitle, 4}, {columnModel, 9}, {columnModel, 0},
+		{columnTitle, 1}, {columnAgent, 1}, {columnCost, 1}, {columnCost, 0}, {columnTitle, 0},
+	})
 }
 
 var subagentColumnOrder = []listColumnKind{
@@ -420,46 +370,10 @@ func (d *detailState) visibleSubagentColumns() []listColumn {
 	return subagentColumns(max(0, d.viewport.Width-2), d.absoluteTime)
 }
 
-func subagentHeader(columns []listColumn, state sortState, focus listColumnKind, styles styles) panelLine {
-	plainCells := make([]string, len(columns))
-	styledCells := make([]string, len(columns))
-	for index, column := range columns {
-		cell := renderHeaderCell(column, state, column.kind == focus, styles)
-		plainCells[index] = cell.plain
-		styledCells[index] = cell.styled
-	}
-	return panelLine{
-		plain:  strings.Join(plainCells, " "),
-		styled: strings.Join(styledCells, styles.header.Render(" ")),
-	}
-}
-
 func subagentRow(item flattenedSubagent, now time.Time, columns []listColumn, label modelLabel, turns int, cost string) string {
-	session := item.s
-	cells := make([]string, len(columns))
-	for index, column := range columns {
-		value := ""
-		switch column.kind {
-		case columnAgent:
-			value = model.TerminalLine(string(session.Agent), 32)
-		case columnTitle:
-			value = subagentTitleCell(item, column.width)
-		case columnModel:
-			value = label.fit(column.width)
-		case columnTurns:
-			value = compactCount(int64(turns), column.width)
-		case columnCost:
-			value = cost
-		case columnAge:
-			if column.absoluteTime {
-				value = formatDetailTime(session.UpdatedAt, sessionSpansMultipleDates(session))
-			} else if !now.IsZero() {
-				value = formatAge(now, session.UpdatedAt)
-			}
-		}
-		cells[index] = fitPlain(value, column.width, column.right)
-	}
-	return strings.Join(cells, " ")
+	presentation := sessionPresentation{subagent: &item, subagentCost: cost, model: label, turns: turns}
+	row, _ := sessionRow(item.s, presentation, now, columns)
+	return row
 }
 
 func subagentTitleCell(item flattenedSubagent, width int) string {

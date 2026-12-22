@@ -1881,7 +1881,7 @@ func TestSubagentColumnsStayAlignedAtNarrowWidths(t *testing.T) {
 			if !slices.Equal(columns, test.want) {
 				t.Fatalf("columns = %#v, want %#v", columns, test.want)
 			}
-			header := subagentHeader(columns, sortState{}, listColumnKind(-1), newStyles()).plain
+			header := tableHeader(columns, sortState{}, listColumnKind(-1), newStyles()).plain
 			row := subagentRow(item, time.Time{}, columns, modelLabel{name: "gpt-5.6"}, 0, "~$0.75")
 			if got := ansi.StringWidth(header); got != test.width {
 				t.Errorf("header width = %d, want %d: %q", got, test.width, header)

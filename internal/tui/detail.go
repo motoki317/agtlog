@@ -1046,7 +1046,7 @@ func (d *detailState) styleLineBody(line string, detail detailLine, first bool) 
 	if detail.subagentHeader {
 		markerWidth := min(2, ansi.StringWidth(line))
 		marker := ansi.Cut(line, 0, markerWidth)
-		header := subagentHeader(d.visibleSubagentColumns(), d.subagentSort, d.subagentColumnFocus, d.styles)
+		header := tableHeader(d.visibleSubagentColumns(), d.subagentSort, d.subagentColumnFocus, d.styles)
 		return d.styles.header.Render(marker) + header.styled
 	}
 	base := d.roleBaseStyle(detail.role)
