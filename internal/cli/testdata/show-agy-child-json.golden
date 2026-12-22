@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "command": "show",
   "session": {
     "ref": "agy:relay-navigation#relay-wiring",
@@ -14,7 +14,7 @@
     "started_at": "2026-08-05T01:24:17Z",
     "updated_at": "2026-08-05T01:24:21Z",
     "messages": 0,
-    "turns": 2,
+    "steps": 2,
     "subagents": 1,
     "has_error": false,
     "tokens": {
@@ -36,7 +36,7 @@
     "agy:relay-navigation#relay-wiring/relay-gauge"
   ],
   "totals": {
-    "turns": {
+    "steps": {
       "self": 1,
       "descendants": 1,
       "total": 2

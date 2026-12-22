@@ -1,0 +1,21 @@
+╭─ Session · starship ─────────────────────────────────────────────────────────╮
+│Plan route                                                                    │
+│claude │ starship (/workspace/starship) │ opus-4.8                            │
+│branch orbit/alpha │ Jan 02 05:44→Jan 02 06:04 │ total $1.28                  │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Timeline  [Cost]  Subagents (2) ────────────────────────────────────────────╮
+│by  [model]  own/subagents                                                    │
+│  MODEL                             SHARE    COST CACHE R CACHE W INPUT OUTPUT│
+│› claude-opus-4-8 ███████████████▍    91%   $1.16     30k    4000  160k    13k│
+│    cache read    30k × $0.5/Mtok                  ≈ $0.01                    │
+│    cache write  4000 × $6.25/Mtok                 ≈ $0.03                    │
+│    input        160k × $5/Mtok                    ≈ $0.80                    │
+│    output       5000 × $24/Mtok + 8000 × $25/Mtok ≈ $0.32                    │
+│  gpt-5.6-sol     █▋                   9%   $0.12       0       0  8000   2000│
+│    input        8000 × $10/Mtok                   ≈ $0.08                    │
+│    output       2000 × $20/Mtok                   ≈ $0.04                    │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+esc back   ←→ view   w nowrap   ? help   q quit

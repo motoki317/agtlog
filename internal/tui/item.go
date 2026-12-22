@@ -13,7 +13,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/motoki317/agtlog/internal/model"
@@ -21,11 +20,11 @@ import (
 )
 
 type itemView struct {
-	event          model.Event
-	agent          model.AgentKind
-	crumbs         []string
-	focusKey       string
-	viewport       viewport.Model
+	event    model.Event
+	agent    model.AgentKind
+	crumbs   []string
+	focusKey string
+	scroll
 	width          int
 	height         int
 	styles         styles
@@ -50,7 +49,7 @@ var (
 func newItemViewWithState(event model.Event, agent model.AgentKind, crumbs []string, width, height int, styles styles, now time.Time, wrap bool) *itemView {
 	item := &itemView{
 		event: event, agent: agent, crumbs: append([]string(nil), crumbs...), styles: styles,
-		viewport: newViewport(max(1, width-2), max(1, height-3)), wrap: wrap, now: now,
+		wrap: wrap, now: now,
 		ctx: context.Background(),
 	}
 	item.rebuildLines()
@@ -58,18 +57,10 @@ func newItemViewWithState(event model.Event, agent model.AgentKind, crumbs []str
 	return item
 }
 
-func (i *itemView) clone() *itemView {
-	copy := *i
-	copy.crumbs = append([]string(nil), i.crumbs...)
-	copy.lines = append([]detailLine(nil), i.lines...)
-	copy.rendered = append([]renderedRow(nil), i.rendered...)
-	return &copy
-}
+func (i itemView) clone() *itemView { return &i }
 
 func (i *itemView) resize(width, height int) {
 	i.width, i.height = max(1, width), max(3, height)
-	i.viewport.Width = max(1, i.width-2)
-	i.viewport.Height = max(1, i.panelHeight()-2)
 	i.rebuild()
 }
 
@@ -91,16 +82,15 @@ func (i *itemView) setNow(now time.Time) {
 	i.rebuild()
 }
 
-func (i *itemView) scrollWheel(button tea.MouseButton) {
-	i.restoreYOffset = nil
-	scrollViewport(&i.viewport, button)
+func (i *itemView) moveTo(offset int) {
+	i.restore(min(offset, max(0, len(i.rendered)-i.page)), 0, len(i.rendered), i.page)
 }
 
 func (i *itemView) intendedYOffset() int {
 	if i.restoreYOffset != nil {
 		return *i.restoreYOffset
 	}
-	return i.viewport.YOffset
+	return i.offset
 }
 
 func (i *itemView) update(msg tea.Msg) tea.Cmd {
@@ -115,32 +105,9 @@ func (i *itemView) update(msg tea.Msg) tea.Cmd {
 		i.rebuildLines()
 		i.rebuild()
 		if i.restoreYOffset != nil {
-			i.viewport.SetYOffset(*i.restoreYOffset)
+			i.moveTo(*i.restoreYOffset)
 			i.restoreYOffset = nil
 		}
-		return nil
-	}
-	key, ok := msg.(tea.KeyMsg)
-	if !ok {
-		var cmd tea.Cmd
-		i.viewport, cmd = i.viewport.Update(msg)
-		return cmd
-	}
-	switch key.String() {
-	case "j", "down":
-		i.restoreYOffset = nil
-		i.viewport.ScrollDown(1)
-	case "k", "up":
-		i.restoreYOffset = nil
-		i.viewport.ScrollUp(1)
-	case "g":
-		i.restoreYOffset = nil
-		i.viewport.GotoTop()
-	case "G":
-		i.restoreYOffset = nil
-		i.viewport.GotoBottom()
-	case "w":
-		i.setWrap(!i.wrap)
 	}
 	return nil
 }
@@ -156,54 +123,38 @@ func (i *itemView) requestRaw() tea.Cmd {
 }
 
 func (i *itemView) rebuild() {
-	i.rendered = i.rendered[:0]
-	content := make([]string, 0, len(i.lines))
+	width := max(1, i.width-2)
+	i.rendered = make([]renderedRow, 0, len(i.lines))
 	for detailIndex, line := range i.lines {
 		plain := line.text
 		rows := []string{plain}
-		if i.wrap && ansi.StringWidth(plain) > i.viewport.Width {
-			rows = strings.Split(ansi.Hardwrap(plain, i.viewport.Width, true), "\n")
+		if i.wrap && ansi.StringWidth(plain) > width {
+			rows = strings.Split(ansi.Hardwrap(plain, width, true), "\n")
 		}
 		for rowIndex, row := range rows {
-			row = fitPlain(row, i.viewport.Width, false)
+			row = fitPlain(row, width, false)
 			i.rendered = append(i.rendered, renderedRow{detailIndex: detailIndex, text: row, first: rowIndex == 0})
-			content = append(content, row)
 		}
 	}
-	i.viewport.SetContent(strings.Join(content, "\n"))
-	i.viewport.SetYOffset(i.viewport.YOffset)
+	i.page = max(1, panelHeight(i.height)-2)
+	i.moveTo(i.offset)
 }
 
-func (i *itemView) view() string {
-	panelHeight := i.panelHeight()
+func (i *itemView) render(h *hit) string {
+	panelHeight := panelHeight(i.height)
 	capacity := max(0, panelHeight-2)
 	visible := make([]panelLine, 0, capacity)
-	for rowIndex := i.viewport.YOffset; len(visible) < capacity && rowIndex < len(i.rendered); rowIndex++ {
+	for rowIndex := i.offset; len(visible) < capacity && rowIndex < len(i.rendered); rowIndex++ {
 		row := i.rendered[rowIndex]
 		line := i.lines[row.detailIndex]
 		visible = append(visible, panelLine{plain: row.text, styled: i.styleLine(row.text, line)})
 	}
-	for len(visible) < capacity {
-		plain := strings.Repeat(" ", i.viewport.Width)
-		visible = append(visible, panelLine{plain: plain, styled: i.styles.row.Render(plain)})
-	}
-	hint := ""
-	if len(i.rendered) > i.viewport.Height {
-		hint = fmt.Sprintf("%d/%d", min(len(i.rendered), i.viewport.YOffset+1), len(i.rendered))
-	}
-	panel := renderPanel(i.title(), hint, visible, i.width, panelHeight, i.styles)
-	if panelHeight == i.height {
-		return panel
-	}
-	keyBar := i.styles.keyHint.Render(fitPlain(itemKeyText(i.width, i.styles.mono, i.wrap), i.width, false))
-	return panel + "\n" + keyBar
-}
 
-func (i *itemView) panelHeight() int {
-	if i.height <= 3 {
-		return i.height
+	hint := ""
+	if len(i.rendered) > i.page {
+		hint = fmt.Sprintf("%d/%d", min(len(i.rendered), i.offset+1), len(i.rendered))
 	}
-	return i.height - 1
+	return renderPanelWithLabel(panelLabel{plain: i.title()}, panelLabel{plain: hint}, visible, i.width, panelHeight, i.styles, h, 0)
 }
 
 func (i *itemView) title() string {
@@ -234,7 +185,7 @@ func (i *itemView) styleLine(plain string, line detailLine) string {
 func (i *itemView) rebuildLines() {
 	metadata := itemMetadataLines(i.event, i.now, i.agent)
 	content := itemEventLines(i.event, i.agent)
-	i.lines = i.lines[:0]
+	i.lines = nil
 	i.lines = appendItemLinesSection(i.lines, "Event", metadata, i.agent)
 	i.lines = appendItemLinesSection(i.lines, "Request", itemRequestLines(i.event, i.agent), i.agent)
 	if i.event.Kind == model.EventToolCall {
@@ -656,21 +607,4 @@ func itemLabel(event model.Event, agent model.AgentKind) string {
 	default:
 		return "Item"
 	}
-}
-
-// itemKeyText keeps the rules of detailKeyText: the wrap hint names the mode
-// that w switches to, mono hides the inert theme hint, and shared hints drop in
-// the same order.
-func itemKeyText(width int, mono, wrap bool) string {
-	wrapHint := "w wrap"
-	if wrap {
-		wrapHint = "w nowrap"
-	}
-	timeHint := timeFormatKey + " time"
-	hints := []string{"j/k scroll", wrapHint, timeHint, "esc back", "wheel scroll"}
-	if !mono {
-		hints = append(hints, "t theme")
-	}
-	hints = append(hints, "? help", "q quit")
-	return fitKeyHints(width, hints, []string{"wheel scroll", "t theme", "? help", "j/k scroll", wrapHint, "q quit", timeHint})
 }

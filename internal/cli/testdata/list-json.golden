@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "command": "list",
   "sessions": [
     {
@@ -15,7 +15,7 @@
       "started_at": "2026-08-05T01:25:00Z",
       "updated_at": "2026-08-05T01:25:04Z",
       "messages": 3,
-      "turns": 5,
+      "steps": 5,
       "subagents": 0,
       "has_error": true,
       "tokens": {
@@ -47,7 +47,7 @@
       "started_at": "2026-08-05T01:24:12Z",
       "updated_at": "2026-08-05T01:24:22Z",
       "messages": 2,
-      "turns": 6,
+      "steps": 6,
       "subagents": 2,
       "has_error": false,
       "tokens": {
@@ -78,7 +78,7 @@
       "started_at": "2026-08-05T01:24:00Z",
       "updated_at": "2026-08-05T01:24:05Z",
       "messages": 2,
-      "turns": 3,
+      "steps": 3,
       "subagents": 0,
       "has_error": false,
       "tokens": {
@@ -109,7 +109,7 @@
       "started_at": "2026-08-05T07:41:12+09:00",
       "updated_at": "2026-08-05T09:12:04+09:00",
       "messages": 1,
-      "turns": 4,
+      "steps": 4,
       "subagents": 1,
       "has_error": false,
       "tokens": {
@@ -142,7 +142,7 @@
       "started_at": "2026-08-05T05:50:00+09:00",
       "updated_at": "2026-08-05T06:12:04+09:00",
       "messages": 2,
-      "turns": 2,
+      "steps": 2,
       "subagents": 0,
       "has_error": false,
       "tokens": {

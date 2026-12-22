@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "command": "show",
   "session": {
     "ref": "agy:relay-navigation",
@@ -15,7 +15,7 @@
     "started_at": "2026-08-05T01:24:12Z",
     "updated_at": "2026-08-05T01:24:22Z",
     "messages": 2,
-    "turns": 6,
+    "steps": 6,
     "subagents": 2,
     "has_error": false,
     "tokens": {
@@ -37,7 +37,7 @@
     "agy:relay-navigation#relay-wiring"
   ],
   "totals": {
-    "turns": {
+    "steps": {
       "self": 4,
       "descendants": 2,
       "total": 6

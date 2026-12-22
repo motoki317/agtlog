@@ -1,8 +1,8 @@
 ╭─ agtlog ─────────────────────────────────────────────────────────────────────╮
 │Discovering sessions · watching 0 roots · theme:mono                          │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-╭─ Sessions ───────────────────────────────────────────────────────────────────╮
-│  AGENT    PROJECT  TITLE                MODEL          AGE TURNS SUBS    COST│
+╭─ [Sessions]  Cost ───────────────────────────────────────────────────────────╮
+│  AGENT    PROJECT  TITLE                MODEL          AGE STEPS SUBS    COST│
 │Loading sessions… 37/128                                                      │
 │                                                                              │
 │                                                                              │
@@ -13,4 +13,4 @@
 │                                                                              │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-↑/↓ move   / filter   ←/→ column   ⇧O sort   T time   ↵ open   ? help   q quit
+enter open   ←→ view   / filter   a agent   s sort   S reverse   T time   ? help

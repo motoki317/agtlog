@@ -27,7 +27,7 @@ func writeText(output io.Writer, value any) error {
 
 func writeListText(output io.Writer, response ListResponse) error {
 	table := tabwriter.NewWriter(output, 0, 2, 2, ' ', 0)
-	if _, err := fmt.Fprintln(table, "REF\tAGENT\tPROJECT\tTITLE\tAGE\tTURNS\tSUBS\tTOKENS\tCOST"); err != nil {
+	if _, err := fmt.Fprintln(table, "REF\tAGENT\tPROJECT\tTITLE\tAGE\tSTEPS\tSUBS\tTOKENS\tCOST"); err != nil {
 		return err
 	}
 	for _, session := range response.Sessions {
@@ -37,7 +37,7 @@ func writeListText(output io.Writer, response ListResponse) error {
 		}
 		if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n",
 			model.TerminalLine(session.Ref, 0), model.TerminalLine(session.Agent, 0), model.TerminalLine(session.Project, 0), model.TerminalLine(session.Title, 0),
-			textAge(session.UpdatedAt), session.Turns, subs, humanTokens(session.Tokens.Total), humanCost(session.Cost)); err != nil {
+			textAge(session.UpdatedAt), session.Steps, subs, humanTokens(session.Tokens.Total), humanCost(session.Cost)); err != nil {
 			return err
 		}
 	}
@@ -57,7 +57,7 @@ func writeShowText(output io.Writer, response ShowResponse) error {
 		model.TerminalLine(response.Session.Title, 0), humanTokens(response.Session.Tokens.Total), humanCost(response.Session.Cost)); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(output, "TURNS\t%d\tself=%d\tdescendants=%d\n", response.Totals.Turns.Total, response.Totals.Turns.Self, response.Totals.Turns.Descendants); err != nil {
+	if _, err := fmt.Fprintf(output, "STEPS\t%d\tself=%d\tdescendants=%d\n", response.Totals.Steps.Total, response.Totals.Steps.Self, response.Totals.Steps.Descendants); err != nil {
 		return err
 	}
 	for _, ref := range response.SubagentRefs {

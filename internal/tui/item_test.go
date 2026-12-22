@@ -38,7 +38,7 @@ func TestOpenItemFollowsRootLiveUpdate(t *testing.T) {
 		},
 	}
 	m := newModelWithClock([]*model.Session{root}, nil, func() time.Time { return now })
-	for _, msg := range []tea.Msg{tea.WindowSizeMsg{Width: 80, Height: 10}, tea.KeyMsg{Type: tea.KeyEnter}, tea.KeyMsg{Type: tea.KeyDown}, tea.KeyMsg{Type: tea.KeyDown}, tea.KeyMsg{Type: tea.KeyEnter}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'w'}}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'G'}}} {
+	for _, msg := range []tea.Msg{tea.WindowSizeMsg{Width: 80, Height: 10}, tea.KeyMsg{Type: tea.KeyEnter}, tea.KeyMsg{Type: tea.KeyDown}, tea.KeyMsg{Type: tea.KeyDown}, tea.KeyMsg{Type: tea.KeyEnter}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'w'}}, tea.KeyMsg{Type: tea.KeyEnd}} {
 		updated, cmd := m.Update(msg)
 		m = updated.(Model)
 		if cmd != nil {
@@ -47,7 +47,7 @@ func TestOpenItemFollowsRootLiveUpdate(t *testing.T) {
 		}
 	}
 	before := m.detail.(*itemView)
-	oldOffset := before.viewport.YOffset
+	oldOffset := before.offset
 	oldGeneration := before.generation
 	if before.wrap || oldOffset == 0 {
 		t.Fatalf("pre-update item state wrap=%t offset=%d", before.wrap, oldOffset)
@@ -89,8 +89,8 @@ func TestOpenItemFollowsRootLiveUpdate(t *testing.T) {
 	if !ok || len(m.detailStack) != 1 {
 		t.Fatalf("live update left screen=%T stack=%d, want refreshed item", m.detail, len(m.detailStack))
 	}
-	if item.wrap || item.viewport.YOffset != oldOffset {
-		t.Fatalf("refreshed item state wrap=%t offset=%d, want wrap=false offset=%d", item.wrap, item.viewport.YOffset, oldOffset)
+	if item.wrap || item.offset != oldOffset {
+		t.Fatalf("refreshed item state wrap=%t offset=%d, want wrap=false offset=%d", item.wrap, item.offset, oldOffset)
 	}
 	for _, want := range []string{"voyage › Plan updated route › Bash", "Raw"} {
 		if !strings.Contains(view, want) {
@@ -121,15 +121,15 @@ func TestItemNavigationDuringRawRefreshKeepsLatestOffset(t *testing.T) {
 	if cmd := item.requestRaw(); cmd == nil {
 		t.Fatal("raw request did not enter the loading state")
 	}
-	item.viewport.SetYOffset(5)
+	item.offset = 5
 	restoreOffset := 9
 	item.restoreYOffset = &restoreOffset
 
-	item.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'g'}})
+	item.press(tea.KeyMsg{Type: tea.KeyHome})
 	item.update(rawRecordLoadedMsg{record: []byte(`{"status":"ready"}`)})
 
-	if item.viewport.YOffset != 0 {
-		t.Fatalf("raw completion restored offset %d after navigation, want latest offset 0", item.viewport.YOffset)
+	if item.offset != 0 {
+		t.Fatalf("raw completion restored offset %d after navigation, want latest offset 0", item.offset)
 	}
 }
 
@@ -162,22 +162,21 @@ func TestOpenItemFallsBackWhenEventDisappears(t *testing.T) {
 func TestItemMouseWheelScrollsAndClicksDoNothing(t *testing.T) {
 	item := newItemView(model.Event{Kind: model.EventThinking, Text: "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine"}, model.AgentCodex, nil, 80, 8, newStyles())
 	m := NewModel(nil, nil)
-	m.screen = screenDetail
 	m.detail = item
 
 	updated, _ := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown})
 	m = updated.(Model)
-	if got := m.detail.(*itemView).viewport.YOffset; got != mouseWheelRows {
-		t.Fatalf("item wheel down offset = %d, want %d", got, mouseWheelRows)
+	if got := m.detail.(*itemView).offset; got != 1 {
+		t.Fatalf("item wheel down offset = %d, want %d", got, 1)
 	}
 	updated, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft, X: 2, Y: 2})
 	m = updated.(Model)
-	if _, ok := m.detail.(*itemView); !ok || m.detail.(*itemView).viewport.YOffset != mouseWheelRows {
-		t.Fatalf("item click detail=%T offset=%d, want unchanged item", m.detail, m.detail.(*itemView).viewport.YOffset)
+	if _, ok := m.detail.(*itemView); !ok || m.detail.(*itemView).offset != 1 {
+		t.Fatalf("item click detail=%T offset=%d, want unchanged item", m.detail, m.detail.(*itemView).offset)
 	}
 	updated, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelUp})
 	m = updated.(Model)
-	if got := m.detail.(*itemView).viewport.YOffset; got != 0 {
+	if got := m.detail.(*itemView).offset; got != 0 {
 		t.Fatalf("item wheel up offset = %d, want 0", got)
 	}
 }
@@ -185,13 +184,12 @@ func TestItemMouseWheelScrollsAndClicksDoNothing(t *testing.T) {
 func TestItemShiftWheelStillScrollsVertically(t *testing.T) {
 	item := newItemView(model.Event{Kind: model.EventThinking, Text: "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine"}, model.AgentCodex, nil, 80, 8, newStyles())
 	m := NewModel(nil, nil)
-	m.screen = screenDetail
 	m.detail = item
 
 	updated, _ := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, Shift: true})
 	m = updated.(Model)
-	if got := m.detail.(*itemView).viewport.YOffset; got != mouseWheelRows {
-		t.Fatalf("shift+wheel item offset = %d, want %d", got, mouseWheelRows)
+	if got := m.detail.(*itemView).offset; got != 1 {
+		t.Fatalf("shift+wheel item offset = %d, want %d", got, 1)
 	}
 }
 
@@ -485,7 +483,7 @@ func TestItemRequestWrapsWithinFortyColumns(t *testing.T) {
 		Priced: true, CostEstimated: true, PricingModel: "gpt-5",
 	}, model.AgentCodex, nil, 40, 18, newStyles())
 
-	view := ansi.Strip(item.view())
+	view := ansi.Strip(item.render(nil))
 	for number, line := range strings.Split(view, "\n") {
 		if width := ansi.StringWidth(line); width > 40 {
 			t.Fatalf("40-column item line %d width = %d: %q", number+1, width, line)
@@ -500,8 +498,8 @@ func TestItemRequestWrapsWithinFortyColumns(t *testing.T) {
 	if !strings.Contains(wrappedBody.String(), "rate  priced as gpt-5 — no published rate for agents-a1") {
 		t.Fatalf("40-column wrapped view lost rate substitution:\n%s", view)
 	}
-	item.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'w'}})
-	unwrapped := ansi.Strip(item.view())
+	item.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'w'}})
+	unwrapped := ansi.Strip(item.render(nil))
 	for number, line := range strings.Split(unwrapped, "\n") {
 		if width := ansi.StringWidth(line); width > 40 {
 			t.Fatalf("40-column unwrapped item line %d width = %d: %q", number+1, width, line)
@@ -571,7 +569,7 @@ func TestItemViewShowsBothTimesAndLoadsRawRecordAsynchronously(t *testing.T) {
 	item := newItemView(event, model.AgentClaude, nil, 80, 18, newStyles())
 	item.setNow(now)
 
-	plain := ansi.Strip(item.view())
+	plain := ansi.Strip(item.render(nil))
 	for _, want := range []string{"relative time  5m", "absolute time  Jan 2 11:55:00"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("item view missing %q before raw load:\n%s", want, plain)
@@ -579,11 +577,11 @@ func TestItemViewShowsBothTimesAndLoadsRawRecordAsynchronously(t *testing.T) {
 	}
 
 	cmd := item.requestRaw()
-	if cmd == nil || !strings.Contains(ansi.Strip(item.view()), "loading raw…") {
-		t.Fatalf("raw request did not start an asynchronous load:\n%s", ansi.Strip(item.view()))
+	if cmd == nil || !strings.Contains(ansi.Strip(item.render(nil)), "loading raw…") {
+		t.Fatalf("raw request did not start an asynchronous load:\n%s", ansi.Strip(item.render(nil)))
 	}
 	item.update(cmd())
-	plain = ansi.Strip(item.view())
+	plain = ansi.Strip(item.render(nil))
 	for _, want := range []string{"Raw", `"type": "user"`, `"message": {`, `"content": "Inspect the route"`} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("item view missing %q after raw load:\n%s", want, plain)
@@ -775,7 +773,6 @@ func TestCurrentItemDiscardsPreviousItemsRawResult(t *testing.T) {
 	itemB.generation = 2
 	cmdB := itemB.requestRaw()
 	m := NewModel(nil, nil)
-	m.screen = screenDetail
 	m.detail = itemB
 
 	updated, _ := m.Update(cmdA())
@@ -810,7 +807,7 @@ func TestFullFidelityCompactionSummaryAcrossParserTimelineAndItem(t *testing.T) 
 	}
 	bounded := string([]rune(summary)[:detailPreviewRuneCap-1]) + "…"
 	detail := newDetailState(session, 80, 12, newStyles())
-	detail.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'E'}})
+	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
 	foundBounded := false
 	for _, timelineLine := range detail.lines {
 		foundBounded = foundBounded || strings.Contains(timelineLine.text, bounded)
@@ -884,7 +881,7 @@ func TestItemRawPanelKeepsEncryptedTokensSourceExact(t *testing.T) {
 	cmd := item.requestRaw()
 	item.update(cmd())
 
-	plain := ansi.Strip(item.view())
+	plain := ansi.Strip(item.render(nil))
 	if string(item.raw) != string(raw) || strings.Contains(plain, "<encrypted 75 chars>") {
 		t.Fatalf("raw panel did not keep the encrypted token source-exact:\n%s", plain)
 	}
@@ -898,7 +895,7 @@ func TestItemRawPanelSanitizesMalformedTerminalText(t *testing.T) {
 	cmd := item.requestRaw()
 	item.update(cmd())
 
-	view := item.view()
+	view := item.render(nil)
 	lines := item.lines
 	if len(lines) < 2 || lines[len(lines)-2].text != "Raw" || lines[len(lines)-1].text != `malformed\x1b[2J\u202erecord` {
 		t.Fatalf("malformed raw did not render as one sanitized line: %#v", lines)
@@ -1075,13 +1072,13 @@ func TestItemViewContentIsPlainTerminalTextAndWidthBounded(t *testing.T) {
 			}
 			return strings.Join(lines, "\n")
 		}(),
-		"view": item.view(),
+		"view": item.render(nil),
 	} {
 		if strings.ContainsAny(value, "\r\t\x1b\a") || strings.ContainsRune(value, '\u202e') {
 			t.Fatalf("item %s retained unsafe terminal data %q", name, value)
 		}
 	}
-	for number, line := range strings.Split(item.view(), "\n") {
+	for number, line := range strings.Split(item.render(nil), "\n") {
 		if width := ansi.StringWidth(line); width > 20 {
 			t.Fatalf("item line %d width = %d, want <= 20: %q", number+1, width, line)
 		}
@@ -1125,49 +1122,21 @@ func TestItemViewScrollsWithStepAndEdgeKeys(t *testing.T) {
 	}
 	item := newItemView(model.Event{Kind: model.EventThinking, Text: strings.Join(lines, "\n")}, model.AgentClaude, nil, 40, 7, newStyles())
 
-	item.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
-	if item.viewport.YOffset != 1 {
-		t.Fatalf("j offset = %d, want 1", item.viewport.YOffset)
+	item.press(tea.KeyMsg{Type: tea.KeyDown})
+	if item.offset != 1 {
+		t.Fatalf("down offset = %d, want 1", item.offset)
 	}
-	item.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}})
-	if item.viewport.YOffset != 0 {
-		t.Fatalf("k offset = %d, want 0", item.viewport.YOffset)
+	item.press(tea.KeyMsg{Type: tea.KeyUp})
+	if item.offset != 0 {
+		t.Fatalf("up offset = %d, want 0", item.offset)
 	}
-	item.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'G'}})
-	if item.viewport.YOffset == 0 || !strings.Contains(ansi.Strip(item.view()), "observation-11") {
-		t.Fatalf("G did not reveal the final item row at offset %d:\n%s", item.viewport.YOffset, ansi.Strip(item.view()))
+	item.press(tea.KeyMsg{Type: tea.KeyEnd})
+	if item.offset == 0 || !strings.Contains(ansi.Strip(item.render(nil)), "observation-11") {
+		t.Fatalf("end did not reveal the final item row at offset %d:\n%s", item.offset, ansi.Strip(item.render(nil)))
 	}
-	item.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'g'}})
-	if item.viewport.YOffset != 0 || !strings.Contains(ansi.Strip(item.view()), "Event") {
-		t.Fatalf("g did not restore the first item section at offset %d:\n%s", item.viewport.YOffset, ansi.Strip(item.view()))
-	}
-}
-
-func TestItemKeyBarFollowsDetailKeyBarRules(t *testing.T) {
-	event := model.Event{Kind: model.EventThinking, Text: "Chart route"}
-	keyBar := func(item *itemView) string {
-		lines := strings.Split(ansi.Strip(item.view()), "\n")
-		return lines[len(lines)-1]
-	}
-
-	item := newItemView(event, model.AgentClaude, nil, 160, 8, newStyles(themes["default"]))
-	if !item.wrap {
-		t.Fatal("fixture item did not start wrapped")
-	}
-	bar := keyBar(item)
-	for _, want := range []string{"w nowrap", "t theme", "? help", "q quit"} {
-		if !strings.Contains(bar, want) {
-			t.Errorf("wrapped item key bar missing %q: %q", want, bar)
-		}
-	}
-	item.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'w'}})
-	if bar := keyBar(item); !strings.Contains(bar, "w wrap") || strings.Contains(bar, "w nowrap") {
-		t.Errorf("unwrapped item key bar = %q, want the w wrap hint", bar)
-	}
-
-	mono := newItemView(event, model.AgentClaude, nil, 160, 8, newStyles(Theme{Name: "mono"}))
-	if bar := keyBar(mono); strings.Contains(bar, "t theme") || !strings.Contains(bar, "? help") {
-		t.Errorf("mono item key bar = %q, want help without the inert theme hint", bar)
+	item.press(tea.KeyMsg{Type: tea.KeyHome})
+	if item.offset != 0 || !strings.Contains(ansi.Strip(item.render(nil)), "Event") {
+		t.Fatalf("home did not restore the first item section at offset %d:\n%s", item.offset, ansi.Strip(item.render(nil)))
 	}
 }
 
@@ -1178,17 +1147,17 @@ func TestItemViewWrapToggleRebuildsFlatPlainRows(t *testing.T) {
 		t.Fatalf("default item state = wrap %t rows %d, want wrapped rows", item.wrap, len(item.rendered))
 	}
 	for index, row := range item.rendered {
-		if strings.Contains(row.text, "\x1b") || ansi.StringWidth(row.text) != item.viewport.Width {
-			t.Fatalf("wrapped row %d = %q width %d, want plain width %d", index, row.text, ansi.StringWidth(row.text), item.viewport.Width)
+		if strings.Contains(row.text, "\x1b") || ansi.StringWidth(row.text) != (item.width-2) {
+			t.Fatalf("wrapped row %d = %q width %d, want plain width %d", index, row.text, ansi.StringWidth(row.text), (item.width - 2))
 		}
 	}
 
-	item.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'w'}})
+	item.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'w'}})
 	if item.wrap || len(item.rendered) != len(item.lines) {
 		t.Fatalf("first wrap toggle state = wrap %t rows %d, want one row per source line (%d)", item.wrap, len(item.rendered), len(item.lines))
 	}
 
-	item.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'w'}})
+	item.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'w'}})
 	if !item.wrap || len(item.rendered) <= 1 {
 		t.Fatalf("second wrap toggle state = wrap %t rows %d, want wrapped rows", item.wrap, len(item.rendered))
 	}
@@ -1207,7 +1176,6 @@ func TestLoadedItemModelUpdateSharesImmutableRawRecord(t *testing.T) {
 	item := newItemView(model.Event{Kind: model.EventSystem}, model.AgentCodex, nil, 80, 12, newStyles())
 	item.raw = []byte(`{"route":"ready"}`)
 	m := NewModel(nil, nil)
-	m.screen = screenDetail
 	m.detail = item
 
 	updated, _ := m.Update(struct{}{})
@@ -1225,22 +1193,22 @@ func TestItemViewLayoutChangesClampScrollOffset(t *testing.T) {
 
 	t.Run("resize", func(t *testing.T) {
 		item := newItemView(model.Event{Kind: model.EventThinking, Text: strings.Join(lines, "\n")}, model.AgentClaude, nil, 80, 7, newStyles())
-		item.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'G'}})
+		item.press(tea.KeyMsg{Type: tea.KeyEnd})
 		item.resize(80, 10)
-		maxOffset := max(0, len(item.rendered)-item.viewport.Height)
-		if item.viewport.YOffset > maxOffset {
-			t.Fatalf("resized item offset = %d, want <= %d", item.viewport.YOffset, maxOffset)
+		maxOffset := max(0, len(item.rendered)-item.page)
+		if item.offset > maxOffset {
+			t.Fatalf("resized item offset = %d, want <= %d", item.offset, maxOffset)
 		}
 	})
 
 	t.Run("disable wrap", func(t *testing.T) {
 		item := newItemView(model.Event{Kind: model.EventThinking, Text: strings.Join(lines[:10], "\n")}, model.AgentClaude, nil, 30, 7, newStyles())
 		item.setWrap(true)
-		item.viewport.SetYOffset(8)
+		item.offset = 8
 		item.setWrap(false)
-		maxOffset := max(0, len(item.rendered)-item.viewport.Height)
-		if item.viewport.YOffset > maxOffset {
-			t.Fatalf("unwrapped item offset = %d, want <= %d", item.viewport.YOffset, maxOffset)
+		maxOffset := max(0, len(item.rendered)-item.page)
+		if item.offset > maxOffset {
+			t.Fatalf("unwrapped item offset = %d, want <= %d", item.offset, maxOffset)
 		}
 	})
 }
@@ -1270,7 +1238,6 @@ func BenchmarkLoadedItemModelUpdate16MiB(b *testing.B) {
 	item := newItemView(model.Event{Kind: model.EventSystem}, model.AgentCodex, nil, 120, 24, newStyles())
 	item.raw = raw
 	m := NewModel(nil, nil)
-	m.screen = screenDetail
 	m.detail = item
 	b.SetBytes(int64(len(raw)))
 	b.ReportAllocs()
@@ -1315,30 +1282,25 @@ func TestEscapePopsItemViewToDetail(t *testing.T) {
 		m = updated.(Model)
 	}
 
-	if m.screen != screenDetail || len(m.detailStack) != 0 || detailStateFromScreen(t, m.detail).session != session {
-		t.Fatalf("escape from item restored screen=%v detail=%T stack=%d, want root detail", m.screen, m.detail, len(m.detailStack))
+	if m.detail == nil || len(m.detailStack) != 0 || detailStateFromScreen(t, m.detail).session != session {
+		t.Fatalf("escape from item restored detail=%T stack=%d, want root detail", m.detail, len(m.detailStack))
 	}
 }
 
-func TestOpenKeysPushNonSubagentItemView(t *testing.T) {
-	for _, open := range []tea.KeyMsg{
-		{Type: tea.KeyEnter},
-		{Type: tea.KeyRunes, Runes: []rune{'l'}},
-	} {
-		t.Run(open.String(), func(t *testing.T) {
-			session := &model.Session{
-				ID: "lunar", Agent: model.AgentClaude,
-				Events: []model.Event{{Kind: model.EventUser, Text: "Chart the route"}},
-			}
-			m := NewModel([]*model.Session{session}, nil)
-			for _, key := range []tea.KeyMsg{{Type: tea.KeyEnter}, open} {
-				updated, _ := m.Update(key)
-				m = updated.(Model)
-			}
+func TestEnterPushesNonSubagentItemView(t *testing.T) {
+	open := tea.KeyMsg{Type: tea.KeyEnter}
 
-			if _, ok := m.detail.(*itemView); !ok || len(m.detailStack) != 1 {
-				t.Fatalf("%q opened screen=%T stack=%d, want item over one parent", open.String(), m.detail, len(m.detailStack))
-			}
-		})
+	session := &model.Session{
+		ID: "lunar", Agent: model.AgentClaude,
+		Events: []model.Event{{Kind: model.EventUser, Text: "Chart the route"}},
+	}
+	m := NewModel([]*model.Session{session}, nil)
+	for _, key := range []tea.KeyMsg{{Type: tea.KeyEnter}, open} {
+		updated, _ := m.Update(key)
+		m = updated.(Model)
+	}
+
+	if _, ok := m.detail.(*itemView); !ok || len(m.detailStack) != 1 {
+		t.Fatalf("%q opened screen=%T stack=%d, want item over one parent", open.String(), m.detail, len(m.detailStack))
 	}
 }

@@ -1,0 +1,12 @@
+╭─ agtlog ─────────────────────────────────────────────────────────────────────╮
+│2 sessions · 2 projects · ~$2.12 total · watching 0 roots · theme:mono        │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Sessions  [Cost] ───────────────────────────────────────────────────────────╮
+│by  agent  [session]  model                                                   │
+│  AGENT    TITLE                    SHARE    COST CACHE R CACHE W INPUT OUTPUT│
+│› claude   Plan route                 60%   $1.28     30k    4000  168k    15k│
+│  codex    Survey the crater          40%  ~$0.84     80k       0   40k   8000│
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+enter open   ←→ view   / filter   a agent   r refresh   ? help   q quit

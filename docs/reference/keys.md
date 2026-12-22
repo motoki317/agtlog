@@ -1,57 +1,56 @@
 # Terminal keys
 
-## `j`, `k`, `↓`, `↑`
+Use the mouse or the arrow keys. Every command in the key bar and in the help (`?`) is a clickable button that runs that command.
 
-Move down or up. In session detail, move by text line. In the item view, scroll.
+## `↑`, `↓`, wheel
 
-## `g`, `G`, `home`, `end`
+Move the focus one row. At the top or bottom edge, the focus stays in place and the rows scroll. In an item, scroll one row.
 
-Go to the first or last line. Use `g` or `G` in the item view. On the Timeline, `G` resumes following new events.
+## `←`, `→`
 
-## `pgup`, `pgdn`
+Switch to the previous or next view, or click a tab or a dimension.
 
-Move a page on the session list or Overview.
+- Top screen: Sessions, then Cost by agent, session, and model.
+- In a session: Timeline, then Cost by model and by own/subagents, then Subagents.
 
-## `enter`, `l`
+## `enter`, click
 
-Open a session from the list with `enter`. In detail, `enter` or `l` opens the selected event or subagent.
+Click a row to focus it. Press `enter` or click the focused row again to open the session, event, or subagent.
 
-## `esc`, `h`
+## `esc`
 
-Go back from detail or an item. In the list filter, `esc` cancels and `enter` accepts.
+Go back from a session or an item, or close the help. In the list filter, `esc` cancels and `enter` accepts.
+
+## `pgup`, `pgdn`, `home`, `end`
+
+Move one page, or go to the first or last row. When the newest row is at least one page away, a `latest` button in the panel border jumps there. On the Timeline, `end` resumes following new events.
+
+## `space`, `e`
+
+`space` folds or unfolds the focused Timeline event, and clicking `▸` or `▾` does the same. `e` expands or collapses all events, including events that arrive later.
 
 ## `/`, `a`
 
-On the list, `/` filters by agent, project, or title. `a` cycles the agent filter.
+On the top screen, `/` filters by agent, project, or title, and `a` cycles the agent filter. Cost views follow both filters.
 
-## `←`, `→`, `space`
+## `s`, `S`
 
-In a table, the arrows select a column. On the Timeline they fold or unfold an event. `space` toggles its fold.
-
-## `E`, `C`
-
-Expand or collapse all Timeline rows, including rows that arrive later.
-
-## `O`, `A`, `N`
-
-Sort by the selected column, age, or title. Repeat to reverse the order, then clear the sort.
-
-## `tab`, `shift+tab`
-
-Switch between Timeline and Overview.
+`s` sorts Sessions or Subagents by the next column, and `S` reverses the sort. Click a column header once to sort, again to reverse, and a third time to clear the sort.
 
 ## `w`, `T`, `t`
 
-Toggle wrapping in detail or item views (`w`), switch between relative and absolute time (`T`), or cycle color themes (`t`, except in mono).
+- `w`: toggle line wrapping in a session or an item.
+- `T`: switch between relative and absolute time on Sessions, Timeline, and Subagents.
+- `t`: cycle color themes (except in mono).
 
 ## `r`
 
-Refresh the session list.
-
-## `?`
-
-Show keys for the current screen. Press `?` or `esc` to close help.
+Refresh the session list (on the top screen).
 
 ## `q`, `ctrl+c`
 
 Quit. While typing a filter, use `ctrl+c`.
+
+## Select and copy text
+
+agtlog receives mouse drags, so hold `shift` while dragging to select text with the terminal. In iTerm2, hold `option` instead.

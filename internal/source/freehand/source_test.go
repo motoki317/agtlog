@@ -331,6 +331,8 @@ func TestFreeHandMetadataFingerprintAndFallbacks(t *testing.T) {
 		t.Fatal("adding session.json did not change the fingerprint")
 	}
 	check("metadata", "First actual prompt", "worktree", time.Unix(1, 0))
+	putFile(t, filepath.Join(root, "metadata", "task.md"), "Survey the relay")
+	check("metadata", "Survey the relay", "worktree", time.Unix(1, 0))
 	putFile(t, meta, `{"id":"metadata-id","title":"Named relay","cwd":"/home/user/project-forge/worktree","project":null,"created":"1970-01-01T09:00:02+0900"}`)
 	if fingerprint() == noTitle {
 		t.Fatal("editing session.json did not change the fingerprint")
@@ -405,5 +407,31 @@ func putFile(t *testing.T, path, contents string) {
 	}
 	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A headless run logs its first prompt only in task.md. A later `freehand -c` logs its own prompt in
+// the journal, which must not become the title.
+func TestFreeHandTitlesHeadlessSessionFromTask(t *testing.T) {
+	root := t.TempDir()
+	path := writeJournal(t, root, "headless", `
+{"kind":"model_call","model":"gpt-6.1-sol","input_tokens":1}
+{"kind":"finish","status":"done"}
+{"kind":"user","text":"Now check the antenna."}
+`)
+	putFile(t, filepath.Join(root, "headless", "task.md"),
+		"<context>\n<environment>\ncwd: /workspace/relay\n</environment>\n</context>\n\nChart the lunar relay.\nReport the route.\n")
+	for _, test := range []struct{ metadata, want string }{
+		{`{}`, "Chart the lunar relay."},
+		{`{"title":"Relay survey"}`, "Relay survey"},
+	} {
+		putFile(t, filepath.Join(root, "headless", "session.json"), test.metadata)
+		session, err := fixtureSource(root).ParseContext(t.Context(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if session.Title != test.want {
+			t.Errorf("title with metadata %s = %q, want %q", test.metadata, session.Title, test.want)
+		}
 	}
 }

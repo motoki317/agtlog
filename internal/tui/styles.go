@@ -8,6 +8,7 @@ import (
 	"github.com/motoki317/agtlog/internal/agents"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/muesli/termenv"
+	"golang.org/x/term"
 )
 
 const (
@@ -155,35 +156,46 @@ func newStyles(selected ...Theme) styles {
 	if err != nil {
 		theme = themes["default"]
 	}
+	return stylesFor(theme, term.IsTerminal(int(os.Stdout.Fd())))
+}
+
+func stylesFor(theme Theme, terminal bool) styles {
+	base := lipgloss.NewStyle()
+	if terminal && lipgloss.ColorProfile() == termenv.Ascii {
+		theme = Theme{Name: "mono"}
+		renderer := lipgloss.NewRenderer(os.Stdout)
+		renderer.SetColorProfile(termenv.ANSI)
+		base = renderer.NewStyle()
+	}
 	result := styles{
 		mono:         theme.Name == "mono",
-		title:        lipgloss.NewStyle().Bold(true),
-		header:       lipgloss.NewStyle().Bold(true),
-		row:          lipgloss.NewStyle(),
-		selected:     lipgloss.NewStyle().Reverse(true),
-		muted:        lipgloss.NewStyle(),
-		estimated:    lipgloss.NewStyle(),
-		emphasis:     lipgloss.NewStyle().Bold(true),
-		warning:      lipgloss.NewStyle().Bold(true),
-		accent:       lipgloss.NewStyle().Bold(true),
-		keyHint:      lipgloss.NewStyle(),
-		diffAdd:      lipgloss.NewStyle(),
-		diffRemove:   lipgloss.NewStyle(),
-		userPrompt:   lipgloss.NewStyle(),
-		systemPrompt: lipgloss.NewStyle(),
+		title:        base.Bold(true),
+		header:       base.Bold(true),
+		row:          base,
+		selected:     base.Reverse(true),
+		muted:        base,
+		estimated:    base,
+		emphasis:     base.Bold(true),
+		warning:      base.Bold(true),
+		accent:       base.Bold(true),
+		keyHint:      base,
+		diffAdd:      base,
+		diffRemove:   base,
+		userPrompt:   base,
+		systemPrompt: base,
 	}
 	if theme.Name != "mono" && lipgloss.ColorProfile() != termenv.Ascii {
 		background := lipgloss.Color(theme.Background)
-		result.border = lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Border)).Background(background)
+		result.border = base.Foreground(lipgloss.Color(theme.Border)).Background(background)
 		result.title = result.title.Foreground(lipgloss.Color(theme.Title)).Background(background)
 		result.header = result.header.Foreground(lipgloss.Color(theme.Header)).Background(background)
 		result.row = result.row.Foreground(lipgloss.Color(theme.Row)).Background(background)
-		result.selected = lipgloss.NewStyle().Foreground(lipgloss.Color(theme.SelectedFg)).Background(lipgloss.Color(theme.SelectedBg))
+		result.selected = base.Foreground(lipgloss.Color(theme.SelectedFg)).Background(lipgloss.Color(theme.SelectedBg))
 		definitions := agents.All()
 		result.agents = make(map[model.AgentKind]lipgloss.Style, len(definitions))
 		for _, definition := range definitions {
 			color := lipgloss.Color(theme.AgentColors[definition.Kind])
-			result.agents[definition.Kind] = lipgloss.NewStyle().Foreground(color).Background(background)
+			result.agents[definition.Kind] = base.Foreground(color).Background(background)
 		}
 		result.warning = result.warning.Foreground(lipgloss.Color(theme.Warning)).Background(background)
 		result.muted = result.muted.Foreground(lipgloss.Color(theme.Muted)).Background(background)

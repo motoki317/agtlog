@@ -12,8 +12,14 @@ as fields.
 
 ## Compatibility
 
-Every JSON document contains `schema_version`. This document defines version 2. Consumers must
+Every JSON document contains `schema_version`. This document defines version 3. Consumers must
 ignore unknown fields and reject a schema version that they do not support.
+
+Version 3 changed these fields from version 2:
+
+- `steps` replaces `turns` in `list.sessions[]` and `show.session`. Use `--sort steps` instead of
+  `--sort turns`.
+- `totals.steps` replaces `totals.turns` in `show`. Both new fields are required. The counts are unchanged.
 
 Version 2 changed these fields from version 1:
 
@@ -140,7 +146,7 @@ canonical-ref order, each with `ref`, `agent`, `project`, `title`, and `updated_
 | `started_at` | timestamp | Start time of this node. |
 | `updated_at` | timestamp | Latest time of this node or any descendant. |
 | `messages` | integer | Messages of this node, without descendants. |
-| `turns` | integer, optional | User messages, agent messages, and tool calls of this node and all descendants, including Workflow children. |
+| `steps` | integer | User messages, agent messages, and tool calls of this node and all descendants, including Workflow children. |
 | `subagents` | integer | Recursive count of agent transcripts. Workflow group nodes do not count. |
 | `has_error` | boolean | `true` when this node logged an API error: a Claude assistant record with an API error, an agy `ERROR_MESSAGE` step, or a FreeHand error (see below). Codex logs never set it. |
 | `tokens` | token totals | Recursive owned token totals. |
@@ -192,7 +198,7 @@ Cost totals have these required fields:
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "command": "list",
   "sessions": [],
   "page": {
@@ -230,7 +236,7 @@ and excludes the rest of that day.
 ### `--sort`, `--order`
 
 `--sort` orders rows by one field: `updated` by `updated_at`, `started` by `started_at`, `tokens`
-by `tokens.total`, `cost` by `cost.usd`, `turns` by `turns`, and `messages` by `messages`. The
+by `tokens.total`, `cost` by `cost.usd`, `steps` by `steps`, and `messages` by `messages`. The
 default is `--sort updated --order desc`. Rows with equal values fall back to agent and then
 session ID, both ascending under either `--order`.
 
@@ -242,8 +248,8 @@ fields. `subagent_refs` holds the canonical refs of its direct children in lexic
 holds one page of its timeline. `page` has the integers `offset`, `limit`, `returned`, `total`, and
 `next_offset`, and the booleans `has_more` and `complete`.
 
-Under `totals.tokens`, `totals.cost`, and the optional `totals.turns`, `self` covers the selected
-node, `descendants` covers all nodes below it, and `total` is their sum. `totals.turns` holds
+Under `totals.tokens`, `totals.cost`, and `totals.steps`, `self` covers the selected
+node, `descendants` covers all nodes below it, and `total` is their sum. `totals.steps` holds
 integers.
 
 Every event contains integer `index`, timestamp `timestamp`, string `kind`, string `text`, string
@@ -317,7 +323,7 @@ not mean an unbounded request. Combining `--no-events` with `--raw` is a usage e
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "command": "show",
   "raw_record": {
     "index": 12,
@@ -341,7 +347,7 @@ before any `--max-text` bound.
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "command": "search",
   "hits": [
     {
@@ -453,7 +459,7 @@ Errors go to stderr as JSON, also with `--format text`:
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "error": {
     "code": "not_found",
     "message": "no session matches the selector"

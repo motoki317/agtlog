@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestSessionTurns(t *testing.T) {
+func TestSessionSteps(t *testing.T) {
 	cases := []struct {
 		name       string
 		session    Session
@@ -25,11 +25,11 @@ func TestSessionTurns(t *testing.T) {
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			if got := test.session.Turns(); got != test.own {
-				t.Errorf("Turns() = %d, want %d", got, test.own)
+			if got := test.session.Steps(); got != test.own {
+				t.Errorf("Steps() = %d, want %d", got, test.own)
 			}
-			if got := test.session.TotalTurns(); got != test.total {
-				t.Errorf("TotalTurns() = %d, want %d", got, test.total)
+			if got := test.session.TotalSteps(); got != test.total {
+				t.Errorf("TotalSteps() = %d, want %d", got, test.total)
 			}
 		})
 	}
@@ -311,7 +311,7 @@ func TestSessionJSONCachesPricingInputsButNotPricedValues(t *testing.T) {
 		DuplicatedUSD:     0.25,
 		DuplicatedUsage:   Usage{InputTokens: 10},
 		DuplicatedCount:   1,
-		DuplicatedByModel: map[string]float64{"claude-fable-5": 0.25},
+		DuplicatedByModel: map[string]Replay{"claude-fable-5": {USD: 0.25, Usage: Usage{InputTokens: 10}}},
 		DuplicatedOwners: []DuplicateOwner{{
 			SessionID: "session-origin",
 			Title:     "Origin",

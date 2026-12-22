@@ -3,7 +3,7 @@
 │claude │ starship │ opus-4.8                                                  │
 │Jan 02 06:02 │ total $0.32 │ own $0.32 │ subagents $0.00                      │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-╭─ [Timeline]  Overview ───────────────────────────────────────────────────────╮
+╭─ [Timeline]  Cost  Subagents (0) ────────────────────────────────────────────╮
 │         you: Inspect the ridge                                               │
 │›        claude: The ridge is clear                                           │
 │                                                                              │
@@ -15,4 +15,4 @@
 │                                                                              │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-←/→ fold   space toggle   E/C all   ↵ inspect   T time   esc back   q quit
+esc back   enter open   space fold   ←→ view   e expand all   w nowrap   ? help

@@ -1,0 +1,15 @@
+╭─ Session · starship ─────────────────────────────────────────────────────────────────────────────────────────────────╮
+│Plan route                                                                                                            │
+│codex │ starship (/workspace/starship) │ gpt-5.6                                                                      │
+│Jan 02 05:44→Jan 02 06:04 │ total ~$0.84                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Timeline  [Cost]  Subagents (0) ────────────────────────────────────────────────────────────────────────────────────╮
+│by  model  [own/subagents]                                                                                            │
+│  ACTIVITY                          SHARE    COST STEPS CACHE R CACHE W INPUT OUTPUT                                  │
+│› own      ████████████████████████  100%  ~$0.84     0     80k       0   40k   8000                                  │
+│  unattributed: gpt-5.6 · ↑80k/0/40k ↓8000 · ~$0.84                                                                   │
+│  Codex's cumulative total did not reconcile with per-request usage for that span, so its usage rows carry no cost.   │
+│                                                                                                                      │
+│                                                                                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+esc back   ←→ view   w nowrap   ? help   q quit

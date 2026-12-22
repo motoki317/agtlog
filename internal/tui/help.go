@@ -1,78 +1,63 @@
 package tui
 
-func (m Model) helpView() string {
-	listMouseHelp := "mouse wheel scroll · click select · click again open"
-	if m.width < 54 {
-		listMouseHelp = "wheel · select · again open"
-	}
-	lines := []string{
-		"j/k ↑/↓ move · / filter",
-		"pgup/pgdn page · home/end/g/G edge",
-		"←/→ column · ⇧" + sortColumnKey + " sort",
-		"⇧" + sortAgeKey + " age · ⇧" + sortTitleKey + " title · a agent · " + timeFormatKey + " time",
-		"enter open · r refresh",
-		listMouseHelp,
-		"? help · q/ctrl-c quit",
-	}
-	if !m.styles.mono {
-		lines[len(lines)-3] += " · t theme"
-	}
-	if m.screen == screenDetail {
-		if _, item := m.detail.(*itemView); item {
-			lines = []string{
-				"j/k scroll · g/G edge",
-				"w wrap · " + timeFormatKey + " time",
-				"esc/h back",
-				"mouse wheel scroll",
-				"? help · q/ctrl-c quit",
-			}
-			if !m.styles.mono {
-				lines[1] += " · t theme"
-			}
+import "cmp"
+
+type helpLine struct{ key, name, label string }
+
+func (m *Model) helpLines() []helpLine {
+	move := []helpLine{{name: "Move"}}
+	commands := []helpLine{{name: "Commands"}}
+	for _, c := range m.commands() {
+		if c.key == "ctrl+c" {
+			continue
+		}
+		line := helpLine{c.key, c.keyName(), cmp.Or(c.help, c.label)}
+		if c.key == "q" {
+			line.name = "q, ctrl+c"
+		}
+		if c.movement() {
+			move = append(move, line)
 		} else {
-			detail, _ := m.detail.(*detailState)
-			if detail != nil && detail.tab == tabOverview {
-				lines = []string{
-					"j/k move/scroll · g/G edge",
-					"pgup/pgdn page",
-					"←/→ column · ⇧" + sortColumnKey + " sort",
-					"⇧" + sortAgeKey + " age · ⇧" + sortTitleKey + " title",
-					"enter/l open",
-					"w wrap",
-					"tab Timeline/Overview · " + timeFormatKey + " time",
-					"esc/h back",
-					"mouse wheel scroll · click select",
-					"? help · q/ctrl-c quit",
-				}
-				if !m.styles.mono {
-					lines[len(lines)-3] += " · t theme"
-				}
-			} else {
-				mouseHelp := "mouse wheel scroll · click select"
-				if m.width < 59 {
-					mouseHelp = "wheel · select"
-				}
-				lines = []string{
-					"j/k scroll · g/G edge",
-					"←/→ fold · space toggle · enter/l open",
-					expandAllKey + " expand all · " + collapseAllKey + " collapse all",
-					"tab tabs · w wrap · " + timeFormatKey + " time",
-					"esc/h back",
-					mouseHelp,
-					"? help · q/ctrl-c quit",
-				}
-				if !m.styles.mono {
-					lines[len(lines)-3] += " · t theme"
-				}
-			}
+			commands = append(commands, line)
 		}
 	}
-	lines = append(lines, "shift+drag terminal copy")
-	innerWidth := max(0, m.width-2)
-	content := make([]panelLine, len(lines))
-	for index := range lines {
-		plain := fitPlain(lines[index], innerWidth, false)
-		content[index] = panelLine{plain: plain, styled: m.styles.keyHint.Render(plain)}
+	lines := append(move, commands...)
+	lines = append(lines, helpLine{name: "Mouse"}, helpLine{name: "wheel", label: "move one row"})
+	if _, item := m.detail.(*itemView); !item {
+		lines = append(lines, helpLine{name: "click", label: "focus row"})
 	}
-	return renderPanel("Help", "? / esc close", content, m.width, m.height, m.styles)
+	if m.canOpen() {
+		lines = append(lines, helpLine{name: "click again", label: openSelection})
+	}
+	if d, ok := m.detail.(*detailState); ok && d.tab == tabTimeline {
+		lines = append(lines, helpLine{name: "fold marker", label: foldEvent})
+	}
+	return append(lines, helpLine{name: "shift+drag", label: "select text"}, helpLine{name: "option+drag", label: "select text in iTerm2"})
+}
+
+func (m *Model) scrollHelp(key string) {
+	m.helpScroll.restore(m.helpScroll.offset, 0, len(m.helpLines()), m.height-2)
+	m.helpScroll.move(key, true)
+}
+
+func (m *Model) helpView(h *hit) string {
+	list := m.helpLines()
+	width := max(0, m.width-2)
+	start := min(m.helpScroll.offset, max(0, len(list)-m.height+2))
+	var lines []panelLine
+	for _, c := range list[start:min(len(list), start+m.height-2)] {
+		style := m.styles.header
+		text := c.name
+		if c.label != "" {
+			text = fitPlain(c.name, 13, false) + c.label
+			style = m.styles.muted
+			if c.key != "" {
+				style = m.styles.keyHint
+				h.bind(1, len(lines)+1, width, c.key, 0)
+			}
+		}
+		plain := fitPlain(text, width, false)
+		lines = append(lines, panelLine{plain: plain, styled: style.Render(plain)})
+	}
+	return renderPanel("Help · click a command to run it", "esc close", lines, m.width, m.height, m.styles)
 }

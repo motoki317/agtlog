@@ -2,6 +2,7 @@ package model
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"time"
 )
@@ -52,6 +53,14 @@ func (u Usage) Add(other Usage) Usage {
 	}
 }
 
+func (u Usage) WithUncachedInput() Usage {
+	if u.InputIncludesCacheRead {
+		u.InputTokens = max(0, u.InputTokens-u.CacheReadTokens)
+		u.InputIncludesCacheRead = false
+	}
+	return u
+}
+
 func (u Usage) CacheWriteTokens() int64 {
 	return saturatingAdd(u.CacheCreation5mTokens, u.CacheCreation1hTokens)
 }
@@ -83,11 +92,7 @@ func (u Usage) PromptTokens() int64 {
 // writes, and output. Cache reads re-send earlier context, so FlowTokens
 // excludes them. PromptTokens counts the whole context instead.
 func (u Usage) FlowTokens() int64 {
-	input := u.InputTokens
-	if u.InputIncludesCacheRead {
-		input = max(0, input-u.CacheReadTokens)
-	}
-	flow := saturatingAdd(input, u.OutputTokens)
+	flow := saturatingAdd(u.WithUncachedInput().InputTokens, u.OutputTokens)
 	flow = saturatingAdd(flow, u.CacheCreation5mTokens)
 	flow = saturatingAdd(flow, u.CacheCreation1hTokens)
 	return flow
@@ -312,7 +317,7 @@ type Session struct {
 	DuplicatedUSD       float64                  `json:"-"`
 	DuplicatedUsage     Usage                    `json:"-"`
 	DuplicatedCount     int                      `json:"-"`
-	DuplicatedByModel   map[string]float64       `json:"-"`
+	DuplicatedByModel   map[string]Replay        `json:"-"`
 	DuplicatedOwners    []DuplicateOwner         `json:"-"`
 	Events              []Event
 	Group               bool
@@ -350,14 +355,14 @@ func (s *Session) ObserveTimestamp(stamp time.Time) {
 	}
 }
 
-func (s Session) Turns() int {
+func (s Session) Steps() int {
 	return s.Messages + s.ToolCalls
 }
 
-func (s Session) TotalTurns() int {
-	total := s.Turns()
+func (s Session) TotalSteps() int {
+	total := s.Steps()
 	for _, subagent := range s.Subagents {
-		total += subagent.TotalTurns()
+		total += subagent.TotalSteps()
 	}
 	return total
 }
@@ -392,13 +397,17 @@ func (s Session) OwnedUsage() Usage {
 func (s Session) OwnedSelfUsage() Usage {
 	var total Usage
 	for _, usage := range s.Usage {
-		total = total.Add(usage)
+		total = total.Add(usage.WithUncachedInput())
 	}
-	total.InputTokens -= s.DuplicatedUsage.InputTokens
-	total.OutputTokens -= s.DuplicatedUsage.OutputTokens
-	total.CacheCreation5mTokens -= s.DuplicatedUsage.CacheCreation5mTokens
-	total.CacheCreation1hTokens -= s.DuplicatedUsage.CacheCreation1hTokens
-	total.CacheReadTokens -= s.DuplicatedUsage.CacheReadTokens
+	return total.minus(s.DuplicatedUsage.WithUncachedInput())
+}
+
+func (total Usage) minus(other Usage) Usage {
+	total.InputTokens -= other.InputTokens
+	total.OutputTokens -= other.OutputTokens
+	total.CacheCreation5mTokens -= other.CacheCreation5mTokens
+	total.CacheCreation1hTokens -= other.CacheCreation1hTokens
+	total.CacheReadTokens -= other.CacheReadTokens
 	return total
 }
 
@@ -432,32 +441,26 @@ func (s Session) OwnedDescendantCost() Cost {
 // never shares a backing array with a session.
 func addSubagentCosts(base Cost, subagents []*Session, subtotalOf func(*Session) Cost) Cost {
 	total := base.clone()
-	estimated := make(map[EstimatedRate]bool, len(total.EstimatedRates))
-	for _, rate := range total.EstimatedRates {
-		estimated[rate] = true
-	}
-	seen := make(map[string]bool, len(total.MissingPricingModels))
-	for _, name := range total.MissingPricingModels {
-		seen[name] = true
-	}
 	for _, subagent := range subagents {
-		subtotal := subtotalOf(subagent)
-		total.USD += subtotal.USD
-		total.Estimated = total.Estimated || subtotal.Estimated
-		for _, rate := range subtotal.EstimatedRates {
-			if !estimated[rate] {
-				total.EstimatedRates = append(total.EstimatedRates, rate)
-				estimated[rate] = true
-			}
-		}
-		for _, name := range subtotal.MissingPricingModels {
-			if !seen[name] {
-				total.MissingPricingModels = append(total.MissingPricingModels, name)
-				seen[name] = true
-			}
-		}
+		total.Add(subtotalOf(subagent))
 	}
 	return total
+}
+
+func (c *Cost) Add(other Cost) {
+	c.USD += other.USD
+	c.Estimated = c.Estimated || other.Estimated
+	c.EstimatedRates = appendUnique(c.EstimatedRates, other.EstimatedRates)
+	c.MissingPricingModels = appendUnique(c.MissingPricingModels, other.MissingPricingModels)
+}
+
+func appendUnique[T comparable](dst, src []T) []T {
+	for _, value := range src {
+		if !slices.Contains(dst, value) {
+			dst = append(dst, value)
+		}
+	}
+	return dst
 }
 
 func (c Cost) clone() Cost {

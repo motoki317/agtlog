@@ -1,7 +1,7 @@
 ---
 date: "2026-10-01"
 author: "@motoki317"
-status: "accepted"
+status: "superseded"
 ---
 
 # Context
@@ -24,13 +24,17 @@ viewport, so reaching it can take a scroll.
 
 We originally limited selection to subagent rows and selected the first subagent on entry.
 A session without subagents had no selection, and `j`/`k` scrolled its viewport.
-[Detail line cursor](./20261002-detail-line-cursor.md) replaces the subagent-only selection rule.
+[Detail line cursor](./_20261002-detail-line-cursor.md) replaces the subagent-only selection rule.
 It retains first-subagent entry and viewport scrolling without subagents. Column focus and sorting from
 [Table sorting](./20260722-table-sorting.md) act only on the Subagents table.
 
 The Subagents table replaces the cost tree. To inspect a nested subagent's own and delegated cost,
 readers open its Overview. Replay attribution and unattributed Codex usage stay below Activity when
 they apply.
+
+[Cost views](./20261222-cost-views.md) supersedes this record. It moves the model blocks and the
+own/subagents comparison to a Cost tab and gives the Subagents table its own tab, so that no block
+pushes another off the screen.
 
 # Alternatives
 

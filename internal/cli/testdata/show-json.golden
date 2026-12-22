@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "command": "show",
   "session": {
     "ref": "claude:session-claude",
@@ -14,7 +14,7 @@
     "started_at": "2026-08-05T07:41:12+09:00",
     "updated_at": "2026-08-05T09:12:04+09:00",
     "messages": 1,
-    "turns": 4,
+    "steps": 4,
     "subagents": 1,
     "has_error": false,
     "tokens": {
@@ -38,7 +38,7 @@
     "claude:session-claude#scout"
   ],
   "totals": {
-    "turns": {
+    "steps": {
       "self": 2,
       "descendants": 2,
       "total": 4

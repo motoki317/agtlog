@@ -65,9 +65,7 @@ We rejected a title rule that drops the prefix that all siblings share. In the m
 20 of 32 titles stayed identical, because the agents of one phase also share a section header.
 
 We made the run legible in the Subagents tab, where it is one row, and added no filter to the
-detail timeline, where the workflow row was event 1,627 of 5,163 in the measured session. The
-[Overview tab](./20261001-overview-tab.md) later replaced the Subagents tab and keeps the subagent
-table.
+detail timeline, where the workflow row was event 1,627 of 5,163 in the measured session.
 
 # Notes
 
