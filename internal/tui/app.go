@@ -147,7 +147,6 @@ func (m *Model) readDiscoveryProgress() {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// Update has a value receiver, but detail screens are pointers. Clone the
 	// active screen before any change so that the caller's Model stays intact.
-	// A wheel event moves only the viewport, so a shallow copy is enough.
 	if mouse, ok := msg.(tea.MouseMsg); ok {
 		if m.helpOpen || (!isMouseWheel(mouse) && !isLeftMouseRelease(mouse)) {
 			return m, nil
@@ -155,12 +154,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if _, item := m.detail.(*itemView); item && isLeftMouseRelease(mouse) {
 			return m, nil
 		}
-		if m.detail != nil && isMouseWheel(mouse) {
-			m.detail = cloneDetailScreenForScroll(m.detail)
-		} else if m.detail != nil {
-			m.detail = cloneDetailScreen(m.detail)
-		}
-	} else if m.detail != nil {
+	}
+	if m.detail != nil {
 		m.detail = cloneDetailScreen(m.detail)
 	}
 	if _, ok := msg.(ageTickMsg); ok {
@@ -345,11 +340,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if keyMsg, ok := msg.(tea.KeyMsg); ok && key.Matches(keyMsg, m.keys.Collapse, m.keys.Expand) {
 			if detail, ok := m.detail.(*detailState); ok && detail.tab == tabTimeline {
-				if key.Matches(keyMsg, m.keys.Collapse) {
-					detail.collapseFocused()
-				} else {
-					detail.expandFocused()
-				}
+				detail.setFocusedExpanded(key.Matches(keyMsg, m.keys.Expand))
 				return m, nil
 			}
 		}
@@ -692,19 +683,6 @@ func cloneDetailScreen(screen detailScreen) detailScreen {
 	}
 }
 
-func cloneDetailScreenForScroll(screen detailScreen) detailScreen {
-	switch screen := screen.(type) {
-	case *detailState:
-		copy := *screen
-		return &copy
-	case *itemView:
-		copy := *screen
-		return &copy
-	default:
-		return screen
-	}
-}
-
 func (m *Model) replaceDetailTree(root *model.Session, reloadChildren bool) tea.Cmd {
 	screens := append(append([]detailScreen(nil), m.detailStack...), m.detail)
 	sessions := make(map[string]*model.Session)
@@ -862,9 +840,8 @@ func (d *detailState) restoreView(restore detailRestoreState, width, height int)
 		}
 		for index, item := range d.focusables {
 			if item.key == restore.focusKey {
-				oldLine := d.selectedLine
 				d.focus = index
-				d.updateSelection(oldLine, d.focusedLine(restore.lineOffset))
+				d.updateSelection(d.focusedLine(restore.lineOffset))
 				break
 			}
 		}

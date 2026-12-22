@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -229,19 +230,7 @@ func (d *detailState) isExpanded(key string) bool {
 	return d.defaultExpanded
 }
 
-func (d *detailState) clone() *detailState {
-	copy := *d
-	copy.expanded = make(map[string]bool, len(d.expanded))
-	for key, expanded := range d.expanded {
-		copy.expanded[key] = expanded
-	}
-	copy.focusables = append([]detailFocus(nil), d.focusables...)
-	copy.crumbs = append([]string(nil), d.crumbs...)
-	copy.lines = append([]detailLine(nil), d.lines...)
-	copy.rendered = append([]renderedRow(nil), d.rendered...)
-	copy.renderedStarts = append([]int(nil), d.renderedStarts...)
-	return &copy
-}
+func (d detailState) clone() *detailState { return &d }
 
 func (d *detailState) scrollWheel(button tea.MouseButton) {
 	scrollViewport(&d.viewport, button)
@@ -367,7 +356,7 @@ func (d *detailState) update(msg tea.Msg) tea.Cmd {
 		d.gotoBottom()
 	case " ":
 		if d.tab == tabTimeline {
-			d.toggleFocused()
+			d.setFocusedExpanded(!d.isExpanded(d.focusKey()))
 		}
 	case expandAllKey:
 		if d.tab == tabTimeline {
@@ -438,7 +427,7 @@ func (d *detailState) anchorBottom() {
 	d.snapTopToLineStart()
 	// A wrapped line above the tail can otherwise push the final cursor off screen.
 	if d.selectedLine >= 0 && d.selectedLine == len(d.lines)-1 {
-		d.updateSelection(-1, d.selectedLine)
+		d.updateSelection(d.selectedLine)
 	}
 }
 
@@ -466,9 +455,8 @@ func (d *detailState) moveFocus(direction int) {
 // pointer rewrites the rows that the reader aimed at, and the keyboard already
 // folds.
 func (d *detailState) selectRow(index int) {
-	oldLine := d.selectedLine
 	d.focus = max(0, d.focusForLine(index))
-	d.updateSelection(oldLine, index)
+	d.updateSelection(index)
 }
 
 func (d *detailState) focusForLine(line int) int {
@@ -500,27 +488,16 @@ func (d *detailState) selectedExpandable() bool {
 	return len(d.focusables) > 0 && d.focusables[d.focus].expandable
 }
 
-func (d *detailState) collapseFocused() {
+func (d *detailState) setFocusedExpanded(expanded bool) {
 	if !d.selectedExpandable() {
 		return
 	}
 	item := d.focusables[d.focus]
-	if !d.isExpanded(item.key) {
+	if d.isExpanded(item.key) == expanded {
 		return
 	}
-	d.expanded[item.key] = false
-	d.rebuildKeeping(item.key)
-}
-
-func (d *detailState) expandFocused() {
-	if !d.selectedExpandable() {
-		return
-	}
-	item := d.focusables[d.focus]
-	if d.isExpanded(item.key) {
-		return
-	}
-	d.expanded[item.key] = true
+	d.expanded = maps.Clone(d.expanded)
+	d.expanded[item.key] = expanded
 	d.rebuildKeeping(item.key)
 }
 
@@ -529,9 +506,8 @@ func (d *detailState) rebuildKeeping(key string) {
 	d.rebuild()
 	for index, item := range d.focusables {
 		if item.key == key {
-			oldLine := d.selectedLine
 			d.focus = index
-			d.updateSelection(oldLine, d.focusedLine(offset))
+			d.updateSelection(d.focusedLine(offset))
 			return
 		}
 	}
@@ -558,15 +534,6 @@ func (d *detailState) focusKey() string {
 		return d.focusables[d.focus].key
 	}
 	return ""
-}
-
-func (d *detailState) toggleFocused() {
-	if !d.selectedExpandable() {
-		return
-	}
-	key := d.focusKey()
-	d.expanded[key] = !d.isExpanded(key)
-	d.rebuildKeeping(key)
 }
 
 func (d *detailState) rebuild() {
@@ -598,7 +565,7 @@ func (d *detailState) rebuild() {
 		lines = []detailLine{{text: "Loading timeline…", role: detailSecondary}}
 	}
 	d.lines = lines
-	d.focusables = d.focusables[:0]
+	d.focusables = make([]detailFocus, 0, len(d.focusables))
 	for index, line := range lines {
 		if line.key != "" {
 			d.focusables = append(d.focusables, detailFocus{key: line.key, line: index, expandable: line.expandable, subagent: line.subagent, subagentSession: line.subagentSession, event: line.event})
@@ -632,10 +599,8 @@ func (d *detailState) rebuild() {
 	d.rebuildRendered()
 }
 
-func (d *detailState) updateSelection(oldLine, newLine int) {
-	d.updateSelectionMarker(oldLine, false)
+func (d *detailState) updateSelection(newLine int) {
 	d.selectedLine = newLine
-	d.updateSelectionMarker(newLine, true)
 	first := d.firstRenderedRow(newLine)
 	if first < 0 {
 		return
@@ -651,27 +616,9 @@ func (d *detailState) updateSelection(oldLine, newLine int) {
 	}
 }
 
-func (d *detailState) updateSelectionMarker(detailIndex int, selected bool) {
-	rowIndex := d.firstRenderedRow(detailIndex)
-	if rowIndex < 0 {
-		return
-	}
-	text := d.rendered[rowIndex].text
-	if strings.HasPrefix(text, "› ") {
-		text = strings.TrimPrefix(text, "› ")
-	} else {
-		text = strings.TrimPrefix(text, "  ")
-	}
-	prefix := "  "
-	if selected {
-		prefix = "› "
-	}
-	d.rendered[rowIndex].text = prefix + text
-}
-
 func (d *detailState) rebuildRendered() {
-	d.rendered = d.rendered[:0]
-	d.renderedStarts = d.renderedStarts[:0]
+	d.rendered = make([]renderedRow, 0, len(d.lines))
+	d.renderedStarts = make([]int, 0, len(d.lines))
 	content := make([]string, 0, len(d.lines))
 	for detailIndex, line := range d.lines {
 		d.renderedStarts = append(d.renderedStarts, len(d.rendered))
@@ -690,11 +637,7 @@ func (d *detailState) rebuildRendered() {
 		}
 		for rowIndex, row := range rows {
 			first := rowIndex == 0
-			marker := "  "
-			if first && detailIndex == d.selectedLine {
-				marker = "› "
-			}
-			plain := fitPlain(marker, markerWidth, false) + d.timelineGutter(line.event.Timestamp, first, gutterWidth) + fitPlain(row, bodyWidth, false)
+			plain := strings.Repeat(" ", markerWidth) + d.timelineGutter(line.event.Timestamp, first, gutterWidth) + fitPlain(row, bodyWidth, false)
 			d.rendered = append(d.rendered, renderedRow{detailIndex: detailIndex, text: plain, first: first})
 			content = append(content, plain)
 		}
@@ -703,7 +646,7 @@ func (d *detailState) rebuildRendered() {
 	// SetContent clamps only an offset past the last row. Shrunk content otherwise
 	// leaves blank rows below the bottom.
 	d.viewport.SetYOffset(d.viewport.YOffset)
-	d.updateSelection(-1, d.selectedLine)
+	d.updateSelection(d.selectedLine)
 }
 
 func wordWrapRows(value string, width int) []string {
@@ -827,6 +770,15 @@ func (d *detailState) rowCounter() (current, total int) {
 	return min(len(d.rendered), d.viewport.YOffset+1), len(d.rendered)
 }
 
+func (d *detailState) viewRow(row renderedRow) panelLine {
+	selected := row.detailIndex == d.selectedLine
+	plain := row.text
+	if selected && row.first {
+		plain = "›" + plain[1:]
+	}
+	return panelLine{plain: plain, styled: d.styleLine(plain, d.lines[row.detailIndex], selected, row.first)}
+}
+
 func (d *detailState) view() string {
 	layout := newDetailLayout(d.height)
 	if layout.compact {
@@ -834,26 +786,13 @@ func (d *detailState) view() string {
 	}
 	header := d.header()
 	timelineHeight := layout.timelineHeight
-	visiblePlain := make([]string, 0, d.viewport.Height)
-	for rowIndex := d.viewport.YOffset; rowIndex < len(d.rendered) && len(visiblePlain) < d.viewport.Height; rowIndex++ {
-		visiblePlain = append(visiblePlain, d.rendered[rowIndex].text)
-	}
-	visible := make([]panelLine, len(visiblePlain))
-	for index, plain := range visiblePlain {
-		rowIndex := d.viewport.YOffset + index
-		if rowIndex >= len(d.rendered) {
-			visible[index] = panelLine{plain: plain, styled: d.styles.row.Render(plain)}
-			continue
-		}
-		detailIndex := d.rendered[rowIndex].detailIndex
-		visible[index] = panelLine{plain: plain, styled: d.styleLine(plain, d.lines[detailIndex], detailIndex == d.selectedLine, d.rendered[rowIndex].first)}
+	visible := make([]panelLine, 0, layout.contentHeight)
+	for rowIndex := d.viewport.YOffset; rowIndex < len(d.rendered) && len(visible) < layout.contentHeight; rowIndex++ {
+		visible = append(visible, d.viewRow(d.rendered[rowIndex]))
 	}
 	for len(visible) < layout.contentHeight {
 		plain := strings.Repeat(" ", d.viewport.Width)
 		visible = append(visible, panelLine{plain: plain, styled: d.styles.row.Render(plain)})
-	}
-	if len(visible) > layout.contentHeight {
-		visible = visible[:layout.contentHeight]
 	}
 	hint := ""
 	if len(d.rendered) > d.viewport.Height {
@@ -877,9 +816,7 @@ func (d *detailState) compactView(layout detailLayout) string {
 		content = append(content, headerLines[index])
 	}
 	for rowIndex := d.viewport.YOffset; len(content) < capacity && rowIndex < len(d.rendered); rowIndex++ {
-		row := d.rendered[rowIndex]
-		plain := fitPlain(row.text, max(0, d.width-2), false)
-		content = append(content, panelLine{plain: plain, styled: d.styleLine(plain, d.lines[row.detailIndex], row.detailIndex == d.selectedLine, row.first)})
+		content = append(content, d.viewRow(d.rendered[rowIndex]))
 	}
 	for len(content) < capacity {
 		plain := strings.Repeat(" ", max(0, d.width-2))

@@ -275,7 +275,7 @@ func TestRightExpandsFocusedTimelineRow(t *testing.T) {
 		if item.expandable {
 			detail.focus = index
 			detail.selectedLine = item.line
-			detail.collapseFocused()
+			detail.setFocusedExpanded(false)
 			break
 		}
 	}
@@ -4283,6 +4283,11 @@ func TestMouseHotPathAvoidsCloningRenderedTimeline(t *testing.T) {
 	if after == before || &after.rendered[0] != &before.rendered[0] || after.viewport.YOffset != mouseWheelRows {
 		t.Fatalf("wheel clone detail=%t rows shared=%t offset=%d", after != before, &after.rendered[0] == &before.rendered[0], after.viewport.YOffset)
 	}
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyHome})
+	moved := detailStateFromScreen(t, updated.(Model).detail)
+	if moved.selectedLine != 0 || after.selectedLine == 0 || &moved.rendered[0] != &after.rendered[0] {
+		t.Fatal("home must move only the new cursor and share the rendered timeline")
+	}
 }
 
 func TestDetailMouseClickSelectsRow(t *testing.T) {
@@ -4711,7 +4716,7 @@ func TestTimelineGutterShowsRelativeEventTime(t *testing.T) {
 	detail.now = now
 	detail.rebuild()
 
-	line := strings.TrimRight(detail.rendered[0].text, " ")
+	line := strings.TrimRight(detail.viewRow(detail.rendered[0]).plain, " ")
 	if !strings.HasPrefix(line, "›   5m ") {
 		t.Fatalf("relative timeline row = %q, want fixed right-aligned 5m gutter", line)
 	}
@@ -5451,7 +5456,7 @@ func TestDetailNavigationSupportsVimEdges(t *testing.T) {
 	if want := detail.focusables[detail.focus].line; detail.selectedLine != want || detail.viewport.YOffset == 0 || want < detail.viewport.YOffset || want >= detail.viewport.YOffset+detail.viewport.Height {
 		t.Fatalf("G selection line=%d offset=%d height=%d, want visible line %d below top", detail.selectedLine, detail.viewport.YOffset, detail.viewport.Height, want)
 	}
-	if view := ansi.Strip(detail.view()); !strings.Contains(view, strings.TrimRight(detail.rendered[detail.firstRenderedRow(detail.selectedLine)].text, " ")) {
+	if view := ansi.Strip(detail.view()); !strings.Contains(view, strings.TrimRight("› "+detail.rendered[detail.firstRenderedRow(detail.selectedLine)].text[2:], " ")) {
 		t.Fatalf("G did not keep the last focusable visible:\n%s", view)
 	}
 	detail.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'g'}})
@@ -5461,7 +5466,7 @@ func TestDetailNavigationSupportsVimEdges(t *testing.T) {
 	if want := detail.focusables[detail.focus].line; detail.selectedLine != want || detail.viewport.YOffset != 0 {
 		t.Fatalf("g selection line=%d offset=%d, want line %d at top", detail.selectedLine, detail.viewport.YOffset, want)
 	}
-	if view := ansi.Strip(detail.view()); !strings.Contains(view, strings.TrimRight(detail.rendered[detail.firstRenderedRow(detail.selectedLine)].text, " ")) {
+	if view := ansi.Strip(detail.view()); !strings.Contains(view, strings.TrimRight("› "+detail.rendered[detail.firstRenderedRow(detail.selectedLine)].text[2:], " ")) {
 		t.Fatalf("g did not keep the first focusable visible:\n%s", view)
 	}
 }

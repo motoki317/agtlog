@@ -58,13 +58,7 @@ func newItemViewWithState(event model.Event, agent model.AgentKind, crumbs []str
 	return item
 }
 
-func (i *itemView) clone() *itemView {
-	copy := *i
-	copy.crumbs = append([]string(nil), i.crumbs...)
-	copy.lines = append([]detailLine(nil), i.lines...)
-	copy.rendered = append([]renderedRow(nil), i.rendered...)
-	return &copy
-}
+func (i itemView) clone() *itemView { return &i }
 
 func (i *itemView) resize(width, height int) {
 	i.width, i.height = max(1, width), max(3, height)
@@ -156,7 +150,7 @@ func (i *itemView) requestRaw() tea.Cmd {
 }
 
 func (i *itemView) rebuild() {
-	i.rendered = i.rendered[:0]
+	i.rendered = make([]renderedRow, 0, len(i.lines))
 	content := make([]string, 0, len(i.lines))
 	for detailIndex, line := range i.lines {
 		plain := line.text
@@ -234,7 +228,7 @@ func (i *itemView) styleLine(plain string, line detailLine) string {
 func (i *itemView) rebuildLines() {
 	metadata := itemMetadataLines(i.event, i.now, i.agent)
 	content := itemEventLines(i.event, i.agent)
-	i.lines = i.lines[:0]
+	i.lines = nil
 	i.lines = appendItemLinesSection(i.lines, "Event", metadata, i.agent)
 	i.lines = appendItemLinesSection(i.lines, "Request", itemRequestLines(i.event, i.agent), i.agent)
 	if i.event.Kind == model.EventToolCall {
