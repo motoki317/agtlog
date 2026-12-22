@@ -15,4 +15,4 @@
 │                                                                              │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-←/→ fold   space toggle   E/C all   ↵ inspect   T time   esc back   q quit
+esc back   ? help   enter open   space toggle   e expand all   w nowrap

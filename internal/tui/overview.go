@@ -76,32 +76,41 @@ func activityLines(session *model.Session, width int) []detailLine {
 }
 
 func (d *detailState) overviewLines() []detailLine {
-	width := max(0, d.viewport.Width-2)
-	lines := activityLines(d.session, width)
-	lines = append(lines, overviewAttributionLines(d.session)...)
-	lines = append(lines, overviewLine("", detailRow), overviewLine("Own model costs", detailHeader))
+	width := max(0, d.width-4)
+	var lines []detailLine
+	add := func(block string, rows ...detailLine) {
+		for i, line := range rows {
+			line.key = fmt.Sprintf("%s:%d", block, i)
+			lines = append(lines, line)
+		}
+	}
+	add("activity", activityLines(d.session, width)...)
+	add("attribution", overviewAttributionLines(d.session)...)
+	add("models", overviewLine("", detailRow), overviewLine("Own model costs", detailHeader))
 	models := ownModelCosts(d.session)
 	if len(models) == 0 {
-		lines = append(lines, overviewLine("No own model usage.", detailSecondary))
+		add("empty", overviewLine("No own model usage.", detailSecondary))
 	}
 	estimated := false
 	for _, item := range models {
 		estimated = estimated || item.estimated
-		lines = append(lines, overviewLine(item.title, detailRow))
+		rows := []detailLine{overviewLine(item.title, detailRow)}
 		for _, line := range item.lines {
-			lines = append(lines, overviewLine(line, detailRow))
+			rows = append(rows, overviewLine(line, detailRow))
 		}
+		add("model:"+item.title, rows...)
 	}
 	if estimated {
-		lines = append(lines, overviewLine("~ means the applied rate is not the logged model's own published rate.", detailSecondary))
+		add("estimate", overviewLine("~ means the applied rate is not the logged model's own published rate.", detailSecondary))
 	}
-	lines = append(lines, overviewLine("", detailRow), overviewLine(fmt.Sprintf("Subagents (%d)", d.subagentTotal), detailHeader))
+	add("subagents", overviewLine("", detailRow), overviewLine(fmt.Sprintf("Subagents (%d)", d.subagentTotal), detailHeader))
+
 	d.subagents = flattenSubagents(d.session, d.subagentSort)
 	if len(d.subagents) == 0 {
-		return append(lines, overviewLine("No subagents", detailSecondary))
+		add("none", overviewLine("No subagents", detailSecondary))
+		return lines
 	}
 	columns := subagentColumns(width, d.absoluteTime)
-	lines = append(lines, detailLine{text: tableHeader(columns, d.subagentSort, d.subagentColumnFocus, d.styles).plain, nowrap: true, role: detailHeader, subagentHeader: true})
 	for _, item := range d.subagents {
 		session := item.s
 		totalCost := session.TotalCost()
@@ -342,14 +351,6 @@ func sessionFlowUsage(session *model.Session) model.Usage {
 	return total
 }
 
-func (d *detailState) sortSubagents(kind listColumnKind) {
-	if columnVisible(kind, d.visibleSubagentColumns()) {
-		d.subagentColumnFocus = kind
-	}
-	d.subagentSort = d.subagentSort.press(kind)
-	d.rebuild()
-}
-
 func subagentColumns(width int, absoluteTime bool) []listColumn {
 	return tableColumns(width, absoluteTime, subagentColumnOrder, []columnLimit{
 		{columnAge, 0}, {columnSteps, 0}, {columnTitle, 4}, {columnModel, 9}, {columnModel, 0},
@@ -367,7 +368,7 @@ var subagentColumnOrder = []listColumnKind{
 }
 
 func (d *detailState) visibleSubagentColumns() []listColumn {
-	return subagentColumns(max(0, d.viewport.Width-2), d.absoluteTime)
+	return subagentColumns(max(0, d.width-4), d.absoluteTime)
 }
 
 func subagentRow(item flattenedSubagent, now time.Time, columns []listColumn, label modelLabel, steps int, cost string) string {

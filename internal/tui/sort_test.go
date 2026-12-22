@@ -139,3 +139,12 @@ func TestSortSessionsKeepsIdentityTiesDeterministicInBothDirections(t *testing.T
 		}
 	}
 }
+
+func columnVisible(kind listColumnKind, columns []listColumn) bool {
+	for _, c := range columns {
+		if c.kind == kind {
+			return true
+		}
+	}
+	return false
+}

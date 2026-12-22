@@ -1,54 +1,45 @@
 package tui
 
 import (
-	"fmt"
 	"maps"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/viewport"
-	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/motoki317/agtlog/internal/model"
 )
 
-// Row actions index focusables, so focus stays valid above Overview's table.
-// Only selectedLine determines whether a subagent row is selected.
 type detailState struct {
-	session             *model.Session
-	crumbs              []string
-	viewport            viewport.Model
-	expanded            map[string]bool
-	tabFocusKeys        [2]string
-	defaultExpanded     bool
-	focus               int
-	focusables          []detailFocus
-	width               int
-	height              int
-	now                 time.Time
-	absoluteTime        bool
-	loadStatus          detailLoadStatus
-	loadGeneration      uint64
-	loadRestore         *detailRestoreState
-	previousTimeline    *model.Session
-	err                 error
-	styles              styles
-	wrap                bool
-	tab                 detailTab
-	subagentTotal       int
-	subagentSort        sortState
-	subagentColumnFocus listColumnKind
-	subagents           []flattenedSubagent
-	lines               []detailLine
-	rendered            []renderedRow
-	renderedStarts      []int
-	selectedLine        int
+	session *model.Session
+	crumbs  []string
+	scroll
+	saved            [len(detailViews)]anchor
+	expanded         map[string]bool
+	defaultExpanded  bool
+	width            int
+	height           int
+	now              time.Time
+	absoluteTime     bool
+	loadStatus       detailLoadStatus
+	loadGeneration   uint64
+	loadRestore      *detailRestoreState
+	previousTimeline *model.Session
+	err              error
+	styles           styles
+	wrap             bool
+	tab              int
+	subagentTotal    int
+	subagentSort     sortState
+	subagents        []flattenedSubagent
+	lines            []detailLine
+	rendered         []renderedRow
 }
 
 type renderedRow struct {
 	detailIndex int
+	owner       int
 	text        string
 	first       bool
 }
@@ -56,8 +47,6 @@ type renderedRow struct {
 type detailLayout struct {
 	headerHeight        int
 	timelineHeight      int
-	keyBarHeight        int
-	contentY            int
 	contentHeight       int
 	compact             bool
 	compactPanelHeight  int
@@ -67,50 +56,20 @@ type detailLayout struct {
 func newDetailLayout(height int) detailLayout {
 	height = max(3, height)
 	if height < 9 {
-		keyBarHeight := 1
-		if height == 3 {
-			keyBarHeight = 0
-		}
-		panelHeight := height - keyBarHeight
+		panelHeight := panelHeight(height)
 		capacity := max(0, panelHeight-2)
-		headerHeight := min(3, capacity)
+		headerHeight := min(3, capacity-1)
 		return detailLayout{
 			compact: true, compactPanelHeight: panelHeight, compactHeaderHeight: headerHeight,
-			keyBarHeight: keyBarHeight, contentY: 1 + headerHeight, contentHeight: capacity - headerHeight,
+			contentHeight: capacity - headerHeight,
 		}
 	}
 	headerHeight := 5
 	timelineHeight := height - 6
 	return detailLayout{
-		headerHeight: headerHeight, timelineHeight: timelineHeight, keyBarHeight: 1,
-		contentY: headerHeight + 1, contentHeight: timelineHeight - 2,
+		headerHeight: headerHeight, timelineHeight: timelineHeight,
+		contentHeight: timelineHeight - 2,
 	}
-}
-
-func (d *detailState) rowAtY(y int) (int, bool) {
-	layout := newDetailLayout(d.height)
-	visibleRow := y - layout.contentY
-	if visibleRow < 0 || visibleRow >= layout.contentHeight {
-		return 0, false
-	}
-	renderedIndex := d.viewport.YOffset + visibleRow
-	if renderedIndex < 0 || renderedIndex >= len(d.rendered) {
-		return 0, false
-	}
-	detailIndex := d.rendered[renderedIndex].detailIndex
-	if len(d.focusables) == 0 {
-		return 0, false
-	}
-	return detailIndex, true
-}
-
-type detailFocus struct {
-	key             string
-	line            int
-	expandable      bool
-	subagent        bool
-	subagentSession *model.Session
-	event           model.Event
 }
 
 type detailLine struct {
@@ -123,7 +82,6 @@ type detailLine struct {
 	subagent        bool
 	subagentSession *model.Session
 	subagentCost    string
-	subagentHeader  bool
 	role            detailRole
 	agent           model.AgentKind
 	event           model.Event
@@ -131,24 +89,16 @@ type detailLine struct {
 
 type detailRole int
 
-type detailTab int
-
 type detailLoadStatus int
 
 type detailRestoreState struct {
-	viewportOffset      int
-	pinned              bool
-	focusKey            string
-	lineOffset          int
-	selectedLine        int
-	defaultExpanded     bool
-	focus               int
-	wrap                bool
-	tab                 detailTab
-	subagentSort        sortState
-	subagentColumnFocus listColumnKind
-	expanded            map[string]bool
-	tabFocusKeys        [2]string
+	position        anchor
+	saved           [len(detailViews)]anchor
+	defaultExpanded bool
+	wrap            bool
+	tab             int
+	subagentSort    sortState
+	expanded        map[string]bool
 }
 
 const (
@@ -163,26 +113,6 @@ const (
 	detailClockTimeWidth    = 8
 	detailDatedTimeWidth    = 15
 	detailTimeGapWidth      = 1
-)
-
-func newViewport(width, height int) viewport.Model {
-	view := viewport.New(width, height)
-	view.MouseWheelDelta = mouseWheelRows
-	return view
-}
-
-func scrollViewport(view *viewport.Model, button tea.MouseButton) {
-	switch button {
-	case tea.MouseButtonWheelUp:
-		view.ScrollUp(mouseWheelRows)
-	case tea.MouseButtonWheelDown:
-		view.ScrollDown(mouseWheelRows)
-	}
-}
-
-const (
-	tabTimeline detailTab = iota
-	tabOverview
 )
 
 const (
@@ -206,20 +136,11 @@ const (
 	detailDiffContext
 )
 
-func newDetailState(session *model.Session, width, height int, styles styles) *detailState {
-	state := newDetailStateBase(session, width, height, styles)
-	state.focus = -1
-	state.resize(width, height)
-	state.anchorBottom()
-	return state
-}
-
-func newDetailStateBase(session *model.Session, width, height int, styles styles) *detailState {
+func newDetailStateBase(session *model.Session, styles styles) *detailState {
 	state := &detailState{session: session, expanded: make(map[string]bool), defaultExpanded: false, loadStatus: detailStatusLoaded, styles: styles, wrap: true, subagentTotal: subagentCount(session)}
 	if project := model.TerminalLine(session.Project, 96); project != "" {
 		state.crumbs = []string{project}
 	}
-	state.viewport = newViewport(max(1, width-2), max(1, height-8))
 	return state
 }
 
@@ -231,10 +152,6 @@ func (d *detailState) isExpanded(key string) bool {
 }
 
 func (d detailState) clone() *detailState { return &d }
-
-func (d *detailState) scrollWheel(button tea.MouseButton) {
-	scrollViewport(&d.viewport, button)
-}
 
 func (d *detailState) markLoading(generation uint64, restore *detailRestoreState, previousTimeline *model.Session) {
 	d.loadStatus = detailStatusLoading
@@ -273,282 +190,67 @@ func (d *detailState) timelineSession() *model.Session {
 }
 
 func (d *detailState) resize(width, height int) {
-	pinned := len(d.rendered) > 0 && d.followingTail()
-	anchorDetail, anchorOffset := -1, 0
-	if d.tab == tabOverview {
-		anchorDetail, anchorOffset = d.renderedViewportAnchor()
-	}
 	d.width, d.height = max(1, width), max(3, height)
-	layout := newDetailLayout(d.height)
-	d.viewport.Width = max(1, d.width-2)
-	d.viewport.Height = max(1, layout.contentHeight)
 	d.rebuild()
-	if pinned {
-		d.anchorBottom()
-	} else if d.tab == tabOverview {
-		d.restoreRenderedViewportAnchor(anchorDetail, anchorOffset)
-	}
 }
 
-func (d *detailState) setWrap(wrap bool) {
-	if d.wrap == wrap {
+func (d *detailState) setWrap(wrap bool)   { d.wrap = wrap; d.rebuild() }
+func (d *detailState) followingTail() bool { return d.tab == tabTimeline && d.cursor >= d.count-1 }
+func (d *detailState) focused() detailLine {
+	if d.count == 0 {
+		return detailLine{}
+	}
+	owner := d.rendered[d.cursor].owner
+	return d.lines[d.rendered[owner].detailIndex]
+}
+
+func (d *detailState) focusKey() string { return d.focused().key }
+func (d *detailState) position() anchor {
+	pos := d.anchor(d.focusKey())
+	pos.tail = d.followingTail()
+	if d.count > 0 {
+		pos.within = d.cursor - d.rendered[d.cursor].owner
+	}
+	return pos
+}
+
+func (d *detailState) changeView(index int) {
+	if index == d.tab {
 		return
 	}
-	d.wrap = wrap
-	if d.tab == tabOverview {
-		d.rebuildPreservingViewport()
-		return
-	}
-	pinned := d.followingTail()
-	d.rebuild()
-	if pinned {
-		d.anchorBottom()
-	}
-}
-
-func (d *detailState) update(msg tea.Msg) tea.Cmd {
-	key, ok := msg.(tea.KeyMsg)
-	if !ok {
-		var cmd tea.Cmd
-		d.viewport, cmd = d.viewport.Update(msg)
-		return cmd
-	}
-	if d.loadStatus == detailStatusFailed {
-		return nil
-	}
-	switch key.String() {
-	case sortColumnKey:
-		if d.tab == tabOverview {
-			d.sortSubagents(d.subagentColumnFocus)
-		}
-	case sortAgeKey:
-		if d.tab == tabOverview {
-			d.sortSubagents(columnAge)
-		}
-	case sortTitleKey:
-		if d.tab == tabOverview {
-			d.sortSubagents(columnTitle)
-		}
-	case "left", "right":
-		if d.tab == tabOverview {
-			delta := -1
-			if key.String() == "right" {
-				delta = 1
-			}
-			d.subagentColumnFocus = moveColumnFocus(d.subagentColumnFocus, d.visibleSubagentColumns(), subagentColumnOrder, delta)
-			break
-		}
-		var cmd tea.Cmd
-		d.viewport, cmd = d.viewport.Update(msg)
-		return cmd
-	case "tab", "shift+tab":
-		d.switchTab()
-	case "j", "down":
-		d.moveFocus(1)
-	case "k", "up":
-		d.moveFocus(-1)
-	case "g", "home":
-		if len(d.focusables) > 0 {
-			d.selectRow(0)
-		}
-		d.viewport.GotoTop()
-	case "G", "end":
-		d.gotoBottom()
-	case " ":
-		if d.tab == tabTimeline {
-			d.setFocusedExpanded(!d.isExpanded(d.focusKey()))
-		}
-	case expandAllKey:
-		if d.tab == tabTimeline {
-			d.setAllExpanded(true)
-		}
-	case collapseAllKey:
-		if d.tab == tabTimeline {
-			d.setAllExpanded(false)
-		}
-	case "w":
-		d.setWrap(!d.wrap)
-	default:
-		var cmd tea.Cmd
-		d.viewport, cmd = d.viewport.Update(msg)
-		return cmd
-	}
-	return nil
-}
-
-// switchTab stores an empty Timeline focus key while the Timeline follows the
-// tail. rebuild resolves an empty key to the newest event, so the Timeline
-// resumes following on return, also after a live update replaces the state.
-func (d *detailState) switchTab() {
-	leaving := d.focusKey()
-	if d.followingTail() {
-		leaving = ""
-	}
-	d.tabFocusKeys[d.tab] = leaving
-	d.tab = (d.tab + 1) % 2
-	d.focusables = nil
-	d.focus = -1
-	d.viewport.SetYOffset(0)
-	d.rebuild()
-	if d.tab == tabTimeline && d.tabFocusKeys[tabTimeline] == "" {
-		d.anchorBottom()
-	}
-}
-
-func (d *detailState) pinnedToBottom() bool {
-	return d.viewport.AtBottom() || d.viewport.YOffset == d.bottomAnchorOffset()
-}
-
-// followingTail reports whether the Timeline moves to newly appended events.
-// The cursor can move within the last screenful without a scroll. A test of the
-// viewport alone would then drag the cursor to the newest event while the
-// reader reads an earlier one. G resumes following.
-func (d *detailState) followingTail() bool {
-	if d.tab != tabTimeline || !d.pinnedToBottom() {
-		return false
-	}
-	return len(d.focusables) == 0 || d.focus == len(d.focusables)-1
-}
-
-func (d *detailState) bottomAnchorOffset() int {
-	offset := max(0, len(d.rendered)-d.viewport.Height)
-	for offset > 0 && !d.rendered[offset].first {
-		offset--
-	}
-	return offset
-}
-
-func (d *detailState) snapTopToLineStart() {
-	d.viewport.SetYOffset(d.bottomAnchorOffset())
-}
-
-func (d *detailState) anchorBottom() {
-	d.viewport.GotoBottom()
-	d.snapTopToLineStart()
-	// A wrapped line above the tail can otherwise push the final cursor off screen.
-	if d.selectedLine >= 0 && d.selectedLine == len(d.lines)-1 {
-		d.updateSelection(d.selectedLine)
-	}
-}
-
-func (d *detailState) gotoBottom() {
-	if len(d.focusables) > 0 {
-		d.selectRow(len(d.lines) - 1)
-	}
-	d.anchorBottom()
-}
-
-func (d *detailState) moveFocus(direction int) {
-	next := d.selectedLine + direction
-	if len(d.focusables) == 0 || next < 0 || next >= len(d.lines) {
-		if direction > 0 {
-			d.viewport.ScrollDown(1)
-		} else {
-			d.viewport.ScrollUp(1)
-		}
-		return
-	}
-	d.selectRow(next)
-}
-
-// selectRow moves the cursor and never folds the clicked row. A fold under the
-// pointer rewrites the rows that the reader aimed at, and the keyboard already
-// folds.
-func (d *detailState) selectRow(index int) {
-	d.focus = max(0, d.focusForLine(index))
-	d.updateSelection(index)
-}
-
-func (d *detailState) focusForLine(line int) int {
-	return sort.Search(len(d.focusables), func(index int) bool {
-		return d.focusables[index].line > line
-	}) - 1
-}
-
-func (d *detailState) selectedLineOffset() int {
-	if d.tab != tabTimeline || d.focus < 0 || d.focus >= len(d.focusables) {
-		return 0
-	}
-	return max(0, d.selectedLine-d.focusables[d.focus].line)
-}
-
-func (d *detailState) focusedLine(offset int) int {
-	start := d.focusables[d.focus].line
-	if d.tab != tabTimeline {
-		return start
-	}
-	end := len(d.lines)
-	if d.focus+1 < len(d.focusables) {
-		end = d.focusables[d.focus+1].line
-	}
-	return min(start+max(0, offset), end-1)
-}
-
-func (d *detailState) selectedExpandable() bool {
-	return len(d.focusables) > 0 && d.focusables[d.focus].expandable
+	d.saved[d.tab] = d.position()
+	d.tab = index
+	d.build(d.saved[index])
 }
 
 func (d *detailState) setFocusedExpanded(expanded bool) {
-	if !d.selectedExpandable() {
-		return
-	}
-	item := d.focusables[d.focus]
-	if d.isExpanded(item.key) == expanded {
+	item := d.focused()
+	if !item.expandable || d.isExpanded(item.key) == expanded {
 		return
 	}
 	d.expanded = maps.Clone(d.expanded)
 	d.expanded[item.key] = expanded
-	d.rebuildKeeping(item.key)
+	d.rebuildFold()
 }
 
-func (d *detailState) rebuildKeeping(key string) {
-	offset := d.selectedLineOffset()
-	d.rebuild()
-	for index, item := range d.focusables {
-		if item.key == key {
-			d.focus = index
-			d.updateSelection(d.focusedLine(offset))
-			return
-		}
-	}
-}
-
-// setAllExpanded changes the default instead of writing an override per row, so
-// rows that a live session appends later follow the last bulk choice
-// (docs/ADR/20260723-bulk-fold-default.md).
 func (d *detailState) setAllExpanded(expanded bool) {
-	key := ""
-	if len(d.focusables) > 0 {
-		key = d.focusables[d.focus].key
-	}
 	d.expanded = make(map[string]bool)
 	d.defaultExpanded = expanded
-	d.rebuildKeeping(key)
+	d.rebuildFold()
 }
 
-func (d *detailState) focusKey() string {
-	if d.focus >= 0 && d.focus < len(d.focusables) {
-		if d.tab == tabOverview && d.selectedLine != d.focusables[d.focus].line {
-			return ""
-		}
-		return d.focusables[d.focus].key
-	}
-	return ""
+func (d *detailState) rebuildFold() {
+	pos := d.position()
+	pos.tail = false
+	d.build(pos)
 }
 
-func (d *detailState) rebuild() {
-	// A resize and the T toggle both change which Subagents columns fit. The
-	// toggle reaches the detail only through a rebuild, so the focus snaps here.
-	d.subagentColumnFocus = snapColumnFocus(d.subagentColumnFocus, d.visibleSubagentColumns(), subagentColumnOrder)
-	selected := d.focusKey()
-	offset := d.selectedLineOffset()
-	metadataLine := -1
-	if d.tab == tabOverview && len(d.focusables) > 0 && selected == "" {
-		metadataLine = d.selectedLine
-	}
-	if selected == "" && metadataLine < 0 {
-		selected = d.tabFocusKeys[d.tab]
-	}
+func (d *detailState) rebuild() { d.build(d.position()) }
+func (d *detailState) pins(layout detailLayout) pins {
+	return pinned(layout.contentHeight, detailViews[d.tab], d.tab == tabOverview && len(d.subagents) > 0)
+}
+
+func (d *detailState) build(pos anchor) {
 	var lines []detailLine
 	if d.loadStatus == detailStatusFailed {
 		d.subagents = nil
@@ -565,66 +267,22 @@ func (d *detailState) rebuild() {
 		lines = []detailLine{{text: "Loading timeline…", role: detailSecondary}}
 	}
 	d.lines = lines
-	d.focusables = make([]detailFocus, 0, len(d.focusables))
-	for index, line := range lines {
-		if line.key != "" {
-			d.focusables = append(d.focusables, detailFocus{key: line.key, line: index, expandable: line.expandable, subagent: line.subagent, subagentSession: line.subagentSession, event: line.event})
-		}
-	}
-	found := false
-	for index, item := range d.focusables {
-		if item.key == selected {
-			d.focus = index
-			found = true
-			break
-		}
-	}
-	if !found && (selected == "" || d.focus < 0 || d.focus >= len(d.focusables)) {
-		d.focus = max(0, len(d.focusables)-1)
-		if d.tab == tabOverview {
-			d.focus = 0
-		}
-	}
-	d.selectedLine = -1
-	if len(d.focusables) > 0 {
-		d.selectedLine = d.focusables[d.focus].line
-		if metadataLine >= 0 {
-			d.selectedLine = min(metadataLine, d.focusables[0].line-1)
-		} else if d.tab == tabTimeline && selected == "" {
-			d.selectedLine = len(d.lines) - 1
-		} else if found {
-			d.selectedLine = d.focusedLine(offset)
-		}
-	}
-	d.rebuildRendered()
-}
-
-func (d *detailState) updateSelection(newLine int) {
-	d.selectedLine = newLine
-	first := d.firstRenderedRow(newLine)
-	if first < 0 {
-		return
-	}
-	last := len(d.rendered) - 1
-	if newLine+1 < len(d.renderedStarts) {
-		last = d.renderedStarts[newLine+1] - 1
-	}
-	if first < d.viewport.YOffset {
-		d.viewport.SetYOffset(first)
-	} else if last >= d.viewport.YOffset+d.viewport.Height {
-		d.viewport.SetYOffset(min(first, last-d.viewport.Height+1))
-	}
-}
-
-func (d *detailState) rebuildRendered() {
-	d.rendered = make([]renderedRow, 0, len(d.lines))
-	d.renderedStarts = make([]int, 0, len(d.lines))
-	content := make([]string, 0, len(d.lines))
+	d.rendered = make([]renderedRow, 0, len(lines))
+	owner, match := 0, -1
+	row := pos.row
+	width := max(1, d.width-2)
+	markerWidth := min(2, width)
+	gutterWidth := min(d.timelineGutterWidth(), max(0, width-markerWidth))
+	bodyWidth := max(0, width-markerWidth-gutterWidth)
 	for detailIndex, line := range d.lines {
-		d.renderedStarts = append(d.renderedStarts, len(d.rendered))
-		markerWidth := min(2, d.viewport.Width)
-		gutterWidth := min(d.timelineGutterWidth(), max(0, d.viewport.Width-markerWidth))
-		bodyWidth := max(0, d.viewport.Width-markerWidth-gutterWidth)
+		if line.key != "" {
+			owner = len(d.rendered)
+			if line.key == pos.key {
+				match = owner
+			} else if pos.key == "" && d.tab == tabOverview && line.subagent && row == 0 {
+				row = owner
+			}
+		}
 		rows := []string{line.text}
 		if line.metrics != "" {
 			rows = []string{composeMetricRow(line.text, line.metrics, bodyWidth)}
@@ -638,15 +296,20 @@ func (d *detailState) rebuildRendered() {
 		for rowIndex, row := range rows {
 			first := rowIndex == 0
 			plain := strings.Repeat(" ", markerWidth) + d.timelineGutter(line.event.Timestamp, first, gutterWidth) + fitPlain(row, bodyWidth, false)
-			d.rendered = append(d.rendered, renderedRow{detailIndex: detailIndex, text: plain, first: first})
-			content = append(content, plain)
+			d.rendered = append(d.rendered, renderedRow{owner: owner, detailIndex: detailIndex, text: plain, first: first})
 		}
 	}
-	d.viewport.SetContent(strings.Join(content, "\n"))
-	// SetContent clamps only an offset past the last row. Shrunk content otherwise
-	// leaves blank rows below the bottom.
-	d.viewport.SetYOffset(d.viewport.YOffset)
-	d.updateSelection(d.selectedLine)
+	if match >= 0 {
+		row = match
+		for row < match+pos.within && row+1 < len(d.rendered) && d.rendered[row+1].owner == match {
+			row++
+		}
+	}
+	layout := newDetailLayout(d.height)
+	if pos.tail {
+		row = len(d.rendered) - 1
+	}
+	d.restore(row, pos.screenRow, len(d.rendered), layout.contentHeight-d.pins(layout).height())
 }
 
 func wordWrapRows(value string, width int) []string {
@@ -662,38 +325,6 @@ func wordWrapRows(value string, width int) []string {
 		}
 	}
 	return rows
-}
-
-func (d *detailState) rebuildPreservingViewport() {
-	pinned := d.followingTail()
-	anchorDetail, anchorOffset := d.renderedViewportAnchor()
-	d.rebuild()
-	if pinned {
-		d.anchorBottom()
-		return
-	}
-	d.restoreRenderedViewportAnchor(anchorDetail, anchorOffset)
-}
-
-func (d *detailState) renderedViewportAnchor() (int, int) {
-	if offset := d.viewport.YOffset; offset >= 0 && offset < len(d.rendered) {
-		detailIndex := d.rendered[offset].detailIndex
-		return detailIndex, offset - d.firstRenderedRow(detailIndex)
-	}
-	return -1, 0
-}
-
-func (d *detailState) restoreRenderedViewportAnchor(anchorDetail, anchorOffset int) {
-	start := d.firstRenderedRow(anchorDetail)
-	if start < 0 {
-		d.viewport.SetYOffset(0)
-		return
-	}
-	end := len(d.rendered)
-	if anchorDetail+1 < len(d.renderedStarts) {
-		end = d.renderedStarts[anchorDetail+1]
-	}
-	d.viewport.SetYOffset(start + min(anchorOffset, max(0, end-start-1)))
 }
 
 func (d *detailState) timelineGutterWidth() int {
@@ -726,208 +357,59 @@ func (d *detailState) timelineGutter(at time.Time, first bool, width int) string
 	return fitPlain(stamp, stampWidth, true) + strings.Repeat(" ", width-stampWidth)
 }
 
-func (d *detailState) firstRenderedRow(detailIndex int) int {
-	if detailIndex < 0 || detailIndex >= len(d.renderedStarts) {
-		return -1
-	}
-	return d.renderedStarts[detailIndex]
-}
-
-func (d *detailState) focusedSubagent() *model.Session {
-	if len(d.focusables) == 0 || d.tab == tabOverview && d.selectedLine != d.focusables[d.focus].line {
-		return nil
-	}
-	return d.focusables[d.focus].subagentSession
-}
-
+func (d *detailState) focusedSubagent() *model.Session { return d.focused().subagentSession }
 func (d *detailState) focusedEvent() (model.Event, bool) {
-	if d.tab != tabTimeline || len(d.focusables) == 0 {
-		return model.Event{}, false
-	}
-	focused := d.focusables[d.focus]
-	if focused.subagent || focused.event.Kind == "" {
-		return model.Event{}, false
-	}
-	return focused.event, true
+	line := d.focused()
+	return line.event, d.tab == tabTimeline && !line.subagent && line.event.Kind != ""
 }
 
 func (d *detailState) eventForKey(key string) (model.Event, bool) {
-	for _, focused := range d.focusables {
-		if focused.key == key && !focused.subagent && focused.event.Kind != "" {
-			return focused.event, true
+	for _, line := range d.lines {
+		if line.key == key && !line.subagent && line.event.Kind != "" {
+			return line.event, true
 		}
 	}
 	return model.Event{}, false
 }
 
-func (d *detailState) rowCounter() (current, total int) {
-	if len(d.focusables) > 0 {
-		if d.tab == tabOverview && d.selectedLine != d.focusables[d.focus].line {
-			return 0, len(d.focusables)
-		}
-		return min(d.focus+1, len(d.focusables)), len(d.focusables)
-	}
-	return min(len(d.rendered), d.viewport.YOffset+1), len(d.rendered)
-}
-
-func (d *detailState) viewRow(row renderedRow) panelLine {
-	selected := row.detailIndex == d.selectedLine
-	plain := row.text
-	if selected && row.first {
-		plain = "›" + plain[1:]
-	}
-	return panelLine{plain: plain, styled: d.styleLine(plain, d.lines[row.detailIndex], selected, row.first)}
-}
-
-func (d *detailState) view() string {
+func (d *detailState) render(h *hit) string {
 	layout := newDetailLayout(d.height)
+	height := layout.timelineHeight
+	nav := panelNav{views: detailViews[:], active: d.tab, scroll: d.scroll, pins: d.pins(layout)}
+	var content []panelLine
+	var prefix string
 	if layout.compact {
-		return d.compactView(layout)
-	}
-	header := d.header()
-	timelineHeight := layout.timelineHeight
-	visible := make([]panelLine, 0, layout.contentHeight)
-	for rowIndex := d.viewport.YOffset; rowIndex < len(d.rendered) && len(visible) < layout.contentHeight; rowIndex++ {
-		visible = append(visible, d.viewRow(d.rendered[rowIndex]))
-	}
-	for len(visible) < layout.contentHeight {
-		plain := strings.Repeat(" ", d.viewport.Width)
-		visible = append(visible, panelLine{plain: plain, styled: d.styles.row.Render(plain)})
-	}
-	hint := ""
-	if len(d.rendered) > d.viewport.Height {
-		current, total := d.rowCounter()
-		hint = fmt.Sprintf("%d/%d", current, total)
-	}
-	timeline := renderPanelWithLabel(d.tabPanelLabel(), hint, visible, d.width, timelineHeight, d.styles)
-	keyText := detailKeyText(d.width, d.styles.mono, d.tab, d.wrap)
-	keyBar := d.styles.keyHint.Render(fitPlain(keyText, d.width, false))
-	return strings.Join([]string{header, timeline, keyBar}, "\n")
-}
-
-func (d *detailState) compactView(layout detailLayout) string {
-	capacity := max(0, layout.compactPanelHeight-2)
-	headerLines := d.headerPanelLines()
-	content := make([]panelLine, 0, capacity)
-	for _, index := range []int{0, 2, 1} {
-		if len(content) >= layout.compactHeaderHeight {
-			break
+		height = layout.compactPanelHeight
+		header := d.headerPanelLines()
+		for _, i := range []int{0, 2, 1}[:layout.compactHeaderHeight] {
+			content = append(content, header[i])
 		}
-		content = append(content, headerLines[index])
-	}
-	for rowIndex := d.viewport.YOffset; len(content) < capacity && rowIndex < len(d.rendered); rowIndex++ {
-		content = append(content, d.viewRow(d.rendered[rowIndex]))
-	}
-	for len(content) < capacity {
-		plain := strings.Repeat(" ", max(0, d.width-2))
-		content = append(content, panelLine{plain: plain, styled: d.styles.row.Render(plain)})
-	}
-	panel := renderPanelWithLabel(d.compactPanelLabel(), "", content, d.width, layout.compactPanelHeight, d.styles)
-	if layout.keyBarHeight == 0 {
-		return panel
-	}
-	keyBar := d.styles.keyHint.Render(fitPlain(detailKeyText(d.width, d.styles.mono, d.tab, d.wrap), d.width, false))
-	return panel + "\n" + keyBar
-}
-
-func (t detailTab) title() string {
-	switch t {
-	case tabOverview:
-		return "Overview"
-	default:
-		return "Timeline"
-	}
-}
-
-func (d *detailState) tabPanelLabel() panelLabel {
-	label := d.tabLabel()
-	plain := label.plain
-	if ansi.StringWidth(plain) > max(1, d.width-5) {
-		return d.activeTabLabel()
-	}
-	return label
-}
-
-func (d *detailState) compactPanelLabel() panelLabel {
-	label := d.tabLabel()
-	plain, styled := label.plain, label.styled
-	if len(d.crumbs) > 0 {
-		crumbs := model.TerminalLine(strings.Join(d.crumbs, " › "), 256)
-		plain += " · " + crumbs
-		styled += d.styles.title.Render(" · " + crumbs)
-	}
-	if ansi.StringWidth(plain) <= max(1, d.width-5) {
-		return panelLabel{plain: plain, styled: styled}
-	}
-	return d.activeTabLabel()
-}
-
-func (d *detailState) tabLabel() panelLabel {
-	labels := []string{"Timeline", "Overview"}
-	styles := []lipgloss.Style{d.styles.muted, d.styles.muted}
-	active := int(d.tab)
-	labels[active] = "[" + labels[active] + "]"
-	styles[active] = d.styles.title
-	return panelLabel{plain: strings.Join(labels, "  "), styled: styles[0].Render(labels[0]) + d.styles.title.Render("  ") + styles[1].Render(labels[1])}
-}
-
-func (d *detailState) activeTabLabel() panelLabel {
-	maxWidth := max(1, d.width-5)
-	plain := "…"
-	if maxWidth >= 2 {
-		plain = "[" + ansi.Truncate(d.tab.title(), maxWidth-2, "…") + "]"
-	}
-	return panelLabel{plain: plain, styled: d.styles.title.Render(plain)}
-}
-
-func detailKeyText(width int, mono bool, tab detailTab, wrap bool) string {
-	enterHint := "↵ inspect"
-	if tab == tabOverview {
-		enterHint = "↵ open"
-	}
-	wrapHint := "w wrap"
-	if wrap {
-		wrapHint = "w nowrap"
-	}
-	bulkHint := expandAllKey + "/" + collapseAllKey + " all"
-	hints := []string{"j/k scroll"}
-	if tab == tabTimeline {
-		hints = append(hints, "←/→ fold", "space toggle", bulkHint, enterHint, "tab switch", wrapHint)
+		if len(d.crumbs) > 0 {
+			nav.suffix = " · " + model.TerminalLine(strings.Join(d.crumbs, " › "), 256)
+		}
 	} else {
-		hints = append(hints, "←/→ column", "⇧"+sortColumnKey+" sort", enterHint, "tab switch", wrapHint)
+		prefix = d.header() + "\n"
 	}
-	hints = append(hints, timeFormatKey+" time")
-	mouseHint := "mouse scroll/click"
-	hints = append(hints, "esc back", mouseHint)
-	if !mono {
-		hints = append(hints, "t theme")
-	}
-	hints = append(hints, "? help", "q quit")
-	return fitKeyHints(width, hints, []string{
-		mouseHint, "t theme", "? help", "j/k scroll", "tab switch", wrapHint, bulkHint, "⇧" + sortColumnKey + " sort", "←/→ column", "q quit", "space toggle", "←/→ fold", timeFormatKey + " time", enterHint,
-	})
-}
-
-func fitKeyHints(width int, hints, dropOrder []string) string {
-	for _, drop := range dropOrder {
-		if ansi.StringWidth(strings.Join(hints, "   ")) <= width {
-			break
+	y := layout.headerHeight
+	content = append(content, nav.pinnedLines(h, y+1+len(content), max(0, d.width-2), d.visibleSubagentColumns(), d.subagentSort, d.styles)...)
+	for i := d.offset; i < min(d.count, d.offset+d.page); i++ {
+		row := d.rendered[i]
+		line := d.lines[row.detailIndex]
+		selected := i == d.cursor
+		plain := row.text
+		if selected {
+			plain = "›" + plain[1:]
 		}
-		for index, hint := range hints {
-			if hint == drop {
-				hints = append(hints[:index], hints[index+1:]...)
-				break
+		rowY := y + 1 + len(content)
+		h.bind(1, rowY, d.width-2, "row", i)
+		if line.expandable && row.first {
+			if x := strings.Index(plain, foldMarker(true, d.isExpanded(line.key))); x >= 0 {
+				h.bind(1+ansi.StringWidth(plain[:x]), rowY, 1, "fold", i)
 			}
 		}
+		content = append(content, panelLine{plain: plain, styled: d.styleLine(plain, line, selected, row.first)})
 	}
-	text := strings.Join(hints, "   ")
-	if ansi.StringWidth(text) <= width {
-		return text
-	}
-	if len(hints) == 1 && hints[0] == "esc back" && width >= ansi.StringWidth("esc") {
-		return "esc"
-	}
-	return ""
+	return prefix + nav.panel(h, y, d.width, height, content, d.styles)
 }
 
 func (d *detailState) header() string {
@@ -1017,7 +499,7 @@ func (d *detailState) headerPanelLines() []panelLine {
 
 func (d *detailState) styleLine(line string, detail detailLine, selected, first bool) string {
 	gutterWidth := min(d.timelineGutterWidth(), max(0, ansi.StringWidth(line)-2))
-	hasGutter := gutterWidth > 0 && ansi.StringWidth(line) == d.viewport.Width
+	hasGutter := gutterWidth > 0 && ansi.StringWidth(line) == d.width-2
 	if selected && hasGutter && !d.styles.mono {
 		marker := ansi.Cut(line, 0, 2)
 		gutter := ansi.Cut(line, 2, 2+gutterWidth)
@@ -1042,12 +524,6 @@ func (d *detailState) styleLine(line string, detail detailLine, selected, first 
 func (d *detailState) styleLineBody(line string, detail detailLine, first bool) string {
 	if detail.role == detailRow && detail.subagentSession != nil {
 		return d.styleSubagentLine(line, detail)
-	}
-	if detail.subagentHeader {
-		markerWidth := min(2, ansi.StringWidth(line))
-		marker := ansi.Cut(line, 0, markerWidth)
-		header := tableHeader(d.visibleSubagentColumns(), d.subagentSort, d.subagentColumnFocus, d.styles)
-		return d.styles.header.Render(marker) + header.styled
 	}
 	base := d.roleBaseStyle(detail.role)
 	if !first {

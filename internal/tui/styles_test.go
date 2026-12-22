@@ -179,21 +179,20 @@ func TestUIGlyphsHaveStableDisplayWidths(t *testing.T) {
 	}
 }
 
-func TestSortedFocusedHeaderCellUsesArrowAtOneCellWidth(t *testing.T) {
+func TestSortedHeaderCellUsesArrowAtOneCellWidth(t *testing.T) {
 	styleSet := newStyles(Theme{Name: "mono"})
 	cell := renderHeaderCell(
 		listColumn{kind: columnAgent, title: "AGENT", width: 1},
 		sortState{kind: columnAgent, active: true},
-		true,
 		styleSet,
 	)
 
 	if cell.plain != "↑" || ansi.StringWidth(cell.plain) != 1 {
 		t.Fatalf("one-cell sorted header = %q (width %d), want ↑", cell.plain, ansi.StringWidth(cell.plain))
 	}
-	want := styleSet.selected.Bold(true).Render("↑")
+	want := styleSet.header.Render("↑")
 	if cell.styled != want {
-		t.Fatalf("focused sorted header style = %q, want %q", cell.styled, want)
+		t.Fatalf("sorted header style = %q, want %q", cell.styled, want)
 	}
 }
 
@@ -201,7 +200,6 @@ func TestSortedLeftAlignedHeaderKeepsArrowBesideTitle(t *testing.T) {
 	cell := renderHeaderCell(
 		listColumn{kind: columnTitle, title: "TITLE", width: 12},
 		sortState{kind: columnTitle, active: true},
-		false,
 		newStyles(Theme{Name: "mono"}),
 	)
 
@@ -236,8 +234,8 @@ func TestThemeKeyIsNoopForMonoTheme(t *testing.T) {
 func TestMonoViewsExplainThemeWithoutAdvertisingCycle(t *testing.T) {
 	m := newModelWithClockAndTheme([]*model.Session{{ID: "lunar"}}, nil, time.Now, Theme{Name: "mono"})
 	list := ansi.Strip(m.View())
-	detail := ansi.Strip(newDetailState(m.sessions[0], 80, 12, m.styles).view())
-	help := ansi.Strip(m.helpView())
+	detail := ansi.Strip(newDetailState(m.sessions[0], 80, 12, m.styles).render(nil))
+	help := ansi.Strip(m.helpView(nil))
 	for name, view := range map[string]string{"list": list, "detail": detail, "help": help} {
 		if strings.Contains(view, "t theme") {
 			t.Errorf("mono %s still advertises theme cycling:\n%s", name, view)
@@ -378,7 +376,7 @@ func TestEveryThemeRendersListAndDetailAtNarrowAndWideSizes(t *testing.T) {
 				m := newModelWithClockAndTheme([]*model.Session{session}, nil, time.Now, themes[name])
 				updated, _ := m.Update(tea.WindowSizeMsg{Width: size.width, Height: size.height})
 				m = updated.(Model)
-				for _, view := range []string{m.View(), newDetailState(session, size.width, size.height, m.styles).view()} {
+				for _, view := range []string{m.View(), send(m, tea.KeyMsg{Type: tea.KeyEnter}).View()} {
 					lines := strings.Split(ansi.Strip(view), "\n")
 					if len(lines) != size.height {
 						t.Fatalf("rendered height = %d, want %d", len(lines), size.height)

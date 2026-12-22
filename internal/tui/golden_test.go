@@ -100,7 +100,7 @@ func TestGoldenDetailFrame(t *testing.T) {
 	tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(80, 18))
 	for _, key := range []tea.KeyMsg{
 		{Type: tea.KeyEnter},
-		{Type: tea.KeyRunes, Runes: []rune{'E'}},
+		{Type: tea.KeyRunes, Runes: []rune{'e'}},
 		{Type: tea.KeyDown},
 		{Type: tea.KeyRunes, Runes: []rune{'J'}},
 	} {
@@ -261,7 +261,7 @@ func TestGoldenOverviewSubagentsFrame(t *testing.T) {
 	m := newModelWithClock([]*model.Session{root}, nil, func() time.Time { return goldenNow })
 	tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(90, 26))
 	tm.Send(tea.KeyMsg{Type: tea.KeyEnter})
-	tm.Send(tea.KeyMsg{Type: tea.KeyTab})
+	tm.Send(tea.KeyMsg{Type: tea.KeyRight})
 	teatest.WaitFor(t, tm.Output(), func(output []byte) bool { return strings.Contains(string(output), "Map the cavern") }, teatest.WithDuration(time.Second))
 	if err := tm.Quit(); err != nil {
 		t.Fatal(err)
@@ -276,7 +276,7 @@ func TestGoldenOverviewFrame(t *testing.T) {
 	m := newModelWithClock([]*model.Session{goldenOverviewSession(t)}, nil, func() time.Time { return goldenNow })
 	tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(120, 38))
 	tm.Send(tea.KeyMsg{Type: tea.KeyEnter})
-	tm.Send(tea.KeyMsg{Type: tea.KeyTab})
+	tm.Send(tea.KeyMsg{Type: tea.KeyRight})
 	teatest.WaitFor(t, tm.Output(), func(output []byte) bool { return strings.Contains(string(output), "subtotal") }, teatest.WithDuration(time.Second))
 	if err := tm.Quit(); err != nil {
 		t.Fatal(err)
@@ -336,7 +336,7 @@ func TestGoldenOverviewUnattributedFrame(t *testing.T) {
 	m := newModelWithClock([]*model.Session{root}, nil, func() time.Time { return goldenNow })
 	tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(120, 38))
 	tm.Send(tea.KeyMsg{Type: tea.KeyEnter})
-	tm.Send(tea.KeyMsg{Type: tea.KeyTab})
+	tm.Send(tea.KeyMsg{Type: tea.KeyRight})
 	teatest.WaitFor(t, tm.Output(), func(output []byte) bool { return strings.Contains(string(output), "unattributed:") }, teatest.WithDuration(time.Second))
 	if err := tm.Quit(); err != nil {
 		t.Fatal(err)

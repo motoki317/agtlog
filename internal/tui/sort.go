@@ -95,59 +95,6 @@ func sortArrow(state sortState) string {
 	return "↑"
 }
 
-func columnVisible(kind listColumnKind, columns []listColumn) bool {
-	for _, column := range columns {
-		if column.kind == kind {
-			return true
-		}
-	}
-	return false
-}
-
-func snapColumnFocus(focus listColumnKind, columns []listColumn, order []listColumnKind) listColumnKind {
-	if len(columns) == 0 || columnVisible(focus, columns) {
-		return focus
-	}
-	focusPosition := 0
-	for index, kind := range order {
-		if kind == focus {
-			focusPosition = index
-			break
-		}
-	}
-	nearest := columns[0].kind
-	nearestDistance := len(order) + 1
-	for _, column := range columns {
-		for index, kind := range order {
-			if kind != column.kind {
-				continue
-			}
-			distance := index - focusPosition
-			if distance < 0 {
-				distance = -distance
-			}
-			if distance < nearestDistance {
-				nearest, nearestDistance = column.kind, distance
-			}
-			break
-		}
-	}
-	return nearest
-}
-
-func moveColumnFocus(focus listColumnKind, columns []listColumn, order []listColumnKind, delta int) listColumnKind {
-	if len(columns) == 0 {
-		return focus
-	}
-	focus = snapColumnFocus(focus, columns, order)
-	for index, column := range columns {
-		if column.kind == focus {
-			return columns[max(0, min(index+delta, len(columns)-1))].kind
-		}
-	}
-	return focus
-}
-
 func sortSessions(sessions []*model.Session, state sortState) {
 	if !state.active {
 		return

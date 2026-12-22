@@ -4,22 +4,18 @@ import (
 	"context"
 	"time"
 
-	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/motoki317/agtlog/internal/agents"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
 	"github.com/sahilm/fuzzy"
 )
 
 type detailScreen interface {
-	update(tea.Msg) tea.Cmd
-	scrollWheel(tea.MouseButton)
-	view() string
-	resize(width, height int)
 	setWrap(bool)
+	render(*hit) string
+	resize(width, height int)
 }
 
 type Model struct {
@@ -31,19 +27,16 @@ type Model struct {
 	filter          textinput.Model
 	filtering       bool
 	sortState       sortState
-	columnFocus     listColumnKind
 	agent           model.AgentKind
-	screen          screen
 	detail          detailScreen
 	detailStack     []detailScreen
-	cursor          int
-	listOffset      int
-	// filterSelection identifies the row to restore once the filter stops hiding it.
-	// It does not follow the cursor while the filter input is open.
-	filterSelection string
+	scroll
+	tab             int
+	saved           [len(topViews)]anchor
+	filterSelection anchor
 	width           int
 	height          int
-	keys            keyMap
+	helpScroll      scroll
 	helpOpen        bool
 	status          string
 	watchingRoots   int
@@ -70,19 +63,10 @@ type Model struct {
 	discoveryErr     error
 }
 
-type screen int
-
 type ageTickMsg struct{}
 type discoveryTickMsg struct{}
 
-const mouseWheelRows = 3
-
 const refreshingStatus = "refreshing…"
-
-const (
-	screenList screen = iota
-	screenDetail
-)
 
 func NewModelWithContextAndTheme(ctx context.Context, sessions []*model.Session, registry *source.Registry, theme Theme) Model {
 	m := newModelWithClockAndTheme(sessions, registry, time.Now, theme)
@@ -95,7 +79,7 @@ func newModelWithClockAndTheme(sessions []*model.Session, registry *source.Regis
 	filter.Prompt = "/"
 	filter.CharLimit = 128
 	styleSet := newStyles(theme)
-	m := Model{registry: registry, sessions: append([]*model.Session(nil), sessions...), filter: filter, width: 80, height: 24, keys: defaultKeys(), theme: theme, styles: styleSet, now: now, ctx: context.Background()}
+	m := Model{registry: registry, sessions: append([]*model.Session(nil), sessions...), filter: filter, width: 80, height: 24, theme: theme, styles: styleSet, now: now, ctx: context.Background()}
 	m.rebuildList()
 	return m
 }
@@ -145,12 +129,11 @@ func (m *Model) readDiscoveryProgress() {
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if mouse, ok := msg.(tea.MouseMsg); ok && mouse.Action == tea.MouseActionMotion {
+		return m, nil
+	}
 	// Update has a value receiver, but detail screens are pointers. Clone the
 	// active screen before any change so that the caller's Model stays intact.
-	if mouse, ok := msg.(tea.MouseMsg); ok {
-		cmd := m.updateMouse(mouse)
-		return m, cmd
-	}
 	m.detail = cloneDetailScreen(m.detail)
 	var cmd tea.Cmd
 	switch msg := msg.(type) {
@@ -170,19 +153,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = m.resize(msg)
 	case tea.KeyMsg:
 		cmd = m.updateKey(msg)
+	case tea.MouseMsg:
+		cmd = m.updateMouse(msg)
 	default:
-		if m.screen == screenDetail {
-			cmd = m.detail.update(msg)
+		if item, ok := m.detail.(*itemView); ok {
+			cmd = item.update(msg)
 		} else if m.filtering {
-			cmd = m.updateFilter(msg)
+			cmd = m.editFilter(msg)
 		}
 	}
 	return m, cmd
 }
 
 func (m *Model) ageTick() tea.Cmd {
-	// The list computes ages in View, and a list sync here would scroll the
-	// selection back into view.
 	m.refreshDetailTimes()
 	return nextAgeTick()
 }
@@ -210,7 +193,7 @@ func (m *Model) applyRefresh(refreshed refreshedMsg) tea.Cmd {
 	m.sessions = refreshed.sessions
 	m.discoveryErr = nil
 	m.status = "refreshed"
-	m.refreshList()
+	m.rebuildList()
 	if isOpen {
 		// A refresh rereads every session, so the open one counts as changed.
 		return m.reconcileOpenDetail(open, true)
@@ -287,9 +270,8 @@ func (m *Model) handleSessionUpdate(update source.SessionUpdate) tea.Cmd {
 }
 
 func (m *Model) resize(size tea.WindowSizeMsg) tea.Cmd {
-	selected := m.selectedIdentity()
+	selected := m.listPosition()
 	m.width, m.height = max(1, size.Width), max(3, size.Height)
-	m.columnFocus = snapColumnFocus(m.columnFocus, m.visibleListColumns(), sessionListColumnOrder)
 	m.syncList(selected)
 	if m.detail != nil {
 		m.detail.resize(m.width, m.height)
@@ -301,214 +283,25 @@ func (m *Model) resize(size tea.WindowSizeMsg) tea.Cmd {
 	return nil
 }
 
-func (m *Model) updateMouse(mouse tea.MouseMsg) tea.Cmd {
-	if m.helpOpen || (!isMouseWheel(mouse) && !isLeftMouseRelease(mouse)) {
-		return nil
-	}
-	if _, item := m.detail.(*itemView); item && isLeftMouseRelease(mouse) {
-		return nil
-	}
-	if m.screen == screenDetail {
-		m.detail = cloneDetailScreen(m.detail)
-		return m.updateDetailMouse(mouse)
-	}
-	if isMouseWheel(mouse) {
-		switch mouse.Button {
-		case tea.MouseButtonWheelUp:
-			m.listOffset = max(0, m.listOffset-mouseWheelRows)
-		case tea.MouseButtonWheelDown:
-			maxOffset := max(0, len(m.visible)-m.listRowCapacity())
-			m.listOffset = min(m.listOffset+mouseWheelRows, maxOffset)
-		}
-	}
-	if !m.filtering && isLeftMouseRelease(mouse) && mouse.X > 0 && mouse.X < m.width-1 {
-		if index, ok := m.rowAtY(mouse.Y); ok {
-			alreadySelected := index == m.cursor
-			m.cursor = index
-			m.filterSelection = m.selectedIdentity()
-			if alreadySelected {
-				return m.openListSelection()
-			}
-		}
-	}
-	return nil
-}
-
-func (m *Model) updateKey(keyMsg tea.KeyMsg) tea.Cmd {
-	if key.Matches(keyMsg, m.keys.Quit) && (!m.filtering || keyMsg.String() == "ctrl+c") {
-		return tea.Quit
-	}
-	if m.helpOpen {
-		if key.Matches(keyMsg, m.keys.Help, m.keys.Back) {
-			m.helpOpen = false
-		}
-		return nil
-	}
-	if m.filtering {
-		return m.updateFilter(keyMsg)
-	}
-	if key.Matches(keyMsg, m.keys.Theme) {
-		m.cycleTheme()
-		return nil
-	}
-	if key.Matches(keyMsg, m.keys.Help) {
-		m.helpOpen = true
-		return nil
-	}
-	if key.Matches(keyMsg, m.keys.TimeFormat) {
-		m.toggleTimeFormat()
-		return nil
-	}
-	if m.screen == screenDetail {
-		return m.updateDetailKey(keyMsg)
-	}
-	return m.updateListKey(keyMsg)
-}
-
-func (m *Model) updateDetailKey(keyMsg tea.KeyMsg) tea.Cmd {
-	if key.Matches(keyMsg, m.keys.Back) {
-		if last := len(m.detailStack) - 1; last >= 0 {
-			m.detail = m.detailStack[last]
-			m.detailStack = m.detailStack[:last]
-		} else {
-			m.screen = screenList
-			m.detail = nil
-		}
-		return nil
-	}
-	if key.Matches(keyMsg, m.keys.Collapse, m.keys.Expand) {
-		if detail, ok := m.detail.(*detailState); ok && detail.tab == tabTimeline {
-			detail.setFocusedExpanded(key.Matches(keyMsg, m.keys.Expand))
-			return nil
-		}
-	}
-	if keyMsg.String() == "enter" || keyMsg.String() == "l" {
-		if opened, cmd := m.activateDetailSelection(); opened {
-			return cmd
-		}
-	}
-	return m.detail.update(keyMsg)
-}
-
-func (m *Model) updateFilter(msg tea.Msg) tea.Cmd {
-	if keyMsg, ok := msg.(tea.KeyMsg); ok {
-		switch keyMsg.String() {
-		case "esc":
-			selected := m.filterSelection
-			m.filtering = false
-			m.filter.Reset()
-			m.filter.Blur()
-			m.applyFilter()
-			m.syncList(selected)
-			return nil
-		case "enter":
-			m.filtering = false
-			m.filter.Blur()
-			return nil
-		}
-	}
-	return m.editFilter(msg)
-}
-
 func (m *Model) editFilter(msg tea.Msg) tea.Cmd {
+	before := m.filter.Value()
+	selected := m.listPosition()
 	var cmd tea.Cmd
 	m.filter, cmd = m.filter.Update(msg)
-	m.applyFilter()
-	m.syncList(m.filterSelection)
+	if before != m.filter.Value() {
+		m.applyFilter()
+		if selected.key == "" {
+			selected = m.filterSelection
+		}
+		m.syncList(selected)
+	}
 	return cmd
 }
 
-func (m *Model) updateListKey(msg tea.KeyMsg) tea.Cmd {
-	switch {
-	case !m.discoveryLoading && key.Matches(msg, m.keys.Refresh) && m.registry != nil:
-		m.status = refreshingStatus
-		m.refreshGeneration++
-		return refreshSessions(m.ctx, m.registry, m.refreshGeneration)
-	case msg.Type == tea.KeyRunes && len(msg.Runes) > 0 && msg.Runes[0] == '/':
-		if selected := m.selectedIdentity(); selected != "" {
-			m.filterSelection = selected
-		}
-		m.filtering = true
-		focusCmd := m.filter.Focus()
-		if len(msg.Runes) == 1 {
-			return focusCmd
-		}
-		return tea.Batch(focusCmd, m.editFilter(tea.KeyMsg{Type: tea.KeyRunes, Runes: msg.Runes[1:]}))
-	case key.Matches(msg, m.keys.ColumnLeft, m.keys.ColumnRight):
-		delta := -1
-		if key.Matches(msg, m.keys.ColumnRight) {
-			delta = 1
-		}
-		m.columnFocus = moveColumnFocus(m.columnFocus, m.visibleListColumns(), sessionListColumnOrder, delta)
-	case key.Matches(msg, m.keys.SortColumn, m.keys.SortAge, m.keys.SortTitle):
-		kind := m.columnFocus
-		if key.Matches(msg, m.keys.SortAge) {
-			kind = columnAge
-		} else if key.Matches(msg, m.keys.SortTitle) {
-			kind = columnTitle
-		}
-		if columnVisible(kind, m.visibleListColumns()) {
-			m.columnFocus = kind
-		}
-		m.sortState = m.sortState.press(kind)
-		m.rebuildList()
-	default:
-		switch msg.String() {
-		case "a":
-			m.agent = agents.Next(m.agent)
-			m.rebuildList()
-		case "enter":
-			return m.openListSelection()
-		case "j", "down":
-			m.moveListSelection(1)
-		case "k", "up":
-			m.moveListSelection(-1)
-		case "pgdown":
-			m.moveListSelection(max(1, m.listRowCapacity()))
-		case "pgup":
-			m.moveListSelection(-max(1, m.listRowCapacity()))
-		case "home", "g":
-			m.cursor = 0
-			m.ensureListSelectionVisible()
-			m.filterSelection = m.selectedIdentity()
-		case "end", "G":
-			m.cursor = max(0, len(m.visible)-1)
-			m.ensureListSelectionVisible()
-			m.filterSelection = m.selectedIdentity()
-		}
-	}
-	return nil
-}
-
-func isLeftMouseRelease(mouse tea.MouseMsg) bool {
-	return mouse.Action == tea.MouseActionRelease && mouse.Button == tea.MouseButtonLeft
-}
-
-func isMouseWheel(mouse tea.MouseMsg) bool {
-	return tea.MouseEvent(mouse).IsWheel()
-}
-
-func (m *Model) updateDetailMouse(mouse tea.MouseMsg) tea.Cmd {
-	if isMouseWheel(mouse) {
-		m.detail.scrollWheel(mouse.Button)
-		return nil
-	}
-	detail, ok := m.detail.(*detailState)
-	if !ok || !isLeftMouseRelease(mouse) || mouse.X <= 0 || mouse.X >= m.width-1 {
-		return nil
-	}
-	index, ok := detail.rowAtY(mouse.Y)
-	if !ok {
-		return nil
-	}
-	detail.selectRow(index)
-	return nil
-}
-
-func (m *Model) activateDetailSelection() (bool, tea.Cmd) {
+func (m *Model) activateDetailSelection() tea.Cmd {
 	detail, ok := m.detail.(*detailState)
 	if !ok {
-		return false, nil
+		return nil
 	}
 	if subagent := detail.focusedSubagent(); subagent != nil {
 		wrap := detail.wrap
@@ -520,22 +313,19 @@ func (m *Model) activateDetailSelection() (bool, tea.Cmd) {
 			crumbs = append(crumbs, subagentCrumbLabels(detail.session, subagent)...)
 		}
 		m.detailStack = append(m.detailStack, m.detail)
-		child := newDetailStateBase(subagent, m.width, m.height, m.styles)
+		child := newDetailStateBase(subagent, m.styles)
 		child.now = m.now()
 		child.absoluteTime = m.absoluteTime
 		child.crumbs = crumbs
 		child.defaultExpanded = detail.defaultExpanded
 		child.wrap = wrap
 		child.subagentSort = detail.subagentSort
-		child.subagentColumnFocus = detail.subagentColumnFocus
-		child.focus = -1
 		child.resize(m.width, m.height)
-		child.anchorBottom()
 		m.detail = child
 		if m.registry == nil {
-			return true, nil
+			return nil
 		}
-		return true, m.startChildDetailLoad(child, nil)
+		return m.startChildDetailLoad(child, nil)
 	}
 	if event, exists := detail.focusedEvent(); exists {
 		crumbs := append([]string(nil), detail.crumbs...)
@@ -547,11 +337,11 @@ func (m *Model) activateDetailSelection() (bool, tea.Cmd) {
 		m.itemGeneration++
 		item.ctx = m.ctx
 		item.generation = m.itemGeneration
-		item.focusKey = detail.focusables[detail.focus].key
+		item.focusKey = detail.focusKey()
 		m.detail = item
-		return true, item.requestRaw()
+		return item.requestRaw()
 	}
-	return false, nil
+	return nil
 }
 
 // previous is the screen being replaced, or nil when opening a new one.
@@ -607,21 +397,19 @@ func (m *Model) openListSelection() tea.Cmd {
 		return nil
 	}
 	index := min(m.cursor, len(m.visible)-1)
-	m.screen = screenDetail
 	m.detailStack = nil
-	detail := newDetailState(m.visible[index], m.width, m.height, m.styles)
+	detail := newDetailStateBase(m.visible[index], m.styles)
 	detail.now = m.now()
 	detail.absoluteTime = m.absoluteTime
-	detail.rebuild()
-	detail.anchorBottom()
-	m.detail = detail
-	if m.registry == nil {
-		return nil
+	var cmd tea.Cmd
+	if m.registry != nil {
+		detail.markLoading(0, nil, nil)
+		m.detailGeneration++
+		cmd = loadDetail(m.ctx, m.registry, detail.session, m.detailGeneration)
 	}
-	detail.markLoading(0, nil, nil)
-	detail.rebuild()
-	m.detailGeneration++
-	return loadDetail(m.ctx, m.registry, m.visible[index], m.detailGeneration)
+	detail.resize(m.width, m.height)
+	m.detail = detail
+	return cmd
 }
 
 func detailCrumbLabel(session *model.Session) string {
@@ -756,7 +544,7 @@ func (m *Model) replaceDetailTree(root *model.Session, reloadChildren bool) tea.
 		replacements = append(replacements, replacement)
 	}
 	if len(replacements) == 0 {
-		m.screen, m.detail, m.detailStack = screenList, nil, nil
+		m.detail, m.detailStack = nil, nil
 		return nil
 	}
 	last := len(replacements) - 1
@@ -781,7 +569,7 @@ func (m *Model) replacementItemView(previous *itemView, parent *detailState) (*i
 	replacement.generation = m.itemGeneration
 	rawCmd := replacement.requestRaw()
 	replacement.focusKey = previous.focusKey
-	replacement.viewport.SetYOffset(offset)
+	replacement.moveTo(offset)
 	if rawCmd != nil {
 		replacement.restoreYOffset = &offset
 	}
@@ -810,28 +598,19 @@ func (m *Model) replacementDetailState(previous *detailState, session, root *mod
 
 func captureDetailRestoreState(detail *detailState) detailRestoreState {
 	restore := detailRestoreState{
-		viewportOffset:      detail.viewport.YOffset,
-		pinned:              detail.followingTail(),
-		defaultExpanded:     detail.defaultExpanded,
-		focus:               detail.focus,
-		lineOffset:          detail.selectedLineOffset(),
-		selectedLine:        detail.selectedLine,
-		focusKey:            detail.focusKey(),
-		wrap:                detail.wrap,
-		tab:                 detail.tab,
-		subagentSort:        detail.subagentSort,
-		subagentColumnFocus: detail.subagentColumnFocus,
-		expanded:            make(map[string]bool, len(detail.expanded)),
-		tabFocusKeys:        detail.tabFocusKeys,
+		position: detail.position(), saved: detail.saved,
+		defaultExpanded: detail.defaultExpanded,
+		wrap:            detail.wrap,
+		tab:             detail.tab,
+		subagentSort:    detail.subagentSort,
+		expanded:        detail.expanded,
 	}
-	for key, expanded := range detail.expanded {
-		restore.expanded[key] = expanded
-	}
+
 	return restore
 }
 
 func (m *Model) replacementDetailStateFromRestore(restore detailRestoreState, session *model.Session, crumbs []string) *detailState {
-	replacement := newDetailStateBase(session, m.width, m.height, m.styles)
+	replacement := newDetailStateBase(session, m.styles)
 	replacement.now = m.now()
 	replacement.absoluteTime = m.absoluteTime
 	replacement.wrap = restore.wrap
@@ -839,41 +618,15 @@ func (m *Model) replacementDetailStateFromRestore(restore detailRestoreState, se
 	replacement.crumbs = append([]string(nil), crumbs...)
 	replacement.tab = restore.tab
 	replacement.subagentSort = restore.subagentSort
-	replacement.subagentColumnFocus = restore.subagentColumnFocus
-	for key, expanded := range restore.expanded {
-		replacement.expanded[key] = expanded
-	}
+	replacement.expanded = restore.expanded
 	replacement.restoreView(restore, m.width, m.height)
 	return replacement
 }
 
 func (d *detailState) restoreView(restore detailRestoreState, width, height int) {
-	d.tabFocusKeys = restore.tabFocusKeys
-	d.focus = restore.focus
-	if restore.pinned {
-		d.tabFocusKeys[tabTimeline] = ""
-		d.focus = -1
-	}
-	d.resize(width, height)
-	if !restore.pinned {
-		d.viewport.SetYOffset(restore.viewportOffset)
-		if d.tab == tabOverview && restore.focusKey == "" && restore.selectedLine >= 0 && len(d.focusables) > 0 {
-			d.selectRow(min(restore.selectedLine, d.focusables[0].line-1))
-		}
-		for index, item := range d.focusables {
-			if item.key == restore.focusKey {
-				d.focus = index
-				d.updateSelection(d.focusedLine(restore.lineOffset))
-				break
-			}
-		}
-	}
-	if restore.pinned {
-		d.anchorBottom()
-	}
-	if d.tab == tabTimeline && !restore.pinned {
-		d.viewport.SetYOffset(restore.viewportOffset)
-	}
+	d.width, d.height = width, height
+	d.saved = restore.saved
+	d.build(restore.position)
 }
 
 func (m *Model) cycleTheme() {
@@ -890,7 +643,6 @@ func (m *Model) cycleTheme() {
 
 func (m *Model) toggleTimeFormat() {
 	m.absoluteTime = !m.absoluteTime
-	m.columnFocus = snapColumnFocus(m.columnFocus, m.visibleListColumns(), sessionListColumnOrder)
 	m.refreshDetailTimes()
 }
 
@@ -901,7 +653,7 @@ func (m *Model) refreshDetailTimes() {
 		if detail, ok := screen.(*detailState); ok {
 			detail.now = now
 			detail.absoluteTime = m.absoluteTime
-			detail.rebuildPreservingViewport()
+			detail.rebuild()
 		} else if item, ok := screen.(*itemView); ok {
 			item.setNow(now)
 		}
@@ -944,7 +696,7 @@ func (m *Model) applySessionUpdate(update source.SessionUpdate) {
 	// and discovery has already attributed ownership across it.
 	if update.DiscoveryComplete && len(m.discoveryTouched) == 0 && len(m.sessions) == 0 && len(update.RemovedPaths) == 0 {
 		m.sessions = append([]*model.Session(nil), update.Sessions...)
-		m.refreshList()
+		m.rebuildList()
 		return
 	}
 	removed := make(map[string]bool, len(update.RemovedPaths))
@@ -976,7 +728,7 @@ func (m *Model) applySessionUpdate(update source.SessionUpdate) {
 		}
 	}
 	source.AttributeOwnership(m.sessions)
-	m.refreshList()
+	m.rebuildList()
 }
 
 type ownershipAttribution struct {
@@ -1049,7 +801,7 @@ func (m *Model) reconcileOpenDetail(open openDetailSnapshot, changed bool) tea.C
 		}
 		return m.replaceDetailTree(session, false)
 	}
-	m.screen, m.detail, m.detailStack = screenList, nil, nil
+	m.detail, m.detailStack = nil, nil
 	return nil
 }
 
@@ -1086,7 +838,7 @@ func (m *Model) refreshOpenOwnership(path string, previous ownershipAttribution)
 	}
 	copyOwnershipAttribution(root.session, summary)
 	if root.tab == tabOverview {
-		root.rebuildPreservingViewport()
+		root.rebuild()
 	}
 }
 
@@ -1134,14 +886,8 @@ func (m *Model) applyChildDetailLoaded(loaded childDetailLoadedMsg) tea.Cmd {
 		}
 
 		restore := captureDetailRestoreState(previous)
-		if previous.loadRestore != nil {
-			prior := *previous.loadRestore
-			if previous.tab == tabTimeline {
-				restore.focusKey = prior.focusKey
-				restore.focus = prior.focus
-				restore.pinned = prior.pinned
-				restore.viewportOffset = prior.viewportOffset
-			}
+		if previous.loadRestore != nil && previous.tab == tabTimeline {
+			restore.position = previous.loadRestore.position
 		}
 		replacement := m.replacementDetailStateFromRestore(restore, loaded.session, previous.crumbs)
 		replacement.markLoaded()
@@ -1236,37 +982,19 @@ func cloneSessionGraph(session *model.Session, cloned map[*model.Session]*model.
 	return &copy
 }
 
-// rebuildList serves user changes to the sort or agent filter. Background
-// changes use refreshList.
 func (m *Model) rebuildList() {
-	selected := m.selectedIdentity()
-	m.reorderList()
-	m.syncList(selected)
-}
+	selected := m.listPosition()
 
-// refreshList keeps the scroll offset when the reader has scrolled the
-// selection out of view, because a change the reader did not make must not
-// undo that scroll. A selection that was in view stays in view.
-func (m *Model) refreshList() {
-	selected := m.selectedIdentity()
-	selectionVisible := m.cursor >= m.listOffset && m.cursor < m.listOffset+m.listRowCapacity()
-	m.reorderList()
-	m.selectIdentity(selected)
-	if selectionVisible {
-		m.ensureListSelectionVisible()
-	} else {
-		m.clampListOffset()
-	}
-}
-
-func (m *Model) reorderList() {
 	state := m.sortState
 	if !state.active {
 		state = sortState{kind: columnAge, desc: true, active: true}
 	}
 	sortSessions(m.sessions, state)
 	m.applyFilter()
+	m.syncList(selected)
 }
+
+func (m Model) listPosition() anchor { return m.anchor(m.selectedIdentity()) }
 
 func (m Model) selectedIdentity() string {
 	if len(m.visible) == 0 {
@@ -1276,58 +1004,15 @@ func (m Model) selectedIdentity() string {
 	return sessionIdentity(m.visible[index])
 }
 
-func (m *Model) syncList(selected string) {
-	m.selectIdentity(selected)
-	m.ensureListSelectionVisible()
-}
-
-func (m *Model) selectIdentity(selected string) {
-	cursor := min(m.cursor, max(0, len(m.visible)-1))
+func (m *Model) syncList(selected anchor) {
+	cursor := selected.row
 	for index, session := range m.visible {
-		if sessionIdentity(session) == selected {
+		if sessionIdentity(session) == selected.key {
 			cursor = index
 			break
 		}
 	}
-	m.cursor = cursor
-	if !m.filtering {
-		if current := m.selectedIdentity(); current != "" {
-			m.filterSelection = current
-		}
-	}
-}
-
-func (m *Model) moveListSelection(delta int) {
-	if len(m.visible) == 0 {
-		m.cursor, m.listOffset = 0, 0
-		return
-	}
-	m.cursor = max(0, min(m.cursor+delta, len(m.visible)-1))
-	m.ensureListSelectionVisible()
-	m.filterSelection = m.selectedIdentity()
-}
-
-func (m Model) listRowCapacity() int {
-	return newListLayout(m.height, m.filtering).rowCapacity
-}
-
-func (m *Model) ensureListSelectionVisible() {
-	capacity := m.listRowCapacity()
-	if m.cursor < m.listOffset {
-		m.listOffset = m.cursor
-	} else if m.cursor >= m.listOffset+capacity {
-		m.listOffset = m.cursor - capacity + 1
-	}
-	m.clampListOffset()
-}
-
-func (m *Model) clampListOffset() {
-	capacity := m.listRowCapacity()
-	if capacity <= 0 || len(m.visible) == 0 {
-		m.listOffset = 0
-		return
-	}
-	m.listOffset = max(0, min(m.listOffset, len(m.visible)-capacity))
+	m.restore(cursor, selected.screenRow, len(m.visible), m.listLayout().rowCapacity)
 }
 
 func (m *Model) applyFilter() {
@@ -1376,15 +1061,7 @@ func (m *Model) updateVisibleSummary() {
 	m.visibleCost = total
 }
 
-func (m Model) View() string {
-	if m.helpOpen {
-		return m.helpView()
-	}
-	if m.screen == screenDetail && m.detail != nil {
-		return m.detail.view()
-	}
-	return m.listView()
-}
+func (m Model) View() string { return m.render(nil) }
 
 // StaticView renders every visible row for output that is not a terminal.
 func (m Model) StaticView() string {
@@ -1394,5 +1071,6 @@ func (m Model) StaticView() string {
 	}
 	// Four rows hold the session panel borders, its header, and the key bar.
 	m.height = max(m.height, len(m.visible)+contextHeight+4)
-	return m.listView()
+	m.syncList(m.listPosition())
+	return m.View()
 }

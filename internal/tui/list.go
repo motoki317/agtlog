@@ -87,64 +87,26 @@ func newSessionPresentation(session *model.Session) sessionPresentation {
 }
 
 type listLayout struct {
-	contextHeight      int
-	sessionsHeight     int
-	keyBarHeight       int
-	rowCapacity        int
-	sessionRowsY       int
-	compact            bool
-	compactPanelHeight int
+	contextHeight, sessionsHeight, rowCapacity int
+	pins
 }
 
-func newListLayout(height int, filtering bool) listLayout {
-	height = max(3, height)
+func (m Model) listLayout() listLayout {
 	contextHeight := 3
-	if filtering {
+	if m.filtering {
 		contextHeight++
 	}
-	// A full layout needs the context panel, the key bar, and a session panel
-	// that holds two borders, a header, and one row.
-	if height < contextHeight+5 {
-		keyBarHeight := 1
-		if height == 3 {
-			keyBarHeight = 0
-		}
-		panelHeight := height - keyBarHeight
-		rowCapacity := 0
-		if panelHeight >= 4 {
-			rowCapacity = 1
-		}
-		sessionRowsY := 2
-		if filtering {
-			sessionRowsY++
-		}
-		return listLayout{compact: true, compactPanelHeight: panelHeight, keyBarHeight: keyBarHeight, rowCapacity: rowCapacity, sessionRowsY: sessionRowsY}
+	if m.height < contextHeight+5 {
+		contextHeight = 0
 	}
-	sessionsHeight := height - contextHeight - 1
-	return listLayout{
-		contextHeight: contextHeight, sessionsHeight: sessionsHeight, keyBarHeight: 1,
-		rowCapacity: max(0, sessionsHeight-3), sessionRowsY: contextHeight + 2,
-	}
-}
+	height := panelHeight(m.height) - contextHeight
 
-func (m Model) rowAtY(y int) (int, bool) {
-	layout := newListLayout(m.height, m.filtering)
-	if layout.compact {
-		if y != layout.sessionRowsY || layout.sessionRowsY >= layout.compactPanelHeight-1 || layout.rowCapacity == 0 || len(m.visible) == 0 {
-			return 0, false
-		}
-		return m.compactListIndex(), true
+	available := height - 2
+	if contextHeight == 0 && m.filtering && available > 1 {
+		available--
 	}
-	row := y - layout.sessionRowsY
-	index := m.listOffset + row
-	if row < 0 || row >= layout.rowCapacity || index < 0 || index >= len(m.visible) {
-		return 0, false
-	}
-	return index, true
-}
-
-func (m Model) compactListIndex() int {
-	return max(0, min(m.listOffset, len(m.visible)-1))
+	p := pinned(available, topViews[m.tab], true)
+	return listLayout{contextHeight, height, available - p.height(), p}
 }
 
 func listColumns(width int, absolute ...bool) []listColumn {
@@ -447,62 +409,75 @@ func compactDollars(usd float64, maxWidth int) string {
 	return strings.Repeat("9", max(1, maxWidth))
 }
 
-func (m Model) listView() string {
-	layout := newListLayout(m.height, m.filtering)
-	if layout.compact {
-		return m.compactListView(layout)
-	}
-	context := m.listSummary()
+func (m Model) listView(h *hit) string {
+	layout := m.listLayout()
 	innerWidth := max(0, m.width-2)
-	contextLine := fitPlain(context, innerWidth, false)
-	contextLines := []panelLine{{plain: contextLine, styled: m.styles.row.Render(contextLine)}}
-	contextHeight := layout.contextHeight
+	var context, content []panelLine
+	if layout.contextHeight > 0 {
+		summary := fitPlain(m.listSummary(), innerWidth, false)
+		context = append(context, panelLine{plain: summary})
+	}
 	if m.filtering {
-		filterLine := m.filterInputLine(innerWidth)
-		contextLines = append(contextLines, panelLine{plain: filterLine, styled: m.styles.accent.Render(filterLine)})
+		line := m.filterInputLine(innerWidth)
+		filter := panelLine{plain: line, styled: m.styles.accent.Render(line)}
+		if layout.contextHeight > 0 {
+			context = append(context, filter)
+		} else if layout.sessionsHeight > 3 {
+			content = append(content, filter)
+		}
 	}
-	contextPanel := renderPanel("agtlog", "", contextLines, m.width, contextHeight, m.styles)
-	sessionsPanel := m.sessionsPanel(layout.sessionsHeight)
-	keyBar := m.renderKeyBar()
-	return strings.Join([]string{contextPanel, sessionsPanel, keyBar}, "\n")
-}
-
-func (m Model) compactListView(layout listLayout) string {
-	innerWidth := max(0, m.width-2)
-	summary := fitPlain(m.listSummary(), innerWidth, false)
-	content := make([]panelLine, 0, max(0, layout.compactPanelHeight-2))
-	if m.filtering {
-		plain := m.filterInputLine(innerWidth)
-		content = append(content, panelLine{plain: plain, styled: m.styles.accent.Render(plain)})
+	var panels []string
+	if len(context) > 0 {
+		panels = append(panels, renderPanel("agtlog", "", context, m.width, layout.contextHeight, m.styles))
 	}
-	if len(content) < layout.compactPanelHeight-2 {
-		content = append(content, panelLine{plain: summary, styled: m.styles.row.Render(summary)})
+	nav := panelNav{views: topViews[:], active: m.tab, scroll: m.scroll, pins: layout.pins}
+	if m.filtering && layout.sessionsHeight == 3 && layout.contextHeight == 0 {
+		remaining := m.width - 5 - ansi.StringWidth("["+topViews[m.tab].title+"] · ")
+		nav.suffix = " · " + strings.TrimSpace(m.filterInputLine(remaining))
+	} else if m.filter.Value() != "" || m.agent != "" {
+		nav.suffix = " · filtered"
 	}
-	if len(content) < layout.compactPanelHeight-2 {
-		if m.discoveryLoading {
-			plain := fitPlain(m.discoveryLoadingLabel(), innerWidth, false)
-			content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
-		} else if m.discoveryErr != nil {
-			plain := fitPlain("Session discovery failed; press r to retry.", innerWidth, false)
+	columns := m.visibleListColumns()
+	content = append(content, nav.pinnedLines(h, layout.contextHeight+1+len(content), innerWidth, columns, m.sortState, m.styles)...)
+	rowCapacity := layout.rowCapacity
+	if m.discoveryLoading {
+		plain := fitPlain(m.discoveryLoadingLabel(), innerWidth, false)
+		content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
+	} else if m.discoveryErr != nil {
+		plain := fitPlain("Session discovery failed.", innerWidth, false)
+		content = append(content, panelLine{plain: plain, styled: m.styles.warning.Render(plain)})
+		if rowCapacity > 1 {
+			plain = fitPlain(model.TerminalLine(m.discoveryErr.Error(), 160), innerWidth, false)
 			content = append(content, panelLine{plain: plain, styled: m.styles.warning.Render(plain)})
-		} else if len(m.visible) > 0 {
-			columns := listColumns(max(0, innerWidth-listCursorWidth), m.absoluteTime)
-			index := m.compactListIndex()
+		}
+		if rowCapacity > 2 {
+			plain = fitPlain("Press r to retry; press ? for keys.", innerWidth, false)
+			content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
+		}
+	} else {
+		for index := m.offset; index < min(m.count, m.offset+m.page); index++ {
+			h.bind(1, layout.contextHeight+1+len(content), innerWidth, "row", index)
 			content = append(content, renderSessionPanelLine(m.visible[index], m.now(), columns, innerWidth, index == m.cursor, m.styles))
-		} else {
-			plain := fitPlain("No sessions found.", innerWidth, false)
+		}
+	}
+	if !m.discoveryLoading && m.discoveryErr == nil && len(m.visible) == 0 {
+		plain := fitPlain("No sessions found.", innerWidth, false)
+		content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
+		if len(m.sessions) == 0 && rowCapacity > 1 {
+			if rowCapacity > 2 {
+				var homes []string
+				for _, definition := range agents.All() {
+					homes = append(homes, "~/"+definition.DefaultHome)
+				}
+				plain := fitPlain("Default homes: "+strings.Join(homes, ", ")+".", innerWidth, false)
+				content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
+			}
+			plain := fitPlain("Add homes with --<agent>-dir or AGTLOG_<AGENT>_DIRS. Press ? for keys.", innerWidth, false)
 			content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
 		}
 	}
-	for len(content) < layout.compactPanelHeight-2 {
-		plain := strings.Repeat(" ", innerWidth)
-		content = append(content, panelLine{plain: plain, styled: m.styles.row.Render(plain)})
-	}
-	panel := renderPanel("agtlog · Sessions", "", content, m.width, layout.compactPanelHeight, m.styles)
-	if layout.keyBarHeight == 0 {
-		return panel
-	}
-	return panel + "\n" + m.renderKeyBar()
+	panels = append(panels, nav.panel(h, layout.contextHeight, m.width, layout.sessionsHeight, content, m.styles))
+	return strings.Join(panels, "\n")
 }
 
 func (m Model) filterInputLine(width int) string {
@@ -530,68 +505,7 @@ func (m Model) filterInputLine(width int) string {
 	return fitPlain("/"+visible, width, false)
 }
 
-func (m Model) sessionsPanel(height int) string {
-	innerWidth := max(0, m.width-2)
-	innerHeight := max(0, height-2)
-	columns := listColumns(max(0, innerWidth-listCursorWidth), m.absoluteTime)
-	content := make([]panelLine, 0, innerHeight)
-	if innerHeight > 0 {
-		content = append(content, renderListHeaderLine(columns, innerWidth, m.sortState, m.columnFocus, m.styles))
-	}
-	rowCapacity := max(0, innerHeight-1)
-	if m.discoveryLoading && rowCapacity > 0 {
-		plain := fitPlain(m.discoveryLoadingLabel(), innerWidth, false)
-		content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
-	} else if m.discoveryErr != nil && rowCapacity > 0 {
-		plain := fitPlain("Session discovery failed.", innerWidth, false)
-		content = append(content, panelLine{plain: plain, styled: m.styles.warning.Render(plain)})
-		if rowCapacity > 1 {
-			plain = fitPlain(model.TerminalLine(m.discoveryErr.Error(), 160), innerWidth, false)
-			content = append(content, panelLine{plain: plain, styled: m.styles.warning.Render(plain)})
-		}
-		if rowCapacity > 2 {
-			plain = fitPlain("Press r to retry; press ? for keys.", innerWidth, false)
-			content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
-		}
-	} else {
-		start := min(max(0, m.listOffset), max(0, len(m.visible)-rowCapacity))
-		end := min(len(m.visible), start+rowCapacity)
-		for index := start; index < end; index++ {
-			content = append(content, renderSessionPanelLine(m.visible[index], m.now(), columns, innerWidth, index == m.cursor, m.styles))
-		}
-	}
-	if !m.discoveryLoading && m.discoveryErr == nil && len(m.visible) == 0 && rowCapacity > 0 {
-		plain := fitPlain("No sessions found.", innerWidth, false)
-		content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
-		if len(m.sessions) == 0 && rowCapacity > 1 {
-			if rowCapacity > 2 {
-				var homes []string
-				for _, definition := range agents.All() {
-					homes = append(homes, "~/"+definition.DefaultHome)
-				}
-				plain := fitPlain("Default homes: "+strings.Join(homes, ", ")+".", innerWidth, false)
-				content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
-			}
-			plain := fitPlain("Add homes with --<agent>-dir or AGTLOG_<AGENT>_DIRS. Press ? for keys.", innerWidth, false)
-			content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
-		}
-	}
-	for len(content) < innerHeight {
-		plain := strings.Repeat(" ", innerWidth)
-		content = append(content, panelLine{plain: plain, styled: m.styles.row.Render(plain)})
-	}
-	title := "Sessions"
-	if m.filter.Value() != "" || m.agent != "" {
-		title += " · filtered"
-	}
-	hint := ""
-	if len(m.visible) > rowCapacity && len(m.visible) > 0 {
-		hint = fmt.Sprintf("%d/%d", m.cursor+1, len(m.visible))
-	}
-	return renderPanel(title, hint, content, m.width, height, m.styles)
-}
-
-func renderListHeaderLine(columns []listColumn, width int, state sortState, focus listColumnKind, styles styles) panelLine {
+func renderListHeaderLine(columns []listColumn, width int, state sortState, styles styles, h *hit, y int) panelLine {
 	markerWidth := min(listCursorWidth, max(0, width))
 	bodyWidth := max(0, width-markerWidth)
 	marker := strings.Repeat(" ", markerWidth)
@@ -599,15 +513,18 @@ func renderListHeaderLine(columns []listColumn, width int, state sortState, focu
 		plain := strings.Repeat(" ", width)
 		return panelLine{plain: plain, styled: styles.header.Render(plain)}
 	}
-	header := tableHeader(columns, state, focus, styles)
+	header := tableHeader(columns, state, styles, h, y)
 	return panelLine{plain: marker + fitPlain(header.plain, bodyWidth, false), styled: styles.header.Render(marker) + header.styled}
 }
 
-func tableHeader(columns []listColumn, state sortState, focus listColumnKind, styles styles) panelLine {
+func tableHeader(columns []listColumn, state sortState, styles styles, h *hit, y int) panelLine {
 	plainCells := make([]string, len(columns))
 	styledCells := make([]string, len(columns))
+	x := 1 + listCursorWidth
 	for index, column := range columns {
-		cell := renderHeaderCell(column, state, column.kind == focus, styles)
+		h.bind(x, y, column.width, "sort", int(column.kind))
+		x += column.width + 1
+		cell := renderHeaderCell(column, state, styles)
 		plainCells[index] = cell.plain
 		styledCells[index] = cell.styled
 	}
@@ -617,7 +534,7 @@ func tableHeader(columns []listColumn, state sortState, focus listColumnKind, st
 	}
 }
 
-func renderHeaderCell(column listColumn, state sortState, focused bool, styles styles) panelLine {
+func renderHeaderCell(column listColumn, state sortState, styles styles) panelLine {
 	if column.width <= 0 {
 		return panelLine{}
 	}
@@ -634,9 +551,6 @@ func renderHeaderCell(column listColumn, state sortState, focused bool, styles s
 		plain = fitPlain(column.title, column.width, column.right)
 	}
 	style := styles.header
-	if focused {
-		style = styles.selected.Bold(true)
-	}
 	return panelLine{plain: plain, styled: style.Render(plain)}
 }
 
@@ -687,16 +601,6 @@ func styleSessionCell(cell string, session *model.Session, presentation sessionP
 		}
 	}
 	return styles.row.Render(cell)
-}
-
-func (m Model) renderKeyBar() string {
-	hints := []string{"↑/↓ move", "/ filter", "←/→ column", "⇧" + sortColumnKey + " sort", "a agent", timeFormatKey + " time", "↵ open", "r refresh", "mouse scroll/click"}
-	if !m.styles.mono {
-		hints = append(hints, "t theme")
-	}
-	hints = append(hints, "? help", "q quit")
-	plain := fitKeyHints(m.width, hints, []string{"mouse scroll/click", "t theme", "r refresh", "a agent", "⇧" + sortColumnKey + " sort", "←/→ column", "? help", "/ filter", "↑/↓ move", timeFormatKey + " time", "q quit", "↵ open"})
-	return m.styles.keyHint.Render(fitPlain(plain, m.width, false))
 }
 
 func (m Model) listSummary() string {
@@ -755,10 +659,10 @@ type panelLabel struct {
 }
 
 func renderPanel(title, bottomHint string, content []panelLine, width, height int, styles styles) string {
-	return renderPanelWithLabel(panelLabel{plain: title}, bottomHint, content, width, height, styles)
+	return renderPanelWithLabel(panelLabel{plain: title}, panelLabel{plain: bottomHint}, content, width, height, styles, nil, 0)
 }
 
-func renderPanelWithLabel(title panelLabel, bottomHint string, content []panelLine, width, height int, styles styles) string {
+func renderPanelWithLabel(title, bottom panelLabel, content []panelLine, width, height int, styles styles, h *hit, y int) string {
 	width, height = max(1, width), max(1, height)
 	if width == 1 {
 		return strings.TrimSuffix(strings.Repeat("|\n", height), "\n")
@@ -769,7 +673,8 @@ func renderPanelWithLabel(title panelLabel, bottomHint string, content []panelLi
 	border := widthSafeBorder(lipgloss.RoundedBorder())
 	innerWidth := width - 2
 	lines := make([]string, 0, height)
-	lines = append(lines, styles.border.Render(border.TopLeft)+panelRuleLabel(border.Top, title, innerWidth, false, styles)+styles.border.Render(border.TopRight))
+	top := panelRule(border.Top, title, innerWidth, false, styles, h, y)
+	lines = append(lines, styles.border.Render(border.TopLeft)+top+styles.border.Render(border.TopRight))
 	for index := 0; index < height-2; index++ {
 		line := panelLine{}
 		if index < len(content) {
@@ -782,7 +687,7 @@ func renderPanelWithLabel(title panelLabel, bottomHint string, content []panelLi
 		}
 		lines = append(lines, styles.border.Render(border.Left)+rendered+styles.border.Render(border.Right))
 	}
-	lines = append(lines, styles.border.Render(border.BottomLeft)+panelRule(border.Bottom, bottomHint, innerWidth, true, styles)+styles.border.Render(border.BottomRight))
+	lines = append(lines, styles.border.Render(border.BottomLeft)+panelRule(border.Bottom, bottom, innerWidth, true, styles, h, y+height-1)+styles.border.Render(border.BottomRight))
 	return strings.Join(lines, "\n")
 }
 
@@ -803,28 +708,28 @@ func widthSafeBorder(candidate lipgloss.Border) lipgloss.Border {
 	return candidate
 }
 
-func panelRule(rule, label string, width int, right bool, styles styles) string {
-	return panelRuleLabel(rule, panelLabel{plain: label}, width, right, styles)
-}
-
-func panelRuleLabel(rule string, label panelLabel, width int, right bool, styles styles) string {
-	if label.plain == "" || width < 4 {
-		return styles.border.Render(strings.Repeat(rule, width))
+func panelRule(rule string, label panelLabel, width int, right bool, st styles, h *hit, y int) string {
+	if width < 4 {
+		return st.border.Render(strings.Repeat(rule, width))
 	}
-	// Not model.TerminalLine: the detail tab label separates its tabs with two
-	// spaces, and the styled label applies only while plain is unchanged.
-	plain := ansi.Truncate(strings.TrimSpace(model.TerminalText(label.plain)), max(1, width-3), "…")
-	styled := styles.title.Render(plain)
-	if plain == label.plain && label.styled != "" {
-		styled = label.styled
+	plain := ansi.Truncate(strings.TrimSpace(model.TerminalText(label.plain)), width-3, "…")
+	styled := label.styled
+	if plain != label.plain || styled == "" {
+		styled = st.title.Render(plain)
 	}
-	decorated := " " + plain + " "
-	remaining := max(0, width-ansi.StringWidth(decorated))
-	decoratedStyled := styles.title.Render(" ") + styled + styles.title.Render(" ")
-	if right {
-		return styles.border.Render(strings.Repeat(rule, remaining)) + decoratedStyled
+	left, end := "", ""
+	if plain != "" {
+		padded := st.title.Render(" ") + styled + st.title.Render(" ")
+		if right {
+			end = padded
+		} else {
+			left = st.border.Render(rule) + padded
+		}
 	}
-	return styles.border.Render(rule) + decoratedStyled + styles.border.Render(strings.Repeat(rule, max(0, remaining-1)))
+	if right && h != nil && h.compact != nil {
+		left = st.keyHint.Render(keyBar(h.compact, h, 1, y, width-ansi.StringWidth(end)))
+	}
+	return left + st.border.Render(strings.Repeat(rule, max(0, width-ansi.StringWidth(left+end)))) + end
 }
 
 func fitPlain(value string, width int, right bool) string {
