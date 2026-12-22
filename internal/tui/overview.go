@@ -17,7 +17,7 @@ type activityColumn struct {
 }
 
 func activityLines(session *model.Session, width int) []detailLine {
-	columns := []activityColumn{{"Activity", 12}, {"TURNS", 5}, {"TOKENS", 6}, {"COST", 7}}
+	columns := []activityColumn{{"Activity", 12}, {"STEPS", 5}, {"TOKENS", 6}, {"COST", 7}}
 	columnsWidth := func() int {
 		total := max(0, len(columns)-1)
 		for _, column := range columns {
@@ -33,7 +33,7 @@ func activityLines(session *model.Session, width int) []detailLine {
 			}
 		}
 	}
-	for _, name := range []string{"Activity", "TURNS", "COST"} {
+	for _, name := range []string{"Activity", "STEPS", "COST"} {
 		for i, column := range columns {
 			if column.title == name && columnsWidth() > width {
 				columns[i].width -= min(column.width-1, columnsWidth()-width)
@@ -43,7 +43,7 @@ func activityLines(session *model.Session, width int) []detailLine {
 	for len(columns) > 0 && columnsWidth() > width {
 		columns = columns[:len(columns)-1]
 	}
-	row := func(label string, turns int, usage model.Usage, cost model.Cost, header bool) detailLine {
+	row := func(label string, steps int, usage model.Usage, cost model.Cost, header bool) detailLine {
 		cells := make([]string, len(columns))
 		for i, column := range columns {
 			value := column.title
@@ -51,8 +51,8 @@ func activityLines(session *model.Session, width int) []detailLine {
 				switch column.title {
 				case "Activity":
 					value = label
-				case "TURNS":
-					value = compactCount(int64(turns), column.width)
+				case "STEPS":
+					value = compactCount(int64(steps), column.width)
 				case "TOKENS":
 					value = humanTokens(usage.TotalTokens())
 				case "COST":
@@ -67,10 +67,10 @@ func activityLines(session *model.Session, width int) []detailLine {
 		}
 		return detailLine{text: strings.Join(cells, " "), role: role, nowrap: true}
 	}
-	lines := []detailLine{row("", 0, model.Usage{}, model.Cost{}, true), row("own", session.Turns(), session.OwnedSelfUsage(), session.OwnedSelfCost(), false)}
+	lines := []detailLine{row("", 0, model.Usage{}, model.Cost{}, true), row("own", session.Steps(), session.OwnedSelfUsage(), session.OwnedSelfCost(), false)}
 	if len(session.Subagents) > 0 {
-		turns := session.TotalTurns()
-		lines = append(lines, row("subagents", turns-session.Turns(), session.OwnedDescendantUsage(), session.OwnedDescendantCost(), false), row("total", turns, session.OwnedUsage(), session.OwnedCost(), false))
+		steps := session.TotalSteps()
+		lines = append(lines, row("subagents", steps-session.Steps(), session.OwnedDescendantUsage(), session.OwnedDescendantCost(), false), row("total", steps, session.OwnedUsage(), session.OwnedCost(), false))
 	}
 	return lines
 }
@@ -107,7 +107,7 @@ func (d *detailState) overviewLines() []detailLine {
 		totalCost := session.TotalCost()
 		cost := formatCost(totalCost)
 		label := selectedModelLabel(session, totalCost)
-		lines = append(lines, detailLine{text: subagentRow(item, d.now, columns, label, session.TotalTurns(), cost), nowrap: true, key: sessionIdentity(session), subagent: true, subagentSession: session, subagentCost: cost, role: detailRow, agent: session.Agent})
+		lines = append(lines, detailLine{text: subagentRow(item, d.now, columns, label, session.TotalSteps(), cost), nowrap: true, key: sessionIdentity(session), subagent: true, subagentSession: session, subagentCost: cost, role: detailRow, agent: session.Agent})
 	}
 	return lines
 }
@@ -352,7 +352,7 @@ func (d *detailState) sortSubagents(kind listColumnKind) {
 
 func subagentColumns(width int, absoluteTime bool) []listColumn {
 	return tableColumns(width, absoluteTime, subagentColumnOrder, []columnLimit{
-		{columnAge, 0}, {columnTurns, 0}, {columnTitle, 4}, {columnModel, 9}, {columnModel, 0},
+		{columnAge, 0}, {columnSteps, 0}, {columnTitle, 4}, {columnModel, 9}, {columnModel, 0},
 		{columnTitle, 1}, {columnAgent, 1}, {columnCost, 1}, {columnCost, 0}, {columnTitle, 0},
 	})
 }
@@ -361,7 +361,7 @@ var subagentColumnOrder = []listColumnKind{
 	columnAgent,
 	columnTitle,
 	columnModel,
-	columnTurns,
+	columnSteps,
 	columnCost,
 	columnAge,
 }
@@ -370,8 +370,8 @@ func (d *detailState) visibleSubagentColumns() []listColumn {
 	return subagentColumns(max(0, d.viewport.Width-2), d.absoluteTime)
 }
 
-func subagentRow(item flattenedSubagent, now time.Time, columns []listColumn, label modelLabel, turns int, cost string) string {
-	presentation := sessionPresentation{subagent: &item, subagentCost: cost, model: label, turns: turns}
+func subagentRow(item flattenedSubagent, now time.Time, columns []listColumn, label modelLabel, steps int, cost string) string {
+	presentation := sessionPresentation{subagent: &item, subagentCost: cost, model: label, steps: steps}
 	row, _ := sessionRow(item.s, presentation, now, columns)
 	return row
 }
@@ -439,7 +439,7 @@ func (d *detailState) styleSubagentLine(line string, detail detailLine) string {
 	columnOffset := min(2, ansi.StringWidth(line))
 	for _, column := range d.visibleSubagentColumns() {
 		end := columnOffset + column.width
-		if column.kind == columnTurns {
+		if column.kind == columnSteps {
 			startByte := len(ansi.Cut(line, 0, columnOffset))
 			endByte := startByte + len(ansi.Cut(line, columnOffset, end))
 			cells = append(cells, styleCell{start: startByte, end: endByte, style: d.styles.muted})

@@ -20,10 +20,10 @@ func TestOverviewActivityUsesOwnedSplits(t *testing.T) {
 		session *model.Session
 		rows    []string
 	}{
-		{"leaf", leaf, []string{"Activity TURNS TOKENS COST", "own 5 100 $1.00"}},
-		{"nested replay", root, []string{"Activity TURNS TOKENS COST", "own 12 600 $6.00", "subagents 12 300 $3.00", "total 24 900 $9.00"}},
-		{"group", &model.Session{Group: true, Subagents: []*model.Session{leaf}}, []string{"Activity TURNS TOKENS COST", "own 0 0 $0.00", "subagents 5 100 $1.00", "total 5 100 $1.00"}},
-		{"missing", &model.Session{Cost: model.Cost{Estimated: true, MissingPricingModels: []string{"fictional"}}}, []string{"Activity TURNS TOKENS COST", "own 0 0 ~$0.00!"}},
+		{"leaf", leaf, []string{"Activity STEPS TOKENS COST", "own 5 100 $1.00"}},
+		{"nested replay", root, []string{"Activity STEPS TOKENS COST", "own 12 600 $6.00", "subagents 12 300 $3.00", "total 24 900 $9.00"}},
+		{"group", &model.Session{Group: true, Subagents: []*model.Session{leaf}}, []string{"Activity STEPS TOKENS COST", "own 0 0 $0.00", "subagents 5 100 $1.00", "total 5 100 $1.00"}},
+		{"missing", &model.Session{Cost: model.Cost{Estimated: true, MissingPricingModels: []string{"fictional"}}}, []string{"Activity STEPS TOKENS COST", "own 0 0 ~$0.00!"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			lines := activityLines(test.session, 86)

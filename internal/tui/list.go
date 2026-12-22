@@ -23,7 +23,7 @@ const (
 	listModelWidth     = 13
 	listAgeWidth       = 4
 	listTimeWidth      = 15
-	listTurnsWidth     = 5
+	listStepsWidth     = 5
 	listSubagentsWidth = 4
 	listCostWidth      = 7
 	listCursorWidth    = 2
@@ -45,7 +45,7 @@ const (
 	columnTitle
 	columnModel
 	columnAge
-	columnTurns
+	columnSteps
 	columnSubagents
 	columnCost
 )
@@ -64,7 +64,7 @@ var sessionListColumnOrder = []listColumnKind{
 	columnTitle,
 	columnModel,
 	columnAge,
-	columnTurns,
+	columnSteps,
 	columnSubagents,
 	columnCost,
 }
@@ -74,7 +74,7 @@ type sessionPresentation struct {
 	subagentCost  string
 	cost          model.Cost
 	subagentCount int
-	turns         int
+	steps         int
 	model         modelLabel
 }
 
@@ -82,7 +82,7 @@ func newSessionPresentation(session *model.Session) sessionPresentation {
 	cost := session.OwnedCost()
 	return sessionPresentation{
 		cost: cost, subagentCount: subagentCount(session),
-		model: selectedModelLabel(session, cost), turns: session.TotalTurns(),
+		model: selectedModelLabel(session, cost), steps: session.TotalSteps(),
 	}
 }
 
@@ -149,7 +149,7 @@ func (m Model) compactListIndex() int {
 
 func listColumns(width int, absolute ...bool) []listColumn {
 	return tableColumns(width, len(absolute) > 0 && absolute[0], sessionListColumnOrder, []columnLimit{
-		{columnModel, 0}, {columnTurns, 0}, {columnSubagents, 0}, {columnProject, 0}, {columnAge, 0},
+		{columnModel, 0}, {columnSteps, 0}, {columnSubagents, 0}, {columnProject, 0}, {columnAge, 0},
 		{columnTitle, 1}, {columnCost, 0}, {columnAgent, 0},
 	})
 }
@@ -169,7 +169,7 @@ func tableColumns(width int, absolute bool, order []listColumnKind, shrink []col
 		columnTitle:     {title: "TITLE", width: listTitleWidth},
 		columnModel:     {title: "MODEL", width: listModelWidth},
 		columnAge:       {title: "AGE", width: listAgeWidth, right: true},
-		columnTurns:     {title: "TURNS", width: listTurnsWidth, right: true},
+		columnSteps:     {title: "STEPS", width: listStepsWidth, right: true},
 		columnSubagents: {title: "SUBS", width: listSubagentsWidth, right: true},
 		columnCost:      {title: "COST", width: listCostWidth, right: true},
 	}
@@ -251,8 +251,8 @@ func sessionCellWithPresentation(session *model.Session, presentation sessionPre
 			return ""
 		}
 		return formatAge(now, session.UpdatedAt)
-	case columnTurns:
-		return compactCount(int64(presentation.turns), column.width)
+	case columnSteps:
+		return compactCount(int64(presentation.steps), column.width)
 	case columnSubagents:
 		if presentation.subagentCount == 0 {
 			return ""
@@ -673,7 +673,7 @@ func styleSessionCell(cell string, session *model.Session, presentation sessionP
 	switch column.kind {
 	case columnAgent:
 		return styles.agentStyle(session.Agent).Render(cell)
-	case columnAge, columnTurns:
+	case columnAge, columnSteps:
 		return styles.muted.Render(cell)
 	case columnSubagents:
 		return styles.accent.Render(cell)

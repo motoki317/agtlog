@@ -1,4 +1,4 @@
-REF                    AGENT     PROJECT        TITLE                         AGE  TURNS  SUBS  TOKENS  COST
+REF                    AGENT     PROJECT        TITLE                         AGE  STEPS  SUBS  TOKENS  COST
 freehand:relay-fork    freehand  project-forge  Check the relay (branch)      47m  5      -     20      0.03
 agy:relay-navigation   agy       project-forge  Inspect the navigation relay  47m  6      2     121     ~0.24
 freehand:relay-origin  freehand  project-forge  Check the relay               47m  3      -     52      0.09

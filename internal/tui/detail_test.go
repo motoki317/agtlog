@@ -601,7 +601,7 @@ func TestOverviewCombinesActivityModelRatesAndSubagents(t *testing.T) {
 	detail := newDetailState(root, 100, 30, newStyles())
 	detail.update(tea.KeyMsg{Type: tea.KeyTab})
 	view := ansi.Strip(detail.view())
-	for _, want := range []string{"Timeline  [Overview]", "Activity", "TURNS", "TOKENS", "Own model costs", "model-a", "input        100 × $1000/Mtok = $0.10", "cache read    10 × $1000/Mtok = $0.01", "subtotal                      = $0.13", "Subagents (1)", "Scout ridge"} {
+	for _, want := range []string{"Timeline  [Overview]", "Activity", "STEPS", "TOKENS", "Own model costs", "model-a", "input        100 × $1000/Mtok = $0.10", "cache read    10 × $1000/Mtok = $0.01", "subtotal                      = $0.13", "Subagents (1)", "Scout ridge"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("Overview missing %q:\n%s", want, view)
 		}
@@ -1733,7 +1733,7 @@ func TestSubagentsRowAppliesCellStylesAfterFitting(t *testing.T) {
 
 	for name, want := range map[string]string{
 		"agent": styleSet.agentStyle(model.AgentCodex).Render("codex"),
-		"turns": styleSet.muted.Render("   14"),
+		"steps": styleSet.muted.Render("   14"),
 		"cost":  styleSet.estimated.Render(formatCost(selected.TotalCost())),
 	} {
 		if !strings.Contains(styled, want) {
@@ -1770,16 +1770,16 @@ func TestSubagentsRowsShowAgeAndDropItBeforeCost(t *testing.T) {
 	}
 }
 
-func TestSubagentColumnsDropAgeThenTurns(t *testing.T) {
+func TestSubagentColumnsDropAgeThenSteps(t *testing.T) {
 	for _, test := range []struct {
 		width      int
-		age, turns bool
+		age, steps bool
 	}{
 		{62, true, true}, {61, false, true}, {57, false, true}, {56, false, false},
 	} {
 		columns := subagentColumns(test.width, false)
-		if columnVisible(columnAge, columns) != test.age || columnVisible(columnTurns, columns) != test.turns {
-			t.Errorf("width %d columns = %#v, want age %t, turns %t", test.width, columns, test.age, test.turns)
+		if columnVisible(columnAge, columns) != test.age || columnVisible(columnSteps, columns) != test.steps {
+			t.Errorf("width %d columns = %#v, want age %t, steps %t", test.width, columns, test.age, test.steps)
 		}
 		if listColumnsWidth(columns) != test.width {
 			t.Errorf("width %d: used %d", test.width, listColumnsWidth(columns))
@@ -1796,12 +1796,12 @@ func TestSubagentColumnsAllocateRemainingWidthToTitle(t *testing.T) {
 			t.Errorf("TITLE width = %d, want 44", column.width)
 		}
 	}
-	if want := []string{"AGENT", "TITLE", "MODEL", "TURNS", "COST", "AGE"}; !slices.Equal(titles, want) {
+	if want := []string{"AGENT", "TITLE", "MODEL", "STEPS", "COST", "AGE"}; !slices.Equal(titles, want) {
 		t.Fatalf("columns = %v, want %v", titles, want)
 	}
 }
 
-func TestSubagentTurnsFocusAndSortCycle(t *testing.T) {
+func TestSubagentStepsFocusAndSortCycle(t *testing.T) {
 	old := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
 	leaf := &model.Session{ID: "leaf", Messages: 5, UpdatedAt: old.Add(time.Minute)}
 	branch := &model.Session{ID: "branch", Messages: 1, ToolCalls: 1, UpdatedAt: old, Subagents: []*model.Session{{ID: "nested", Messages: 7}}}
@@ -1810,8 +1810,8 @@ func TestSubagentTurnsFocusAndSortCycle(t *testing.T) {
 	for range 3 {
 		detail.update(tea.KeyMsg{Type: tea.KeyRight})
 	}
-	if detail.subagentColumnFocus != columnTurns {
-		t.Fatalf("focus = %v, want turns", detail.subagentColumnFocus)
+	if detail.subagentColumnFocus != columnSteps {
+		t.Fatalf("focus = %v, want steps", detail.subagentColumnFocus)
 	}
 	for _, want := range []string{"branch", "leaf", "leaf"} {
 		detail.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(sortColumnKey)})
@@ -1952,7 +1952,7 @@ func TestSubagentsHeaderNamesAndAlignsColumns(t *testing.T) {
 		{title: "AGENT", value: "codex"},
 		{title: "TITLE", value: "Map fictional cavern"},
 		{title: "MODEL", value: "gpt-5.6"},
-		{title: "TURNS", value: "14", right: true},
+		{title: "STEPS", value: "14", right: true},
 		{title: "COST", value: "~$0.75", right: true},
 		{title: "AGE", value: "12m", right: true},
 	}
@@ -3592,21 +3592,21 @@ func TestLiveUpdateRefreshesRecursiveSubagentTotals(t *testing.T) {
 	m = updated.(Model)
 
 	detail := detailStateFromScreen(t, m.detail)
-	turnStart := 0
+	stepStart := 0
 	for _, column := range detail.visibleSubagentColumns() {
-		if column.kind == columnTurns {
+		if column.kind == columnSteps {
 			break
 		}
-		turnStart += column.width + 1
+		stepStart += column.width + 1
 	}
-	wantTurns := map[string]string{"scout": "13", "mapper": "8"}
+	wantSteps := map[string]string{"scout": "13", "mapper": "8"}
 	for _, line := range detail.lines {
 		if line.subagentSession == nil {
 			continue
 		}
 		id := line.subagentSession.ID
-		if got := strings.TrimSpace(ansi.Cut(line.text, turnStart, turnStart+listTurnsWidth)); got != wantTurns[id] {
-			t.Errorf("%s turns = %q, want %q", id, got, wantTurns[id])
+		if got := strings.TrimSpace(ansi.Cut(line.text, stepStart, stepStart+listStepsWidth)); got != wantSteps[id] {
+			t.Errorf("%s steps = %q, want %q", id, got, wantSteps[id])
 		}
 		wantCost := formatCost(line.subagentSession.TotalCost())
 		if line.subagentCost != wantCost {

@@ -28,7 +28,7 @@ func (s sortState) press(kind listColumnKind) sortState {
 
 func preferDescending(kind listColumnKind) bool {
 	switch kind {
-	case columnTurns, columnSubagents, columnCost:
+	case columnSteps, columnSubagents, columnCost:
 		return true
 	default:
 		return false
@@ -48,8 +48,8 @@ func compareSessionColumnValue(kind listColumnKind, left, right *model.Session) 
 		result = strings.Compare(shortModelsWithCost(left, left.OwnedCost()), shortModelsWithCost(right, right.OwnedCost()))
 	case columnAge:
 		result = left.UpdatedAt.Compare(right.UpdatedAt)
-	case columnTurns:
-		result = cmp.Compare(left.TotalTurns(), right.TotalTurns())
+	case columnSteps:
+		result = cmp.Compare(left.TotalSteps(), right.TotalSteps())
 	case columnSubagents:
 		result = cmp.Compare(subagentCount(left), subagentCount(right))
 	case columnCost:
@@ -77,8 +77,8 @@ func sortColumnLabel(kind listColumnKind) string {
 		return "model"
 	case columnAge:
 		return "age"
-	case columnTurns:
-		return "turns"
+	case columnSteps:
+		return "steps"
 	case columnSubagents:
 		return "subs"
 	case columnCost:

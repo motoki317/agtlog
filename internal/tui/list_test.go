@@ -314,7 +314,7 @@ func TestColoredWideListRowsAlignWithHeader(t *testing.T) {
 	for rowIndex, row := range rendered[1:] {
 		start := listCursorWidth
 		for _, column := range columns {
-			if column.kind == columnAgent || column.kind == columnAge || column.kind == columnTurns || column.kind == columnCost {
+			if column.kind == columnAgent || column.kind == columnAge || column.kind == columnSteps || column.kind == columnCost {
 				if cell := strings.TrimSpace(ansi.Cut(row, start, start+column.width)); cell == "" {
 					t.Errorf("row %d %s cell is empty", rowIndex, column.title)
 				}
@@ -542,8 +542,8 @@ func TestListColumnsFillWidthAndDropLowValueFieldsInOrder(t *testing.T) {
 		width int
 		want  []listColumnKind
 	}{
-		{width: 76, want: []listColumnKind{columnAgent, columnProject, columnTitle, columnModel, columnAge, columnTurns, columnSubagents, columnCost}},
-		{width: 75, want: []listColumnKind{columnAgent, columnProject, columnTitle, columnAge, columnTurns, columnSubagents, columnCost}},
+		{width: 76, want: []listColumnKind{columnAgent, columnProject, columnTitle, columnModel, columnAge, columnSteps, columnSubagents, columnCost}},
+		{width: 75, want: []listColumnKind{columnAgent, columnProject, columnTitle, columnAge, columnSteps, columnSubagents, columnCost}},
 		{width: 61, want: []listColumnKind{columnAgent, columnProject, columnTitle, columnAge, columnSubagents, columnCost}},
 		{width: 55, want: []listColumnKind{columnAgent, columnProject, columnTitle, columnAge, columnCost}},
 		{width: 48, want: []listColumnKind{columnAgent, columnTitle, columnAge, columnCost}},

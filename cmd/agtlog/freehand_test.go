@@ -67,8 +67,8 @@ func TestListFreeHandHomes(t *testing.T) {
 				}
 			}
 			slices.Sort(refs)
-			if response.SchemaVersion != 2 || !slices.Equal(refs, test.want) {
-				t.Fatalf("schema %d, refs %v, want schema 2 and %v", response.SchemaVersion, refs, test.want)
+			if response.SchemaVersion != 3 || !slices.Equal(refs, test.want) {
+				t.Fatalf("schema %d, refs %v, want schema 3 and %v", response.SchemaVersion, refs, test.want)
 			}
 		})
 	}

@@ -10,7 +10,7 @@ import (
 	"github.com/motoki317/agtlog/internal/model"
 )
 
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 const (
 	fieldText        = "text"
@@ -85,7 +85,7 @@ type Session struct {
 	StartedAt string      `json:"started_at"`
 	UpdatedAt string      `json:"updated_at"`
 	Messages  int         `json:"messages"`
-	Turns     int         `json:"turns"`
+	Steps     int         `json:"steps"`
 	Subagents int         `json:"subagents"`
 	HasError  bool        `json:"has_error"`
 	Tokens    TokenTotals `json:"tokens"`
@@ -122,14 +122,14 @@ type ScopedCost struct {
 	Total       Cost `json:"total"`
 }
 
-type ScopedTurns struct {
+type ScopedSteps struct {
 	Self        int `json:"self"`
 	Descendants int `json:"descendants"`
 	Total       int `json:"total"`
 }
 
 type ShowTotals struct {
-	Turns  ScopedTurns  `json:"turns"`
+	Steps  ScopedSteps  `json:"steps"`
 	Tokens ScopedTokens `json:"tokens"`
 	Cost   ScopedCost   `json:"cost"`
 }
@@ -299,7 +299,7 @@ func sessionDTO(session *model.Session, ref string) Session {
 		StartedAt: timestamp(session.StartedAt),
 		UpdatedAt: timestamp(session.UpdatedAt),
 		Messages:  session.Messages,
-		Turns:     session.TotalTurns(),
+		Steps:     session.TotalSteps(),
 		Subagents: descendantCount(session),
 		HasError:  session.HasError,
 		Tokens:    tokenTotals(session.OwnedUsage()),

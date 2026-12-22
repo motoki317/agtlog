@@ -354,14 +354,14 @@ func (s *Session) ObserveTimestamp(stamp time.Time) {
 	}
 }
 
-func (s Session) Turns() int {
+func (s Session) Steps() int {
 	return s.Messages + s.ToolCalls
 }
 
-func (s Session) TotalTurns() int {
-	total := s.Turns()
+func (s Session) TotalSteps() int {
+	total := s.Steps()
 	for _, subagent := range s.Subagents {
-		total += subagent.TotalTurns()
+		total += subagent.TotalSteps()
 	}
 	return total
 }
