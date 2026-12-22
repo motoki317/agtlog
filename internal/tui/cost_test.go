@@ -250,3 +250,16 @@ func TestModelCostPreservesBothEnds(t *testing.T) {
 		}
 	}
 }
+
+func TestModelCostShrinksBeforeDroppingCache(t *testing.T) {
+	name := "atlas-1234567-extended-context-tiered-premium"
+	right := tea.KeyMsg{Type: tea.KeyRight}
+	m := send(NewModel([]*model.Session{{ModelCosts: map[string]float64{name: 1}}}, nil), right, right, right)
+	for _, width := range []int{80, 75, 74} {
+		m = send(m, tea.WindowSizeMsg{Width: width, Height: 12})
+		view := ansi.Strip(m.View())
+		if strings.Contains(view, "CACHE R") != (width >= 75) || !strings.Contains(view, "CACHE W") || width <= 75 && !strings.Contains(view, "atlas-1234567…tiered-premium") {
+			t.Errorf("width %d:\n%s", width, view)
+		}
+	}
+}

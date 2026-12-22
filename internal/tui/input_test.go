@@ -313,11 +313,25 @@ func TestCommandClicks(t *testing.T) {
 							continue
 						}
 						text := strings.Trim(line, "│ ")
-						if text == "" || strings.Contains(text, "drag") || strings.HasPrefix(text, "wheel ") || strings.HasPrefix(text, "click ") {
+						if text == "Mouse" {
+							break
+						}
+						if text == "" || text == "Move" || text == "Commands" {
 							continue
 						}
-						for _, hint := range strings.Split(text, "   ") {
+						hints := strings.Split(text, "   ")
+						if help {
+							hints = []string{text}
+						}
+						for _, hint := range hints {
 							key, _, _ := strings.Cut(hint, " ")
+							if key == "q," {
+								key = "q"
+								seen["ctrl+c"] = strings.Contains(hint, "ctrl+c")
+							}
+							if key == "←→" {
+								key = "←"
+							}
 							seen[key] = true
 							msg := runeKey(key)
 							if k, ok := special[key]; ok {
@@ -335,14 +349,14 @@ func TestCommandClicks(t *testing.T) {
 						}
 					}
 					if help {
-						required := "↑ ↓ home end pgup pgdn T q ctrl+c ?"
+						required := "↑ ↓ home end pgup pgdn q ctrl+c ?"
 						switch screen {
 						case "list":
-							required += " / a s S enter r"
+							required += " ← → / a s S enter r T"
 						case "timeline":
-							required += " ← → enter space e esc w"
+							required += " T ← → enter space e esc w"
 						case "subagents":
-							required += " ← → enter s S esc w"
+							required += " T ← → enter s S esc w"
 						case "item":
 							required += " esc w"
 						}
@@ -360,14 +374,14 @@ func TestCommandClicks(t *testing.T) {
 
 func TestHelpUsesDisplayedSlice(t *testing.T) {
 	m := send(inputScreen("timeline", 40, 6), runeKey("?"))
-	for !strings.Contains(m.View(), "→ next view") {
+	for !strings.Contains(m.View(), "next view") {
 		before := m.View()
 		m = send(m, tea.MouseMsg{Button: tea.MouseButtonWheelDown})
 		if before == m.View() {
 			t.Fatal(before)
 		}
 	}
-	m = clickText(t, m, "→ next view")
+	m = clickText(t, m, "next view")
 	if m.helpOpen || m.detail.(*detailState).tab != tabModelCosts {
 		t.Fatal(m.View())
 	}
@@ -522,5 +536,52 @@ func TestSecondClickDrillsTimelineChild(t *testing.T) {
 	m = clickText(t, m, "Survey crater")
 	if m.detail.(*detailState).session != child {
 		t.Fatal(m.View())
+	}
+}
+
+func TestKeyBarViewArrows(t *testing.T) {
+	for _, width := range []int{80, 120, 200} {
+		m := inputScreen("timeline", width, 18)
+		bar := func(m Model) string { return strings.TrimSpace(strings.Split(ansi.Strip(m.View()), "\n")[m.height-1]) }
+		if !strings.HasPrefix(bar(m), "esc back   enter open   space fold   ←→ view") || strings.ContainsAny(bar(m), "↑↓") || width == 200 && !strings.HasSuffix(bar(m), "? help   q quit") {
+			t.Fatal(bar(m))
+		}
+		m = clickText(t, m, "→ view")
+		if m.detail.(*detailState).tab != tabModelCosts || strings.Contains(bar(m), "T time") {
+			t.Fatal(m.View())
+		}
+		m = clickText(t, m, "←→ view")
+		if m.detail.(*detailState).tab != tabTimeline {
+			t.Fatal(m.View())
+		}
+	}
+}
+
+func TestLiveInsertKeepsTopOrScrolledPosition(t *testing.T) {
+	for _, key := range []tea.KeyType{tea.KeyHome, tea.KeyPgDown} {
+		m := send(inputModel(20), tea.KeyMsg{Type: key})
+		before := m.listPosition()
+		wantOffset := m.offset
+		if wantOffset > 0 {
+			wantOffset += 3
+		}
+		var newer []*model.Session
+		for i := range 3 {
+			name := fmt.Sprintf("new-%d", i)
+			newer = append(newer, &model.Session{ID: name, Path: name, Title: name, UpdatedAt: goldenNow.Add(time.Minute)})
+		}
+		m = send(m, source.SessionUpdate{Sessions: newer})
+		if m.selectedIdentity() != before.key || m.offset != wantOffset {
+			t.Errorf("focus %q offset %d, want %q offset %d:\n%s", m.selectedIdentity(), m.offset, before.key, wantOffset, m.View())
+		}
+	}
+}
+
+func TestJumpButtonPaddingIsClickable(t *testing.T) {
+	m := send(inputModel(20), tea.KeyMsg{Type: tea.KeyEnd})
+	for _, text := range []string{" ↑ latest", " ╮"} {
+		if got := clickText(t, m, text); got.cursor != 0 {
+			t.Errorf("click on %q missed:\n%s", text, got.View())
+		}
 	}
 }

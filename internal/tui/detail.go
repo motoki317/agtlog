@@ -394,7 +394,7 @@ func (d *detailState) render(h *hit) string {
 			content = append(content, header[i])
 		}
 		if len(d.crumbs) > 0 {
-			nav.suffix = " · " + model.TerminalLine(strings.Join(d.crumbs, " › "), 256)
+			nav.suffix = model.TerminalLine(strings.Join(d.crumbs, " › "), 256)
 		}
 	} else {
 		prefix = d.header() + "\n"

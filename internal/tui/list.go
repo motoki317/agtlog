@@ -165,7 +165,7 @@ func fitColumns(width int, columns []listColumn, shrink []columnLimit) []listCol
 			break
 		}
 		for i, c := range columns {
-			if c.kind != limit.kind {
+			if c.kind != limit.kind || c.width <= limit.minimum {
 				continue
 			}
 			if limit.minimum == 0 {
@@ -458,10 +458,12 @@ func (m Model) listView(h *hit) string {
 		nav.jumpTop = ""
 	}
 	if m.filtering && layout.sessionsHeight == 3 && layout.contextHeight == 0 {
-		remaining := m.width - 5 - ansi.StringWidth("["+topViews[m.tab].title+"] · ")
-		nav.suffix = " · " + strings.TrimSpace(m.filterInputLine(remaining))
+		nav.views, nav.active = topViews[m.tab:m.tab+1], 0
+		nav.jumpTop = ""
+		remaining := m.width - 5 - ansi.StringWidth("["+topViews[m.tab].title+"]"+panelSeparator)
+		nav.suffix = strings.TrimSpace(m.filterInputLine(remaining))
 	} else if m.filter.Value() != "" || m.agent != "" {
-		nav.suffix = " · filtered"
+		nav.suffix = "filtered"
 	}
 	var columns []listColumn
 	if m.tab == tabSessions {
@@ -541,6 +543,9 @@ func (m Model) filterInputLine(width int) string {
 	before, after := string(runes[:position]), string(runes[position:])
 	available := max(0, width-1)
 	input := before + "▊" + after
+	if ansi.StringWidth(input) <= available {
+		return fitPlain("/"+input, width, false)
+	}
 	cursorColumn := ansi.StringWidth(before)
 	start := max(0, cursorColumn-max(0, available-2))
 	visible := ansi.Cut(input, start, start+available)
@@ -635,7 +640,7 @@ func renderTableLine(body string, plainCells []string, agent model.AgentKind, co
 	}
 	styledCells := make([]string, len(columns))
 	for index, column := range columns {
-		if column.kind == columnBar && columns[0].kind == columnGroup && agent != "" {
+		if (column.kind == columnGroup || column.kind == columnBar) && columns[0].kind == columnGroup && agent != "" {
 			styledCells[index] = styles.agentStyle(agent).Render(plainCells[index])
 			continue
 		}
@@ -668,7 +673,7 @@ func styleSessionCell(cell string, agent model.AgentKind, cost model.Cost, colum
 func (m Model) listSummary() string {
 	if m.discoveryLoading {
 		state := fmt.Sprintf("Discovering sessions · watching %d roots", m.watchedRootCount())
-		if m.theme.Name == "mono" {
+		if m.styles.mono {
 			state += " · theme:mono"
 		}
 		return state
@@ -690,7 +695,7 @@ func (m Model) listSummary() string {
 	if m.status != "" {
 		state += " · " + m.status
 	}
-	if m.theme.Name == "mono" {
+	if m.styles.mono {
 		state += " · theme:mono"
 	}
 	return state
@@ -790,13 +795,13 @@ func panelRule(rule string, label panelLabel, width int, right bool, st styles, 
 		}
 	}
 	if label.jump != "" {
-		button := st.keyHint.Render(" " + label.jump + " ")
+		button := st.selected.Render(" " + label.jump + " ")
 		key := "home"
 		if right {
 			key = "end"
 		}
 		end = button + end
-		h.bind(2+width-ansi.StringWidth(end), y, ansi.StringWidth(label.jump), key, 0)
+		h.bind(1+width-ansi.StringWidth(end), y, ansi.StringWidth(button), key, 0)
 	}
 	if right && h != nil && h.compact != nil {
 		left = st.keyHint.Render(keyBar(h.compact, h, 1, y, width-ansi.StringWidth(end)))

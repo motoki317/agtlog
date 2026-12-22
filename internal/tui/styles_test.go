@@ -406,3 +406,25 @@ func unsetEnv(t *testing.T, name string) {
 		}
 	})
 }
+
+func TestMonoTerminalKeepsFocusAndJumpVisible(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	profile := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.Ascii)
+	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
+	m := send(inputModel(20), tea.KeyMsg{Type: tea.KeyEnd})
+	if view := m.StaticView(); ansi.Strip(view) != view {
+		t.Fatal("static output contains terminal attributes")
+	}
+	m.styles = stylesFor(m.theme, true)
+	view := m.View()
+	if !strings.Contains(view, "\x1b[1m") || !strings.Contains(view, "\x1b[7m›") || !strings.Contains(view, "\x1b[7m ↑ latest") {
+		t.Fatalf("missing attributes: %q", view)
+	}
+	for _, code := range []string{"\x1b[1m", "\x1b[7m", "\x1b[0m"} {
+		view = strings.ReplaceAll(view, code, "")
+	}
+	if strings.Contains(view, "\x1b") {
+		t.Fatal("unexpected color")
+	}
+}

@@ -698,16 +698,14 @@ func TestFilteringKeepsLongQueryAndCursorVisibleOnDedicatedLine(t *testing.T) {
 }
 
 func TestCompactFilteringPrioritizesLiveInput(t *testing.T) {
-	m := NewModel([]*model.Session{{ID: "lunar", Title: "Map moon"}}, nil)
-	for _, key := range []tea.Msg{
-		tea.WindowSizeMsg{Width: 40, Height: 3},
-		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/moon")},
-	} {
-		updated, _ := m.Update(key)
-		m = updated.(Model)
-	}
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "/moon▊") {
-		t.Fatalf("compact filtering hid live input:\n%s", view)
+	for _, tc := range []struct {
+		width, height int
+		query         string
+	}{{40, 3, "moon"}, {24, 4, "map"}, {40, 3, "abcdefghijklmnopqrst"}} {
+		m := send(NewModel([]*model.Session{{ID: "lunar", Title: "Map moon"}}, nil), tea.WindowSizeMsg{Width: tc.width, Height: tc.height}, runeKey("/"+tc.query))
+		if view := ansi.Strip(m.View()); !strings.Contains(view, "/"+tc.query+"▊") || strings.Contains(view, "Cost") {
+			t.Errorf("compact filtering hid live input:\n%s", view)
+		}
 	}
 }
 
@@ -1855,4 +1853,15 @@ func TestModelCellKeepsPricingMarkers(t *testing.T) {
 		t.Fatalf("subagent model cell = %q, want the same markers at 9 cells", nested)
 	}
 
+}
+
+func TestCostAgentLabelUsesAgentColor(t *testing.T) {
+	profile := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
+	m := newModelWithClockAndTheme([]*model.Session{{Agent: model.AgentCodex, Cost: model.Cost{USD: 1}}, {Agent: model.AgentClaude}}, nil, time.Now, themes["default"])
+	m = send(m, tea.KeyMsg{Type: tea.KeyRight})
+	if !strings.Contains(m.View(), m.styles.agentStyle(model.AgentClaude).Render("claude")) {
+		t.Fatal(m.View())
+	}
 }

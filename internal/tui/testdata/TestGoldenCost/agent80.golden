@@ -9,4 +9,4 @@
 │                                                                              │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-? help   / filter   a agent   ← previous view   → next view   T time   q quit
+←→ view   / filter   a agent   r refresh   ? help   q quit

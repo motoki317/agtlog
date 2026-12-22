@@ -129,6 +129,8 @@ func (p pins) height() int {
 	return n
 }
 
+const panelSeparator = " · "
+
 type panelNav struct {
 	views  []viewSpec
 	active int
@@ -215,7 +217,8 @@ func (n panelNav) panel(h *hit, y, width, height int, content []panelLine, st st
 		title.jump = n.jumpTop
 		available -= ansi.StringWidth(n.jumpTop) + 2
 	}
-	if n.suffix != "" && ansi.StringWidth(title.plain+n.suffix) <= available {
+	if room := available - ansi.StringWidth(title.plain+panelSeparator); n.suffix != "" && room > 0 {
+		n.suffix = panelSeparator + ansi.Truncate(n.suffix, room, "…")
 		title.plain += n.suffix
 		title.styled += st.title.Render(n.suffix)
 	}

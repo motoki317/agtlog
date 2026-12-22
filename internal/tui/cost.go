@@ -41,7 +41,7 @@ func costColumns(width int, view viewSpec, top bool, groups []model.CostGroup) [
 		listColumn{kind: columnInput, title: "INPUT", width: 5, right: true},
 		listColumn{kind: columnOutput, title: "OUTPUT", width: 6, right: true})
 	return fitColumns(width, cols, []columnLimit{{columnSessions, 0}, {columnSteps, 0}, {columnProject, 0}, {columnBar, 0},
-		{columnRead, 0}, {columnWrite, 0}, {columnInput, 0}, {columnOutput, 0},
+		{columnGroup, 28}, {columnRead, 0}, {columnWrite, 0}, {columnInput, 0}, {columnOutput, 0},
 		{columnGroup, 1}, {columnTitle, 1}, {columnAgent, 0}, {columnShare, 4}})
 }
 

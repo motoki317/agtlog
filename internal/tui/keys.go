@@ -6,12 +6,17 @@ import (
 	"github.com/motoki317/agtlog/internal/agents"
 )
 
+const (
+	openSelection = "open selection"
+	foldEvent     = "fold or unfold event"
+)
+
 type command struct {
-	key, label string
-	run        func() tea.Cmd
+	key, label, help string
+	run              func() tea.Cmd
 }
 
-func (c command) text() string {
+func (c command) keyName() string {
 	key := c.key
 	switch key {
 	case " ":
@@ -27,11 +32,11 @@ func (c command) text() string {
 	case "pgdown":
 		key = "pgdn"
 	}
-	return key + " " + c.label
+	return key
 }
 
-func action(key, label string, run func()) command {
-	return command{key, label, func() tea.Cmd { run(); return nil }}
+func action(key, label, help string, run func()) command {
+	return command{key, label, help, func() tea.Cmd { run(); return nil }}
 }
 
 func (m *Model) canOpen() bool {
@@ -45,56 +50,32 @@ func (m *Model) canOpen() bool {
 func (m *Model) commands() []command {
 	d, _ := m.detail.(*detailState)
 	item, _ := m.detail.(*itemView)
-	move := func(key, label string) command { return action(key, label, func() { m.move(key) }) }
+	move := func(key, label string) command { return action(key, label, "", func() { m.move(key) }) }
+	up, down := move("up", "up one row"), move("down", "down one row")
 	quit := func() tea.Cmd { return tea.Quit }
 	if m.filtering {
 		return []command{
-			action("esc", "cancel", func() { m.finishFilter(false) }),
-			action("enter", "accept", func() { m.finishFilter(true) }),
-			move("up", "up"), move("down", "down"), {"ctrl+c", "quit", quit},
+			action("esc", "cancel", "", func() { m.finishFilter(false) }),
+			action("enter", "accept", "", func() { m.finishFilter(true) }),
+			up, down, {"ctrl+c", "quit", "", quit},
 		}
 	}
 	list := make([]command, 0, 24)
 	if m.detail != nil {
-		list = append(list, action("esc", "back", m.back))
+		list = append(list, action("esc", "back", "", m.back))
 	}
-	list = append(list, action("?", "help", func() { m.helpOpen = true; m.helpScroll = scroll{} }))
+	list = append(list, action("?", "help", "close help", func() { m.helpOpen = true; m.helpScroll = scroll{} }))
 	if m.canOpen() {
 		open := m.openListSelection
 		if d != nil {
 			open = m.activateDetailSelection
 		}
-		list = append(list, command{"enter", "open", open})
+		list = append(list, command{"enter", "open", openSelection, open})
 	}
-	if m.detail == nil {
-		list = append(list,
-			command{"/", "filter", m.startFilter},
-			action("a", "agent", func() { m.agent = agents.Next(m.agent); m.rebuildList() }),
-		)
-	}
-	if d != nil && d.tab == tabTimeline {
-		label := "expand all"
-		if d.defaultExpanded {
-			label = "collapse all"
-		}
-		list = append(list,
-			action(" ", "toggle", func() { d.setFocusedExpanded(!d.isExpanded(d.focusKey())) }),
-			action("e", label, func() { d.setAllExpanded(!d.defaultExpanded) }),
-		)
-	}
-	if m.detail == nil && m.tab == tabSessions || d != nil && d.tab == tabSubagents {
-		list = append(list,
-			action("s", "sort", func() { m.sort("next", 0) }),
-			action("S", "reverse", func() { m.sort("reverse", 0) }),
-		)
-	}
-	if m.detail != nil {
-		wrap := d != nil && d.wrap || item != nil && item.wrap
-		label := "wrap"
-		if wrap {
-			label = "nowrap"
-		}
-		list = append(list, action("w", label, func() { m.detail.setWrap(!wrap) }))
+	timeline := d != nil && d.tab == tabTimeline
+	sortable := m.detail == nil && m.tab == tabSessions || d != nil && d.tab == tabSubagents
+	if timeline {
+		list = append(list, action(" ", "fold", foldEvent, func() { d.setFocusedExpanded(!d.isExpanded(d.focusKey())) }))
 	}
 	if d != nil || m.detail == nil {
 		index := m.tab
@@ -102,22 +83,51 @@ func (m *Model) commands() []command {
 			index = d.tab
 		}
 		list = append(list,
-			action("left", "previous view", func() { m.changeView(index - 1) }),
-			action("right", "next view", func() { m.changeView(index + 1) }),
+			action("left", "previous view", "", func() { m.changeView(index - 1) }),
+			action("right", "next view", "", func() { m.changeView(index + 1) }),
 		)
 	}
-	list = append(list, action("T", "time", m.toggleTimeFormat), command{"q", "quit", quit})
 	if m.detail == nil {
-		list = append(list, command{"r", "refresh", m.refresh})
+		list = append(list,
+			command{"/", "filter", "", m.startFilter},
+			action("a", "agent", "filter by agent", func() { m.agent = agents.Next(m.agent); m.rebuildList() }),
+		)
+	}
+	if timeline {
+		label := "expand all"
+		if d.defaultExpanded {
+			label = "collapse all"
+		}
+		list = append(list, action("e", label, "", func() { d.setAllExpanded(!d.defaultExpanded) }))
+	}
+	if sortable {
+		list = append(list,
+			action("s", "sort", "sort by next column", func() { m.sort("next", 0) }),
+			action("S", "reverse", "reverse the sort", func() { m.sort("reverse", 0) }),
+		)
+	}
+	if m.detail != nil {
+		wrap := d != nil && d.wrap || item != nil && item.wrap
+		label, help := "wrap", "wrap long lines"
+		if wrap {
+			label, help = "nowrap", "stop wrapping long lines"
+		}
+		list = append(list, action("w", label, help, func() { m.detail.setWrap(!wrap) }))
+	}
+	if sortable || timeline {
+		list = append(list, action("T", "time", "switch time format", m.toggleTimeFormat))
+	}
+	if m.detail == nil {
+		list = append(list, command{"r", "refresh", "", m.refresh})
 	}
 	if !m.styles.mono {
-		list = append(list, action("t", "theme", m.cycleTheme))
+		list = append(list, action("t", "theme", "change theme", m.cycleTheme))
 	}
-	return append(list,
-		move("up", "up"), move("down", "down"),
+	return append(list, command{"q", "quit", "", quit},
+		up, down,
 		move("pgup", "page up"), move("pgdown", "page down"),
-		move("home", "first"), move("end", "last"),
-		command{"ctrl+c", "quit", quit},
+		move("home", "first row"), move("end", "last row"),
+		command{"ctrl+c", "quit", "", quit},
 	)
 }
 
@@ -185,33 +195,73 @@ func (m *Model) render(h *hit) string {
 	return panel + "\n" + m.styles.keyHint.Render(fitPlain(bar, m.width, false))
 }
 
+func (c command) movement() bool {
+	switch c.key {
+	case "up", "down", "pgup", "pgdown", "home", "end", "left", "right":
+		return true
+	}
+	return false
+}
+
+func (c command) hint() string {
+	if c.key == "left" {
+		return "←→ view"
+	}
+	if c.movement() || c.key == "ctrl+c" {
+		return ""
+	}
+	return c.keyName() + " " + c.label
+}
+
 func keyBar(commands []command, h *hit, x, y, width int) string {
-	bar, gap := "", "   "
+	gap := "   "
 	compact := false
 	if commands[0].key == "esc" {
-		pair := ansi.StringWidth(commands[0].text() + commands[1].text())
+		pair := ansi.StringWidth(commands[0].hint() + commands[1].hint())
 		if pair+len(gap) > width {
 			gap = " "
-			compact = pair+len(gap) > width
+			compact = pair+1 > width
 		}
 	}
+	var bar, help, quit string
+	add := func(key, text string) {
+		if text == "" {
+			return
+		}
+		if bar != "" {
+			bar += gap
+		}
+		start := x + ansi.StringWidth(bar)
+		h.bind(start, y, ansi.StringWidth(text), key, 0)
+		if key == "left" {
+			h.bind(start+1, y, 1, "right", 0)
+		}
+		bar += text
+	}
 	for i, c := range commands {
-		text := c.text()
+		text := c.hint()
+		if text == "" {
+			continue
+		}
 		if compact && i < 2 || c.key == "?" && width < ansi.StringWidth(text) {
 			text = c.key
 		}
-		prefix := gap
-		if i == 0 {
-			prefix = ""
-		}
-		start := ansi.StringWidth(bar + prefix)
 		w := ansi.StringWidth(text)
-		if start+w > width {
+		if w > width {
 			break
 		}
-		h.bind(x+start, y, w, c.key, 0)
-		bar += prefix + text
+		width -= w + len(gap)
+		switch c.key {
+		case "?":
+			help = text
+		case "q":
+			quit = text
+		default:
+			add(c.key, text)
+		}
 	}
+	add("?", help)
+	add("q", quit)
 	return bar
 }
 

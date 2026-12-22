@@ -45,4 +45,4 @@
 │    ]                                                                         │
 │  }                                                                           │
 ╰──────────────────────────────────────────────────────────────────────── 1/46 ╯
-esc back   ? help   w nowrap   T time   q quit   ↑ up   ↓ down   pgup page up
+esc back   w nowrap   ? help   q quit

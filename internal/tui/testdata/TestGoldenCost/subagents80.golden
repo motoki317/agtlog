@@ -11,4 +11,4 @@
 │                                                                              │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-esc back   ? help   enter open   s sort   S reverse   w nowrap   ← previous view
+esc back   enter open   ←→ view   s sort   S reverse   w nowrap   ? help

@@ -1014,6 +1014,9 @@ func (m *Model) syncList(selected anchor) {
 			break
 		}
 	}
+	if selected.row == selected.screenRow {
+		selected.screenRow = cursor
+	}
 	m.restore(cursor, selected.screenRow, count, m.listLayout().rowCapacity)
 }
 

@@ -4677,3 +4677,12 @@ func newDetailState(session *model.Session, width, height int, styles styles) *d
 	state.resize(width, height)
 	return state
 }
+
+func TestCompactDetailShortensLongBreadcrumb(t *testing.T) {
+	m := inputScreen("timeline", 60, 4)
+	m.detail.(*detailState).crumbs = []string{"Launch", strings.Repeat("route", 20)}
+	title, _, _ := strings.Cut(ansi.Strip(m.View()), "\n")
+	if !strings.Contains(title, " · Launch › route") || !strings.Contains(title, "…") || ansi.StringWidth(title) != 60 {
+		t.Fatal(title)
+	}
+}

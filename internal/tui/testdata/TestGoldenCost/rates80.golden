@@ -18,4 +18,4 @@
 │                                                                              │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-esc back   ? help   w nowrap   ← previous view   → next view   T time   q quit
+esc back   ←→ view   w nowrap   ? help   q quit

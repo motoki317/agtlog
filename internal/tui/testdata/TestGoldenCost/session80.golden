@@ -9,4 +9,4 @@
 │                                                                              │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-? help   enter open   / filter   a agent   ← previous view   → next view
+enter open   ←→ view   / filter   a agent   r refresh   ? help   q quit

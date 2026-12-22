@@ -15,4 +15,4 @@
 │                                                                              │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-esc back   ? help   enter open   space toggle   e expand all   w nowrap
+esc back   enter open   space fold   ←→ view   e expand all   w nowrap   ? help
