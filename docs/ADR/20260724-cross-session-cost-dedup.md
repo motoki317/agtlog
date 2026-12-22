@@ -44,11 +44,10 @@ request count. For each session, it also records the origin sessions of its repl
 the cost and request count per origin. Discovery and every live session update run it again.
 
 Every top-level session total that agtlog shows or reports is owned. In the TUI, these are list
-rows, the list grand total, the detail headline, and Overview Activity. In the CLI, they are the
+rows, the list grand total, the detail headline, and the Cost views. In the CLI, they are the
 token and cost totals of `list` and `show`. `Session.Usage`, `Session.Cost`, model costs, and
-timeline events stay gross. If duplicates exist, the [Overview tab](./20261001-overview-tab.md)
-shows owned and gross totals, the replayed amount and request count, and the origin sessions. It
-replaced the original Info tab.
+timeline events stay gross. If duplicates exist, [Cost by own/subagents](./20261222-cost-views.md)
+shows owned and gross totals, the replayed amount and request count, and the origin sessions.
 
 # Consequences
 

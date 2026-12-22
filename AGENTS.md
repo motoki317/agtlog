@@ -20,7 +20,8 @@
 - `internal/source/internal` holds shared adapter root normalization.
 - `internal/logfile` checks file type and identity when opening regular files for source and pricing reads.
 - `internal/cli` implements the subcommands. `docs/cli.md` is their versioned JSON contract.
-- `internal/tui` contains the session list, detail screens, key map, help, and styles.
+- `internal/tui` contains the session list, Cost views, detail screens, commands, and styles.
+  `commands()` is the one list that the keys, key bar, help, and their click targets derive from.
   [Interface design](docs/design.md) records the rules that a new screen, column, or key must follow.
 - `internal/leakcheck` guards committable files against local identifiers.
 - `docs/plans` is gitignored planning scratch.

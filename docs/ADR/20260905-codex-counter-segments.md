@@ -57,10 +57,9 @@ Segment closure happens during ingestion. Finalization reads the open segment wi
 so [summary checkpoints](./20260822-codex-summary-checkpoints.md) keep both closed and open work.
 
 Aggregate ledger entries create no timeline events. This replaces the aggregate timeline rows of the
-usage ledger, whose `SourceSize` bound and request attribution rules still apply. The Info tab shows
-the `unattributed` token flow and priced cost per model, with a line that explains why unclean
-segments have no turn costs. The [Overview tab](./20261001-overview-tab.md) replaced the Info tab
-and keeps this display.
+usage ledger, whose `SourceSize` bound and request attribution rules still apply. [Cost by
+own/subagents](./20261222-cost-views.md) shows the `unattributed` token flow and priced cost per
+model, with a line that explains why unclean segments have no request costs.
 
 # Consequences
 

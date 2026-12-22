@@ -13,6 +13,9 @@ open, and the newest row is the one row that a followed session guarantees to ad
 
 # Decision
 
+[One input model](./20261222-one-input-model.md) replaces the two keys below with `e`, which toggles between
+the two states.
+
 `E` and `C` set the timeline's default fold state and clear the per-row choices. A row without its
 own choice follows the default, so the bulk keys govern the rows that arrive later as well as the
 rows on screen. A row that the reader folds keeps its own choice until the next bulk key.

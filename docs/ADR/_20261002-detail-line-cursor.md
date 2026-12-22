@@ -1,7 +1,7 @@
 ---
 date: "2026-10-02"
 author: "@motoki317"
-status: "accepted"
+status: "superseded"
 ---
 
 # Context
@@ -31,7 +31,7 @@ return selects its header unless the Timeline resumes tail following. Opening at
 followed live update, and `G` select the final line. We retain tail following while the viewport is
 anchored at the bottom and the cursor belongs to the last event.
 
-We replace the subagent-only selection rule in [Overview tab](./20261001-overview-tab.md).
+We replace the subagent-only selection rule in [Overview tab](./_20261001-overview-tab.md).
 Overview's cursor can select Activity, cost blocks, headings, and separators. We open a child with
 `enter` or `l` only on its subagent row. Column focus and sorting work wherever the cursor is.
 Clicks select their text line without opening a child. The position counter shows `N/total` on
@@ -46,6 +46,10 @@ and line keys scroll the viewport one screen row.
 We use `g` and `G` to select the first and last text lines. At either cursor edge, an outward
 line-key press scrolls the viewport one screen row without moving the cursor, clamped at the
 content edge.
+
+[One input model](./20261222-one-input-model.md) supersedes this record. It moves by screen row on every screen, so the
+wheel and the arrow keys are one action, and long paragraphs scroll evenly. It keeps the owning event
+as the target of actions, the position across live updates, and tail following.
 
 # Alternatives
 

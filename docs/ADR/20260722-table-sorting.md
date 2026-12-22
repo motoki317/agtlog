@@ -15,6 +15,10 @@ flattened rows would separate children from their parents.
 
 # Decision
 
+[One input model](./20261222-one-input-model.md) replaces the column focus and the `⇧O`, `⇧A`, and `⇧N`
+keys below: `s` sorts by the next column, `S` reverses, and a click on a header runs the cycle.
+The sort cycle, its defaults, and the tree order still apply.
+
 Each table keeps a column focus, which its header highlights, separate from its sort state. `←` and
 `→` move focus among the visible columns. `⇧O` cycles the focused column through its first
 direction, the reverse direction, and no sort. Count and cost columns start largest first, and every
@@ -52,5 +56,5 @@ discovered by UUID-shaped paths, which carry no useful chronology.
 
 # Notes
 
-The focused-column interaction follows the k9s table pattern. The Subagents table is part of the
-[Overview tab](./20261001-overview-tab.md), and only that table supports column sorting in detail.
+The focused-column interaction follows the k9s table pattern. Only the Subagents
+table supports column sorting in detail.

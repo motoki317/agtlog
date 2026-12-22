@@ -51,9 +51,9 @@ links to the later record, and the later record names what it replaces.
 | 2026-09-05 | [Codex counter segments](./20260905-codex-counter-segments.md) | Reconcile each cumulative-counter segment separately and show unattributed usage |
 | 2026-10-01 | [Recursive turn counts](./20261001-recursive-turn-counts.md) | Count messages and tool calls across the session tree and keep `messages` per node |
 | 2026-10-01 | [Subagent age order](./20261001-subagent-age-order.md) | Order unsorted Subagents rows by newest update within each parent, like Sessions |
-| 2026-10-01 | [Overview tab](./20261001-overview-tab.md) | Combine own and delegated activity, model costs, and the Subagents table in one tab |
+| 2026-10-01 | [Overview tab](./_20261001-overview-tab.md) | Combine own and delegated activity, model costs, and the Subagents table in one tab. Superseded by cost views |
 | 2026-10-02 | [Collapsed Timeline start](./20261002-collapsed-timeline-start.md) | Start Timeline rows collapsed so readers can scan events before opening bodies |
-| 2026-10-02 | [Detail line cursor](./20261002-detail-line-cursor.md) | Move through text lines on both detail tabs, with event actions on Timeline and row-only subagent activation on Overview |
+| 2026-10-02 | [Detail line cursor](./_20261002-detail-line-cursor.md) | Move through text lines on both detail tabs, with event actions on Timeline and row-only subagent activation on Overview. Superseded by one input model |
 | 2026-10-08 | [Context-length price tiers](./20261008-context-length-price-tiers.md) | Price each request at the one rate card its prompt size selects, and Codex aggregates at base rates |
 | 2026-11-15 | [Claude transcript parts](./20261115-claude-transcript-parts.md) | Cache each Claude transcript's parse result and reparse only the transcripts that changed |
 | 2026-11-15 | [Codex token usage records](./20261115-codex-token-usage-records.md) | Bill Codex rollouts from their own token_usage_record lines and keep token_count for older rollouts |
@@ -62,3 +62,6 @@ links to the later record, and the later record names what it replaces.
 | 2026-12-03 | [Antigravity CLI adapter](./20261203-agy-adapter.md) | Read each agy conversation's full transcript, nest subagents by sidecar claims, and take titles from plain files only |
 | 2026-12-03 | [FreeHand adapter](./20261203-freehand-adapter.md) | Read only FreeHand's append-only journal, show context edits as events, and give each forked request to its earliest session |
 | 2026-12-03 | [Fallback pricing](./20261203-fallback-pricing.md) | Add built-in and user rates beneath LiteLLM for unpriced models, and resolve agy Gemini names to a family rate |
+| 2026-12-22 | [Steps](./20261222-steps.md) | Call messages plus tool calls "steps", and show no turn count because the logs do not support one |
+| 2026-12-22 | [One input model](./20261222-one-input-model.md) | Make the wheel and the arrow keys one action, and keep a letter key only for a command that arrows cannot express |
+| 2026-12-22 | [Cost views](./20261222-cost-views.md) | Break owned cost down by agent, session, or model, and per session by model or own/subagents |
