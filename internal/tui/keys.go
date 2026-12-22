@@ -225,6 +225,11 @@ func (m *Model) updateMouse(mouse tea.MouseMsg) tea.Cmd {
 		}
 	}
 	switch h.key {
+	case "home":
+		if m.filtering {
+			m.move(h.key)
+			return nil
+		}
 	case "view":
 		m.changeView(h.index)
 		return nil

@@ -44,6 +44,26 @@ func clickText(t testing.TB, m Model, text string) Model {
 	return m
 }
 
+func TestJumpButtonsResumeFollowing(t *testing.T) {
+	m := inputModel(20)
+	m = send(m, tea.KeyMsg{Type: tea.KeyEnd})
+	if !strings.Contains(m.View(), "↑ latest · home") {
+		t.Fatal(m.View())
+	}
+	m = clickText(t, m, "↑ latest")
+	if m.cursor != 0 {
+		t.Fatal(m.View())
+	}
+	m = send(m, tea.KeyMsg{Type: tea.KeyEnter}, tea.KeyMsg{Type: tea.KeyHome})
+	m = clickText(t, m, "↓ latest")
+	root := cloneSession(m.sessions[0])
+	root.Events = append(root.Events, model.Event{Kind: model.EventUser, Text: "landing"})
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{root}})
+	if !strings.Contains(m.View(), "landing") {
+		t.Fatal(m.View())
+	}
+}
+
 func (d *detailState) press(key tea.KeyMsg) {
 	m := Model{now: time.Now, detail: d, styles: d.styles, width: d.width, height: d.height}
 	m.updateKey(key)
@@ -354,6 +374,37 @@ func TestHelpUsesDisplayedSlice(t *testing.T) {
 	}
 	m = clickText(t, m, "esc close")
 	if m.helpOpen {
+		t.Fatal(m.View())
+	}
+}
+
+func TestJumpAppearsOnLiveThreshold(t *testing.T) {
+	m := inputModel(9)
+	m = send(m, tea.KeyMsg{Type: tea.KeyEnd})
+	if strings.Contains(m.View(), "↑ latest") {
+		t.Fatal(m.View())
+	}
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{{ID: "newest", Path: "newest", UpdatedAt: goldenNow.Add(time.Minute)}}})
+	if !strings.Contains(m.View(), "↑ latest") {
+		t.Fatal(m.View())
+	}
+	m = send(m, runeKey("s"), tea.KeyMsg{Type: tea.KeyEnd})
+	if !strings.Contains(m.View(), "↑ top") {
+		t.Fatal(m.View())
+	}
+	m = inputModel(7)
+	m = send(m, tea.KeyMsg{Type: tea.KeyEnter}, tea.KeyMsg{Type: tea.KeyHome})
+	if strings.Contains(m.View(), "↓ latest") {
+		t.Fatal(m.View())
+	}
+	root := cloneSession(m.sessions[0])
+	root.Events = append(root.Events, model.Event{Kind: model.EventUser, Text: "landing"})
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{root}})
+	if !strings.Contains(m.View(), "↓ latest") {
+		t.Fatal(m.View())
+	}
+	m = send(m, tea.KeyMsg{Type: tea.KeyPgDown})
+	if strings.Contains(m.View(), "↓ latest") {
 		t.Fatal(m.View())
 	}
 }

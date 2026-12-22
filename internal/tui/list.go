@@ -430,7 +430,10 @@ func (m Model) listView(h *hit) string {
 	if len(context) > 0 {
 		panels = append(panels, renderPanel("agtlog", "", context, m.width, layout.contextHeight, m.styles))
 	}
-	nav := panelNav{views: topViews[:], active: m.tab, scroll: m.scroll, pins: layout.pins}
+	nav := panelNav{views: topViews[:], active: m.tab, scroll: m.scroll, pins: layout.pins, jumpTop: "↑ latest · home"}
+	if m.sortState.active && !(m.sortState.kind == columnAge && m.sortState.desc) {
+		nav.jumpTop = "↑ top · home"
+	}
 	if m.filtering && layout.sessionsHeight == 3 && layout.contextHeight == 0 {
 		remaining := m.width - 5 - ansi.StringWidth("["+topViews[m.tab].title+"] · ")
 		nav.suffix = " · " + strings.TrimSpace(m.filterInputLine(remaining))
@@ -654,6 +657,7 @@ type panelLine struct {
 }
 
 type panelLabel struct {
+	jump   string
 	plain  string
 	styled string
 }
@@ -725,6 +729,15 @@ func panelRule(rule string, label panelLabel, width int, right bool, st styles, 
 		} else {
 			left = st.border.Render(rule) + padded
 		}
+	}
+	if label.jump != "" {
+		button := st.keyHint.Render(" " + label.jump + " ")
+		key := "home"
+		if right {
+			key = "end"
+		}
+		end = button + end
+		h.bind(2+width-ansi.StringWidth(end), y, ansi.StringWidth(label.jump), key, 0)
 	}
 	if right && h != nil && h.compact != nil {
 		left = st.keyHint.Render(keyBar(h.compact, h, 1, y, width-ansi.StringWidth(end)))

@@ -109,7 +109,7 @@ type panelNav struct {
 	active int
 	scroll
 	pins
-	suffix string
+	jumpTop, jumpBottom, suffix string
 }
 
 func (n panelNav) labels(h *hit, y, x, width int, dimensions bool, st styles) panelLabel {
@@ -181,9 +181,16 @@ func (n panelNav) panel(h *hit, y, width, height int, content []panelLine, st st
 	if n.count > n.page {
 		bottom.plain = fmt.Sprintf("%d/%d", n.cursor+1, n.count)
 	}
+	if n.jumpTop != "" && n.offset >= n.page && ansi.StringWidth(title.plain+n.jumpTop)+2 <= available {
+		title.jump = n.jumpTop
+		available -= ansi.StringWidth(n.jumpTop) + 2
+	}
 	if n.suffix != "" && ansi.StringWidth(title.plain+n.suffix) <= available {
 		title.plain += n.suffix
 		title.styled += st.title.Render(n.suffix)
+	}
+	if n.jumpBottom != "" && n.count-n.offset-n.page >= n.page && ansi.StringWidth(n.jumpBottom+"  "+bottom.plain) <= available {
+		bottom.jump = n.jumpBottom
 	}
 	return renderPanelWithLabel(title, bottom, content, width, height, st, h, y)
 }

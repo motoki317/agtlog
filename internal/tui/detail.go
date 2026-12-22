@@ -376,6 +376,9 @@ func (d *detailState) render(h *hit) string {
 	layout := newDetailLayout(d.height)
 	height := layout.timelineHeight
 	nav := panelNav{views: detailViews[:], active: d.tab, scroll: d.scroll, pins: d.pins(layout)}
+	if d.tab == tabTimeline {
+		nav.jumpBottom = "↓ latest · end"
+	}
 	var content []panelLine
 	var prefix string
 	if layout.compact {
