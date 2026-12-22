@@ -230,17 +230,7 @@ func ownModelCosts(session *model.Session) []ownModelCost {
 			order = append(order, name)
 			seen[name] = true
 		}
-		inputTokens := usage.InputTokens
-		if usage.InputIncludesCacheRead {
-			inputTokens = max(0, inputTokens-usage.CacheReadTokens)
-		}
-		byModel[name] = byModel[name].Add(model.Usage{
-			InputTokens:           inputTokens,
-			OutputTokens:          usage.OutputTokens,
-			CacheCreation5mTokens: usage.CacheCreation5mTokens,
-			CacheCreation1hTokens: usage.CacheCreation1hTokens,
-			CacheReadTokens:       usage.CacheReadTokens,
-		})
+		byModel[name] = byModel[name].Add(usage.WithUncachedInput())
 	}
 	extraModels := make(map[string]bool)
 	for name := range session.ModelCosts {
@@ -339,7 +329,7 @@ func ownModelCosts(session *model.Session) []ownModelCost {
 func ownSessionFlowUsage(session *model.Session) model.Usage {
 	var own model.Usage
 	for _, usage := range session.Usage {
-		own = own.Add(normalizeFlowUsage(usage))
+		own = own.Add(usage.WithUncachedInput())
 	}
 	return own
 }

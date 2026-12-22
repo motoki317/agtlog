@@ -52,6 +52,14 @@ func (u Usage) Add(other Usage) Usage {
 	}
 }
 
+func (u Usage) WithUncachedInput() Usage {
+	if u.InputIncludesCacheRead {
+		u.InputTokens = max(0, u.InputTokens-u.CacheReadTokens)
+		u.InputIncludesCacheRead = false
+	}
+	return u
+}
+
 func (u Usage) CacheWriteTokens() int64 {
 	return saturatingAdd(u.CacheCreation5mTokens, u.CacheCreation1hTokens)
 }
@@ -83,11 +91,7 @@ func (u Usage) PromptTokens() int64 {
 // writes, and output. Cache reads re-send earlier context, so FlowTokens
 // excludes them. PromptTokens counts the whole context instead.
 func (u Usage) FlowTokens() int64 {
-	input := u.InputTokens
-	if u.InputIncludesCacheRead {
-		input = max(0, input-u.CacheReadTokens)
-	}
-	flow := saturatingAdd(input, u.OutputTokens)
+	flow := saturatingAdd(u.WithUncachedInput().InputTokens, u.OutputTokens)
 	flow = saturatingAdd(flow, u.CacheCreation5mTokens)
 	flow = saturatingAdd(flow, u.CacheCreation1hTokens)
 	return flow

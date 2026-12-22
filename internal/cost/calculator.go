@@ -280,7 +280,7 @@ func rateOr(rate *float64, fallback float64) float64 {
 func (c rateCard) cost(usage model.Usage) float64 {
 	// Each conversion rounds its product, which keeps arm64 from fusing it into
 	// the sum. A cost then has the same bits on every platform.
-	usd := float64(float64(uncachedInputTokens(usage))*c.input) +
+	usd := float64(float64(usage.WithUncachedInput().InputTokens)*c.input) +
 		float64(float64(usage.OutputTokens)*c.output) +
 		float64(float64(usage.CacheCreation5mTokens)*c.cacheWrite5m) +
 		float64(float64(usage.CacheReadTokens)*c.cacheRead) +
@@ -290,7 +290,7 @@ func (c rateCard) cost(usage model.Usage) float64 {
 
 func (c rateCard) breakdown(usage model.Usage) model.CostBreakdown {
 	return model.CostBreakdown{
-		Input:      c.buckets(uncachedInputTokens(usage), c.input),
+		Input:      c.buckets(usage.WithUncachedInput().InputTokens, c.input),
 		Output:     c.buckets(usage.OutputTokens, c.output),
 		CacheWrite: c.buckets(usage.CacheCreation5mTokens, c.cacheWrite5m).Add(c.buckets(usage.CacheCreation1hTokens, c.cacheWrite1h)),
 		CacheRead:  c.buckets(usage.CacheReadTokens, c.cacheRead),
@@ -302,11 +302,4 @@ func (c rateCard) buckets(tokens int64, rate float64) model.CostBuckets {
 		return nil
 	}
 	return model.CostBuckets{{RatePerToken: rate * c.multiplier, Tokens: tokens, AboveThreshold: c.aboveThreshold}}
-}
-
-func uncachedInputTokens(usage model.Usage) int64 {
-	if usage.InputIncludesCacheRead {
-		return max(0, usage.InputTokens-usage.CacheReadTokens)
-	}
-	return usage.InputTokens
 }

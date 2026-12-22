@@ -309,12 +309,8 @@ func sessionDTO(session *model.Session, ref string) Session {
 }
 
 func tokenTotals(usage model.Usage) TokenTotals {
-	input := usage.InputTokens
-	if usage.InputIncludesCacheRead {
-		input = max(0, input-usage.CacheReadTokens)
-	}
 	return TokenTotals{
-		UncachedInput: input,
+		UncachedInput: usage.WithUncachedInput().InputTokens,
 		Output:        usage.OutputTokens,
 		CacheWrite:    usage.CacheWriteTokens(),
 		CacheRead:     usage.CacheReadTokens,

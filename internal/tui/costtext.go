@@ -94,16 +94,8 @@ func formatCostRateGroups(groups []costRateGroup) ([]costRateGroup, int) {
 	return groups, termsWidth
 }
 
-func normalizeFlowUsage(usage model.Usage) model.Usage {
-	if usage.InputIncludesCacheRead {
-		usage.InputTokens = max(0, usage.InputTokens-usage.CacheReadTokens)
-		usage.InputIncludesCacheRead = false
-	}
-	return usage
-}
-
 func formatTokenFlow(usage model.Usage) string {
-	usage = normalizeFlowUsage(usage)
+	usage = usage.WithUncachedInput()
 	return fmt.Sprintf("↑%s/%s/%s ↓%s",
 		humanTokens(usage.CacheReadTokens), humanTokens(usage.CacheWriteTokens()), humanTokens(usage.InputTokens), humanTokens(usage.OutputTokens))
 }
