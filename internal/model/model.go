@@ -39,7 +39,10 @@ type RequestUsage struct {
 	// no physical record.
 	Offset int64
 	Usage  Usage
-	USD    float64 `json:"-"`
+	// Unix is the second at which the agent logged the source record of the billed
+	// request, or 0 when it is unknown. An aggregate has no single time.
+	Unix int64   `json:",omitempty"`
+	USD  float64 `json:"-"`
 }
 
 func (u Usage) Add(other Usage) Usage {

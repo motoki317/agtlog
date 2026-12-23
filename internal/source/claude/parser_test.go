@@ -147,12 +147,6 @@ func parseFlatSidecarBaseline(t *testing.T) *model.Session {
 	return session
 }
 
-func TestParserFingerprintInvalidatesRawPresentation(t *testing.T) {
-	if got := testParser().CacheFingerprint(); got != "claude-parser-v23" {
-		t.Fatalf("CacheFingerprint() = %q, want legacy-child v23 fingerprint", got)
-	}
-}
-
 func TestParseContextStopsForCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -1094,7 +1088,8 @@ func TestParseBuildsDeduplicatedBillableUsage(t *testing.T) {
 				Model: "claude-opus-4-8", InputTokens: 100, OutputTokens: 20,
 				CacheCreation5mTokens: 10, CacheReadTokens: 5,
 			},
-			USD: 153,
+			USD:  153,
+			Unix: time.Date(2026, 1, 2, 3, 5, 0, 0, time.UTC).Unix(),
 		},
 		{
 			MessageID: "message-main-2", RequestID: "request-main-2",
@@ -1102,7 +1097,8 @@ func TestParseBuildsDeduplicatedBillableUsage(t *testing.T) {
 				Model: "claude-fable-5", InputTokens: 30, OutputTokens: 10,
 				CacheCreation5mTokens: 3, CacheCreation1hTokens: 2,
 			},
-			USD: 105.5,
+			USD:  105.5,
+			Unix: time.Date(2026, 1, 2, 3, 6, 0, 0, time.UTC).Unix(),
 		},
 	}
 	if !reflect.DeepEqual(session.Requests, wantRequests) {

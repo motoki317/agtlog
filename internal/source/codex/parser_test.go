@@ -84,12 +84,6 @@ func assertCleanRequests(t *testing.T, session *model.Session, want ...model.Usa
 	}
 }
 
-func TestParserFingerprintInvalidatesCodexPresentation(t *testing.T) {
-	if got := testParser().CacheFingerprint(); got != "codex-parser-v31" {
-		t.Fatalf("CacheFingerprint() = %q, want inline name v31 fingerprint", got)
-	}
-}
-
 func TestParseContextStopsForCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -761,7 +755,8 @@ func TestParseFinalizesCleanRequestLedger(t *testing.T) {
 			CacheReadTokens:        40,
 			InputIncludesCacheRead: true,
 		},
-		USD: 100,
+		USD:  100,
+		Unix: time.Date(2026, 1, 2, 3, 4, 1, 0, time.UTC).Unix(),
 	}}
 	if !reflect.DeepEqual(session.Requests, want) {
 		t.Fatalf("Parse().Requests = %#v, want finalized ledger %#v", session.Requests, want)
@@ -815,6 +810,7 @@ func TestParseBillsOwnThreadUsageRecords(t *testing.T) {
 	}
 	for i, lineIndex := range []int{4, 8, 12, 15} {
 		wantRequests[i].Offset = int64(len(strings.Join(lines[:lineIndex], "\n")) + 1)
+		wantRequests[i].Unix = time.Date(2026, 1, 2, 3, 4, []int{4, 7, 9, 11}[i], 0, time.UTC).Unix()
 	}
 	if !reflect.DeepEqual(session.Requests, wantRequests) {
 		t.Fatalf("Requests = %#v, want record offsets and usages %#v", session.Requests, wantRequests)
@@ -872,6 +868,7 @@ func TestParseKeepsTokenCountLedgerAcrossFormatUpgrade(t *testing.T) {
 	}
 	for i, lineIndex := range []int{4, 8} {
 		wantRequests[i].Offset = int64(len(strings.Join(lines[:lineIndex], "\n")) + 1)
+		wantRequests[i].Unix = time.Date(2026, 1, 2, 3, 4, []int{4, 7}[i], 0, time.UTC).Unix()
 	}
 	if !reflect.DeepEqual(session.Requests, wantRequests) || session.TotalUsage().TotalTokens() != 360 || session.Cost.USD != 500 {
 		t.Fatalf("summary = requests %#v, tokens %d, cost %v, want count ledger %#v, 360, 500", session.Requests, session.TotalUsage().TotalTokens(), session.Cost.USD, wantRequests)

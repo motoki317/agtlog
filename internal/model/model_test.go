@@ -301,6 +301,7 @@ func TestSessionJSONCachesPricingInputsButNotPricedValues(t *testing.T) {
 			MessageID: "message-fiction",
 			RequestID: "request-fiction",
 			Usage:     Usage{Model: "claude-fable-5", InputTokens: 10},
+			Unix:      1767398400,
 			USD:       0.25,
 		}},
 		ModelCosts: map[string]float64{"claude-fable-5": 0.25},

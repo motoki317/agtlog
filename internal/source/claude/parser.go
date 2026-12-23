@@ -177,7 +177,7 @@ func NewParser(calculator cost.Calculator) Parser {
 }
 
 func (p Parser) CacheFingerprint() string {
-	return "claude-parser-v23"
+	return "claude-parser-v24"
 }
 
 func (p Parser) ParseContext(ctx context.Context, path string) (*model.Session, error) {
@@ -1410,8 +1410,10 @@ func (a *fileAccumulator) ingest(line []byte) {
 	if jsonl.Unmarshal(line, &envelope) != nil {
 		return
 	}
+	var unix int64
 	if timestamp, parseErr := time.Parse(time.RFC3339Nano, envelope.Timestamp); parseErr == nil {
 		session.ObserveTimestamp(timestamp)
+		unix = timestamp.Unix()
 	}
 	hasUsage := bytes.Contains(line, []byte(`"usage"`))
 	if envelope.Type != "user" && envelope.Type != "ai-title" && envelope.Type != "assistant" &&
@@ -1487,6 +1489,7 @@ func (a *fileAccumulator) ingest(line []byte) {
 			RequestID:   record.RequestID,
 			IsSidechain: record.IsSidechain,
 			Usage:       usage,
+			Unix:        unix,
 		})
 		for index, advisor := range claudeAdvisorUsages(record.Message.Usage) {
 			var messageID string
@@ -1498,6 +1501,7 @@ func (a *fileAccumulator) ingest(line []byte) {
 				RequestID:   record.RequestID,
 				IsSidechain: record.IsSidechain,
 				Usage:       advisor,
+				Unix:        unix,
 			})
 		}
 	}
@@ -1525,6 +1529,7 @@ func (a *fileAccumulator) finish(ctx context.Context) (*model.Session, map[strin
 			MessageID: record.MessageID,
 			RequestID: record.RequestID,
 			Usage:     record.Usage,
+			Unix:      record.Unix,
 		})
 		if !seenModels[record.Usage.Model] {
 			session.Models = append(session.Models, record.Usage.Model)

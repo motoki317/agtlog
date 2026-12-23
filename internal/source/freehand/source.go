@@ -51,7 +51,7 @@ func (s Source) Agent() model.AgentKind { return model.AgentFreeHand }
 
 func (s Source) Roots() []string { return slices.Clone(s.roots) }
 
-func (s Source) CacheFingerprint() string { return "freehand-6" }
+func (s Source) CacheFingerprint() string { return "freehand-7" }
 
 func (s Source) Discover(ctx context.Context) ([]string, error) {
 	var paths []string
@@ -130,8 +130,10 @@ func (s Source) ParseContext(ctx context.Context, path string) (*model.Session, 
 	usageIndexes := make(map[string]int)
 	var promptSeen bool
 	size, err := readJournal(ctx, root, 0, func(rec journalRecord, line []byte, offset, _ int64) {
+		var unix int64
 		if stamp := rec.timestamp(); !stamp.IsZero() {
 			session.ObserveTimestamp(stamp)
+			unix = stamp.Unix()
 		}
 		session.HasError = session.HasError || rec.hasAPIError()
 		switch rec.Kind {
@@ -150,7 +152,7 @@ func (s Source) ParseContext(ctx context.Context, path string) (*model.Session, 
 		case "model_call":
 			usage := rec.usage()
 			session.Requests = append(session.Requests, model.RequestUsage{
-				MessageID: modelCallID(line), Offset: offset, Usage: usage,
+				MessageID: modelCallID(line), Offset: offset, Usage: usage, Unix: unix,
 			})
 			index, ok := usageIndexes[usage.Model]
 			if !ok {

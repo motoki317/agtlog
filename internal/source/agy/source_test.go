@@ -84,7 +84,7 @@ func TestConversation(t *testing.T) {
 		}
 		if event.Usage != nil {
 			request := session.Requests[requestIndex]
-			if request.MessageID != "" || request.RequestID != "" || request.Offset != ref.Offset ||
+			if request.MessageID != "" || request.RequestID != "" || request.Offset != ref.Offset || request.Unix != event.Timestamp.Unix() ||
 				*event.Usage != request.Usage || event.Model != request.Usage.Model || event.Cost.Total() != request.USD {
 				t.Fatalf("usage event = %+v, ledger = %+v", event, request)
 			}
