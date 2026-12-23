@@ -61,7 +61,7 @@ const (
 
 func newDetailStateBase(session *model.Session, styles styles) *detailState {
 	state := &detailState{
-		viewState: viewState{tab: tabTimeline, by: model.ByModel},
+		viewState: viewState{tab: tabTimeline, by: model.ByModel, groups: newFolds(true)},
 		session:   session, styles: styles, subagentTotal: subagentCount(session),
 		events: newFolds(false),
 	}
@@ -152,7 +152,14 @@ func (d *detailState) openTab(tab int) {
 }
 
 func (d *detailState) toggleFold() {
-	d.events.toggle(d.focusKey())
+	if !d.focused().fold.expandable {
+		return
+	}
+	folds := &d.events
+	if d.tab == tabCost {
+		folds = &d.groups
+	}
+	folds.toggle(d.focusKey())
 	d.rebuildFold()
 }
 
@@ -232,6 +239,7 @@ func (d *detailState) frame() frame {
 		width: d.width, height: d.height, styles: st, view: &d.viewState, back: true,
 		tabs: st.tabs(d.tab, "Overview", "Timeline", fmt.Sprintf("Subagents (%d)", d.subagentTotal), "Cost"),
 		path: d.path(), line: d.line, open: (*Model).openDetailRow,
+		fold: d.foldMark, toggleFold: d.toggleFold,
 	}
 	first, last := "↑ top", ""
 	switch {
@@ -242,7 +250,6 @@ func (d *detailState) frame() frame {
 			st.checkbox("expand all", d.events.open, func(*Model) { d.toggleExpandAll() }),
 			st.checkbox("clock time", d.clockTime, (*Model).toggleClockTime),
 		)}
-		f.fold, f.toggleFold = d.foldMark, d.toggleFold
 	case d.tab == tabSubagents && len(d.columns) > 0:
 		f.rows = []controlRow{st.headers(d.columns, &d.viewState)}
 	case d.tab == tabCost:

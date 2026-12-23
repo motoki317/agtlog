@@ -93,12 +93,12 @@ func listColumns(width int) []listColumn {
 	return fitColumns(width, columnSpecs(sessionListColumnOrder), []columnLimit{
 		{columnModel, 0}, {columnSteps, 0}, {columnSubagents, 0}, {columnProject, 0}, {columnAge, 0},
 		{columnTitle, 1}, {columnCost, 0}, {columnAgent, 0},
-	})
+	}, []columnLimit{{columnTitle, listTitlePreferred}, {columnProject, listProjectCap}, {columnTitle, width}})
 }
 
 type columnLimit struct {
-	kind    listColumnKind
-	minimum int
+	kind  listColumnKind
+	width int
 }
 
 func columnSpecs(order []listColumnKind) []listColumn {
@@ -120,38 +120,34 @@ func columnSpecs(order []listColumnKind) []listColumn {
 	return columns
 }
 
-func fitColumns(width int, columns []listColumn, shrink []columnLimit) []listColumn {
-	if width <= 0 {
-		return nil
-	}
+// fitColumns takes the steps of shrink, or of grow, until the columns fill width.
+// A limit of 0 drops the column.
+func fitColumns(width int, columns []listColumn, shrink, grow []columnLimit) []listColumn {
 	for _, limit := range shrink {
 		excess := listColumnsWidth(columns) - width
 		if excess <= 0 {
 			break
 		}
 		for i, c := range columns {
-			if c.kind != limit.kind || c.width <= limit.minimum {
+			if c.kind != limit.kind || c.width <= limit.width {
 				continue
 			}
-			if limit.minimum == 0 {
+			if limit.width == 0 {
 				columns = slices.Delete(columns, i, i+1)
 			} else {
-				columns[i].width = max(limit.minimum, c.width-excess)
+				columns[i].width = max(limit.width, c.width-excess)
 			}
 			break
 		}
 	}
 	slack := width - listColumnsWidth(columns)
-	for _, growth := range []struct {
-		kind listColumnKind
-		cap  int
-	}{{columnTitle, listTitlePreferred}, {columnBar, 24}, {columnProject, listProjectCap}, {columnTitle, width}} {
+	for _, limit := range grow {
 		if slack <= 0 {
 			break
 		}
 		for i, c := range columns {
-			if c.kind == growth.kind {
-				n := max(0, min(slack, growth.cap-c.width))
+			if c.kind == limit.kind {
+				n := max(0, min(slack, limit.width-c.width))
 				columns[i].width += n
 				slack -= n
 				break
@@ -374,16 +370,17 @@ func compactDollars(usd float64, maxWidth int) string {
 }
 
 // tableLine fills width with one row of cells.
-func (s styles) tableLine(columns []listColumn, width int, agent model.AgentKind, cost model.Cost, value func(listColumn) string) panelLine {
+func (s styles) tableLine(columns []listColumn, width int, value func(listColumn) (string, lipgloss.Style)) panelLine {
 	var plain, styled strings.Builder
 	for i, column := range columns {
 		if i > 0 {
 			plain.WriteString(" ")
 			styled.WriteString(s.row.Render(" "))
 		}
-		cell := fitPlain(value(column), column.width, column.right)
-		plain.WriteString(cell)
-		styled.WriteString(s.cell(column.kind, agent, cost).Render(cell))
+		text, style := value(column)
+		text = fitPlain(text, column.width, column.right)
+		plain.WriteString(text)
+		styled.WriteString(style.Render(text))
 	}
 	padding := strings.Repeat(" ", max(0, width-listColumnsWidth(columns)))
 	return panelLine{plain: plain.String() + padding, styled: styled.String() + s.row.Render(padding)}
@@ -393,15 +390,6 @@ func (s styles) cell(kind listColumnKind, agent model.AgentKind, cost model.Cost
 	switch kind {
 	case columnAgent:
 		return s.agentStyle(agent)
-	case columnGroup:
-		if agent != "" {
-			return s.agentStyle(agent)
-		}
-	case columnBar:
-		if agent != "" {
-			return s.agentStyle(agent)
-		}
-		return s.accent
 	case columnAge, columnSteps:
 		return s.muted
 	case columnSubagents:
@@ -477,17 +465,19 @@ func (m *Model) topFrame() frame {
 		f.rows = append(f.rows, controlRow{{}}) // Sets the text off from the controls.
 		f.line = func(i int) panelLine { return st.line(m.text[i]) }
 	} else if m.tab == topCost {
-		columns := costColumns(width, m.by, true, m.costs)
+		columns := m.costs.columns(width, true)
 		f.rows = append(f.rows, st.headers(columns, nil))
-		f.line = func(i int) panelLine { return st.costLine(columns, width, m.costs[i], m.costs[0].Cost.USD) }
+		f.line = func(i int) panelLine { return st.costLine(m.costs, columns, width, i) }
+		f.fold = func(i int) foldMark { return m.costs.rows[i].mark(columns) }
+		f.toggleFold = m.toggleGroup
 	} else {
 		columns := listColumns(width)
 		f.rows = append(f.rows, st.headers(columns, &m.viewState))
 		f.line = func(i int) panelLine {
 			session := m.visible[i]
 			p := newSessionPresentation(session)
-			return st.tableLine(columns, width, session.Agent, p.cost, func(c listColumn) string {
-				return sessionCell(session, p, m.now(), c)
+			return st.tableLine(columns, width, func(c listColumn) (string, lipgloss.Style) {
+				return sessionCell(session, p, m.now(), c), st.cell(c.kind, session.Agent, p.cost)
 			})
 		}
 		if !m.sort.active || m.sort.kind == columnAge && m.sort.desc {

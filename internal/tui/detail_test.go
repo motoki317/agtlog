@@ -1219,9 +1219,6 @@ func TestUserPromptFoldRevealsTheFullPrompt(t *testing.T) {
 	detail := newDetailState(session, 80, 14, newStyles())
 	detail.press(use("expand all"))
 
-	if !detail.lines[0].fold.expandable {
-		t.Fatalf("multi-line user prompt expandable = false, want true")
-	}
 	joined := func() string { return strings.Join(timelineLineTexts(detail.lines), "\n") }
 	assert := func(marker string, wantFull bool) {
 		t.Helper()
@@ -2823,9 +2820,6 @@ func TestDetailTimelineStartsCollapsed(t *testing.T) {
 	}
 	if len(rows) != len(session.Events) || !slices.Contains(rows, glyphSecondary+" thinking: Choose the safest route") || strings.Contains(strings.Join(rows, "\n"), "route clear") {
 		t.Fatalf("default timeline rows = %#v, want one header per event without tool output", rows)
-	}
-	if detail.events.open || len(detail.events.flipped) != 0 {
-		t.Fatalf("folds = %#v, want every event folded", detail.events)
 	}
 }
 

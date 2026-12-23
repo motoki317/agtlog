@@ -23,10 +23,9 @@ func openScreen(screen string, width, height int) Model {
 	for _, s := range m.sessions {
 		ledgerSession(s, nil, model.Usage{Model: "atlas", InputTokens: 10}, model.Usage{Model: "orbit", InputTokens: 20})
 	}
-	m = send(m, tea.WindowSizeMsg{Width: width, Height: height})
-	return send(m, map[string][]tea.Msg{
+	m = send(m, map[string][]tea.Msg{
 		"overview":        {use("Overview")},
-		"cost":            {use("Cost")},
+		"cost":            {use("Cost"), use("model")},
 		"detail overview": {"enter", use("Overview")},
 		"timeline":        {"enter", row(0)},
 		"subagents":       {"enter", "tab"},
@@ -34,6 +33,7 @@ func openScreen(screen string, width, height int) Model {
 		"item":            {"enter", row(0), "enter"},
 		"help":            {"?"},
 	}[screen]...)
+	return send(m, tea.WindowSizeMsg{Width: width, Height: height})
 }
 
 // where names the screen, one ‹ per step back, and the focus: @control or a row.
@@ -74,7 +74,8 @@ func TestKeysPerScreen(t *testing.T) {
 		{"sessions", row(3), "Sessions 2,Sessions 4,Sessions @filter,Sessions 3,Cost 0,Overview 0,‹Timeline 0,quit,‹Help 0"},
 		{"sessions", row(29), "Sessions 28,Sessions 29,Sessions @↑ latest,Sessions 29,Cost 0,Overview 0,‹Timeline 0,quit,‹Help 0"},
 		{"sessions", "up", "Sessions @filter,Sessions 0,Sessions @AGENT,Sessions @PROJECT,Cost 0,Overview 0,Sessions @AGENT,Sessions 0,‹Help 0"},
-		{"cost", row(1), "Cost 0,Cost 2,Cost @filter,Cost 1,Overview 0,Sessions 0,Cost 1,quit,‹Help 0"},
+		{"cost", row(1), "Cost 0,Cost 2,Cost 1,Cost 1,Overview 0,Sessions 0,Cost 1,quit,‹Help 0"},
+		{"cost", row(2), "Cost 1,Cost 3,Cost @filter,Cost 2,Overview 0,Sessions 0,Cost 2,quit,‹Help 0"},
 		{"detail overview", nil, "‹Overview @help,‹Overview 0,‹Overview 0,‹Overview 0,‹Timeline 29,‹Cost 0,‹Overview 0,Sessions 0,‹‹Help 0"},
 		{"timeline", row(1), "‹Timeline 0,‹Timeline 2,‹Timeline @↓ latest,‹Timeline 1,‹Subagents 0,‹Overview 0,‹‹User 0,Sessions 0,‹‹Help 0"},
 		{"subagents", row(1), "‹Subagents 0,‹Subagents 2,‹Subagents @AGENT,‹Subagents 1,‹Cost 0,‹Timeline 29,‹‹Timeline 0,Sessions 0,‹‹Help 0"},
@@ -251,6 +252,13 @@ func TestWalkWithTheArrows(t *testing.T) {
 	}
 }
 
+func TestEnterDoesNothingOnARowWithoutAFold(t *testing.T) {
+	m := send(openScreen("detail cost", 120, 6), row(1))
+	if view(send(m, "enter")) != view(m) {
+		t.Errorf("enter on a model moves the screen:\n%s", view(send(m, "enter")))
+	}
+}
+
 func TestEscapeUndoesOneThing(t *testing.T) {
 	m := send(openScreen("sessions", 100, 14), use(filterField), "flight-10", "enter", "enter", "left")
 	for _, want := range []string{"‹Timeline 0", "Sessions 0", "Sessions 10"} {
@@ -332,7 +340,7 @@ func TestFilterField(t *testing.T) {
 
 func TestFilterRowActsOnEveryTopTab(t *testing.T) {
 	m := send(openScreen("sessions", 120, 14), use(filterField), "flight-00", use("codex"))
-	for tab, want := range map[use]string{"Overview": "Sessions 5", "Sessions": "1/5", "Cost": "total — ~$0.00! 5"} {
+	for tab, want := range map[use]string{"Overview": "Sessions 5", "Sessions": "1/5", "Cost": "total ~$0.00! — 5"} {
 		if shown := strings.Join(strings.Fields(view(send(m, tab))), " "); !strings.Contains(shown, want) || !strings.Contains(shown, "agent all claude [codex]") {
 			t.Errorf("%s misses %q:\n%s", tab, want, shown)
 		}

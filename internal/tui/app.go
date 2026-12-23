@@ -24,7 +24,7 @@ type Model struct {
 	registry      *source.Registry
 	sessions      []*model.Session
 	visible       []*model.Session
-	costs         []model.CostGroup // The total comes first. Empty on Sessions.
+	costs         costTable         // The total comes first. Empty on Sessions.
 	text          []renderedRow     // What a passive top screen shows.
 	agents        []model.AgentKind // The choices of the agent filter.
 	agent         model.AgentKind
@@ -73,7 +73,7 @@ func NewModelWithContextAndTheme(ctx context.Context, sessions []*model.Session,
 
 func newModelWithClockAndTheme(sessions []*model.Session, registry *source.Registry, now func() time.Time, theme Theme) Model {
 	m := Model{
-		viewState: viewState{tab: topSessions, by: model.ByAgent},
+		viewState: viewState{tab: topSessions, by: model.ByAgent, groups: newFolds(true)},
 		registry:  registry, sessions: append([]*model.Session(nil), sessions...),
 		width: 80, height: 24, styles: newStyles(theme), now: now, ctx: context.Background(),
 	}
@@ -173,7 +173,7 @@ func (m *Model) layout() {
 	case m.passive:
 		count = len(m.text)
 	case m.tab == topCost:
-		count = len(m.costs)
+		count = len(m.costs.rows)
 	}
 	m.bound(count, m.topFrame().page())
 	if m.helpOpen {
@@ -304,6 +304,10 @@ func (m *Model) resize(size tea.WindowSizeMsg) tea.Cmd {
 
 func (m *Model) openDetailRow() tea.Cmd {
 	detail := m.detail.(*detailState)
+	if detail.tab == tabCost {
+		detail.toggleFold()
+		return nil
+	}
 	if subagent := detail.focusedSubagent(); subagent != nil {
 		child := newDetailStateBase(subagent, m.styles)
 		child.now, child.clockTime = m.now(), m.clockTime
@@ -390,17 +394,17 @@ func (m *Model) openListSelection() tea.Cmd {
 		return nil
 	}
 	var session *model.Session
-	switch m.tab {
-	case topSessions:
+	if m.tab == topSessions {
 		session = m.visible[m.cursor]
-	case topCost:
-		session = m.costs[m.cursor].Session
-	}
-	if session == nil {
+	} else if session = m.costs.rows[m.cursor].Session; session == nil {
+		m.toggleGroup()
 		return nil
 	}
 	m.detailStack = nil
 	detail := newDetailStateBase(session, m.styles)
+	if m.tab == topCost {
+		detail.by = cmp.Or(m.by&detailDimensions, detail.by)
+	}
 	detail.now, detail.clockTime = m.now(), m.clockTime
 	var cmd tea.Cmd
 	if m.registry != nil {
@@ -411,6 +415,14 @@ func (m *Model) openListSelection() tea.Cmd {
 	detail.resize(m.width, m.height)
 	m.detail = detail
 	return cmd
+}
+
+func (m *Model) toggleGroup() {
+	if !m.costs.rows[m.cursor].fold.expandable {
+		return
+	}
+	m.groups.toggle(m.selectedIdentity())
+	m.rebuild()
 }
 
 func sessionLabel(session *model.Session) string {
@@ -948,7 +960,7 @@ func (m *Model) listPlace() anchor {
 
 func (m *Model) listKey(index int) string {
 	if m.tab == topCost {
-		return m.costs[index].Key
+		return m.costs.rows[index].Key
 	}
 	return m.visible[index].Identity()
 }
@@ -1015,11 +1027,11 @@ func (m *Model) applyFilter() {
 func (m *Model) updateCosts() {
 	switch m.tab {
 	case topOverview:
-		m.costs = model.CostTree(m.visible, 0, time.Local)
+		m.costs = newCostTable(m.visible, 0, m.groups)
 	case topCost:
-		m.costs = model.CostTree(m.visible, m.by, time.Local)
+		m.costs = newCostTable(m.visible, m.by, m.groups)
 	default:
-		m.costs = nil
+		m.costs = costTable{}
 	}
 }
 

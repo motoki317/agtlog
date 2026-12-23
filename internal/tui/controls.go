@@ -111,6 +111,7 @@ type viewState struct {
 	control   string    // The name of the control that had the focus last.
 	onControl bool
 	by        model.Dimensions
+	groups    folds // Of the Cost table.
 	sort      sortState
 }
 

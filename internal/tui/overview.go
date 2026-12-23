@@ -58,7 +58,7 @@ func (m *Model) overviewLines() []detailLine {
 		[]field{
 			{label: "Sessions", value: strconv.Itoa(len(m.visible))},
 			{label: "Projects", value: strconv.Itoa(len(projects))},
-			{label: "Total cost", value: totalCost(m.costs[0].Cost)},
+			{label: "Total cost", value: totalCost(m.costs.rows[0].Cost)},
 		},
 		[]field{{label: "Live updates", value: live}},
 	)

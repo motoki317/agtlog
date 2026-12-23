@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 
+	"github.com/charmbracelet/lipgloss"
 	"github.com/motoki317/agtlog/internal/model"
 )
 
@@ -17,8 +18,8 @@ func (d *detailState) subagentLines() []detailLine {
 	for _, item := range subagents {
 		session, cost := item.s, item.s.TotalCost()
 		p := sessionPresentation{subagent: &item, cost: cost, model: selectedModelLabel(session, cost), steps: session.TotalSteps()}
-		row := d.styles.tableLine(d.columns, width, session.Agent, cost, func(c listColumn) string {
-			return sessionCell(session, p, d.now, c)
+		row := d.styles.tableLine(d.columns, width, func(c listColumn) (string, lipgloss.Style) {
+			return sessionCell(session, p, d.now, c), d.styles.cell(c.kind, session.Agent, cost)
 		})
 		lines = append(lines, detailLine{key: session.Identity(), text: row.plain, styled: row.styled, nowrap: true, subagent: true, subagentSession: session})
 	}
@@ -41,7 +42,7 @@ func subagentColumns(width int) []listColumn {
 	return fitColumns(width, columnSpecs(subagentColumnOrder), []columnLimit{
 		{columnAge, 0}, {columnSteps, 0}, {columnTitle, 4}, {columnModel, 9}, {columnModel, 0},
 		{columnTitle, 1}, {columnAgent, 1}, {columnCost, 1}, {columnCost, 0}, {columnTitle, 0},
-	})
+	}, []columnLimit{{columnTitle, width}})
 }
 
 var subagentColumnOrder = []listColumnKind{

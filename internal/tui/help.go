@@ -5,7 +5,7 @@ import "slices"
 func helpLines() []detailLine {
 	keys := []field{
 		{label: "↑ ↓", value: "Move. ↑ on the first row goes to the controls above it."},
-		{label: "← →", value: "Fold or unfold an event, or move along the controls. ← on another row goes to the control used last."},
+		{label: "← →", value: "Fold or unfold a row, or move along the controls. ← on another row goes to the control used last."},
 		{label: "tab", value: "Next tab. shift+tab goes to the previous one."},
 		{label: "enter", value: "Do what a click on the focused thing does."},
 		{label: "esc", value: "One step back. On the first screen, clear the filter, then quit."},
@@ -14,7 +14,7 @@ func helpLines() []detailLine {
 	pointer := []field{
 		{label: "wheel", value: "Move one row."},
 		{label: "click", value: "Use a control, or focus a row."},
-		{label: "click again", value: "Open the focused row."},
+		{label: "click again", value: "Open the focused row, or fold it."},
 		{label: "shift+drag", value: "Select text. In iTerm2, option+drag."},
 	}
 	lines := fieldLines(keys, pointer)

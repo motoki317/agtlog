@@ -60,7 +60,9 @@ func TestGoldenTop(t *testing.T) {
 			"overview":  send(goldenModel(width, 12, sessions...), use("Overview")),
 			"filter":    send(goldenModel(width, 12, sessions...), use(filterField), "relay"),
 			"cost":      send(goldenModel(width, 12, route, survey), use("Cost")),
-			"cost-tree": send(goldenModel(width, 14, route, survey), use("Cost"), use("month"), use("model")),
+			"cost-tree": send(goldenModel(width, 14, route, survey), use("Cost"), use("agent"), use("month"), use("model")),
+			"cost-fold": send(goldenModel(width, 14, route, survey), use("Cost"), use("agent"), use("month"), use("model"), row(1), "left"),
+			"cost-deep": send(goldenModel(width, 24, route, survey), use("Cost"), use("month"), use("day"), use("session"), use("model")),
 		} {
 			t.Run(name+strconv.Itoa(width), func(t *testing.T) { requireGolden(t, m) })
 		}
