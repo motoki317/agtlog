@@ -142,9 +142,6 @@ func (r *Registry) Follow(ctx context.Context, options WatchOptions) (*Follower,
 		var mirrorCandidates mirrorCandidates
 		visibleSnapshotPaths := make(map[string]bool)
 		possiblyVisiblePaths := make(map[string]bool)
-		mayBeVisible := func(path string) bool {
-			return visibleSnapshotPaths[path] || possiblyVisiblePaths[path]
-		}
 		codexIndexed := false
 		initialDiscoveryDone := options.InitialDiscoveryDone
 		checkpoints := make(followCheckpointIndex)
@@ -203,7 +200,7 @@ func (r *Registry) Follow(ctx context.Context, options WatchOptions) (*Follower,
 					}
 				}
 				claimed, err := r.claimedSessionPaths(refreshCtx, sessions, func(path string) bool {
-					return mayBeVisible(path) || sessionIndex[path] != nil || retryPaths[path]
+					return possiblyVisiblePaths[path] || sessionIndex[path] != nil || retryPaths[path]
 				})
 				if err != nil {
 					continue
@@ -247,7 +244,7 @@ func (r *Registry) Follow(ctx context.Context, options WatchOptions) (*Follower,
 				} else if needsSnapshot {
 					sessions = nil
 				}
-				claimed = slices.DeleteFunc(claimed, func(path string) bool { return !mayBeVisible(path) })
+				claimed = slices.DeleteFunc(claimed, func(path string) bool { return !possiblyVisiblePaths[path] })
 				removed := mergePathRemovals(claimed, r.topLevelRemoved(refreshCtx, change.RemovedPaths))
 				if reconciledSnapshot {
 					currentPaths := sessionPathSet(sessions)
@@ -256,7 +253,7 @@ func (r *Registry) Follow(ctx context.Context, options WatchOptions) (*Follower,
 				} else {
 					sessions = slices.DeleteFunc(sessions, func(session *model.Session) bool {
 						empty := isEmptySession(session)
-						if empty && mayBeVisible(session.Path) {
+						if empty && possiblyVisiblePaths[session.Path] {
 							removed = append(removed, session.Path)
 						}
 						return empty
