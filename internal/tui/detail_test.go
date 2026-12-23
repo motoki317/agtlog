@@ -645,7 +645,7 @@ func TestLoadingSummaryTabsRemainInteractiveForRootAndChild(t *testing.T) {
 		name       string
 		open       func(Model) (Model, tea.Cmd)
 		firstChild string
-		nextChild  string
+		above      string // The second row from the bottom.
 	}{
 		{
 			name: "root",
@@ -653,7 +653,7 @@ func TestLoadingSummaryTabsRemainInteractiveForRootAndChild(t *testing.T) {
 				return step(m, "enter")
 			},
 			firstChild: child.Title,
-			nextChild:  leafA.ID,
+			above:      leafB.ID,
 		},
 		{
 			name: "child",
@@ -663,7 +663,7 @@ func TestLoadingSummaryTabsRemainInteractiveForRootAndChild(t *testing.T) {
 				return step(m, "enter")
 			},
 			firstChild: leafA.Title,
-			nextChild:  leafB.ID,
+			above:      leafA.ID,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -680,9 +680,9 @@ func TestLoadingSummaryTabsRemainInteractiveForRootAndChild(t *testing.T) {
 			if detail := detailStateFromScreen(t, m.detail); detail.tab != tabSubagents || !strings.Contains(view, test.firstChild) || strings.Contains(view, "Loading timeline…") {
 				t.Fatalf("loading Subagents table did not render summary rows: tab=%v\n%s", detail.tab, view)
 			}
-			m = send(m, "down")
-			if selected := detailStateFromScreen(t, m.detail).focusedSubagent(); selected == nil || selected.ID != test.nextChild {
-				t.Fatalf("loading Subagents navigation selected %#v, want %q", selected, test.nextChild)
+			m = send(m, "up")
+			if selected := detailStateFromScreen(t, m.detail).focusedSubagent(); selected == nil || selected.ID != test.above {
+				t.Fatalf("loading Subagents navigation selected %#v, want %q", selected, test.above)
 			}
 
 			before := detailStateFromScreen(t, m.detail)
@@ -722,9 +722,9 @@ func TestSubagentsTabListsAllDescendantsInPreOrder(t *testing.T) {
 		prefix string
 		cells  []string
 	}{
-		{prefix: "│› claude   Scout ridge", cells: []string{"opus-4.8", "~$1.75"}},
+		{prefix: "│  claude   Scout ridge", cells: []string{"opus-4.8", "~$1.75"}},
 		{prefix: "│  claude   └─ Map cavern", cells: []string{"sonnet-4-7", "~$0.75"}},
-		{prefix: "│  codex       └─ Verify cavern", cells: []string{"gpt-5.6", "~$0.25"}},
+		{prefix: "│› codex       └─ Verify cavern", cells: []string{"gpt-5.6", "~$0.25"}},
 	}
 	position := 0
 	for _, want := range wants {
@@ -899,7 +899,7 @@ func TestSubagentsRowAppliesCellStylesAfterFitting(t *testing.T) {
 	detail := newDetailState(&model.Session{ID: "route", Subagents: []*model.Session{first, selected}}, 100, 14, styleSet)
 	detail.now = now
 	detail.openTab(tabSubagents)
-	styled := detail.line(0).styled
+	styled := detail.line(1).styled
 
 	for name, want := range map[string]string{
 		"agent":   styleSet.agentStyle(model.AgentCodex).Render("codex   "),
@@ -1628,7 +1628,7 @@ func TestLateSiblingResultCannotReplaceOpenChild(t *testing.T) {
 	detail := detailStateFromScreen(t, m.detail)
 	detail.openTab(tabSubagents)
 
-	m, alphaCmd := step(m, "enter")
+	m, alphaCmd := step(send(m, row(0)), "enter")
 	alphaResult := make(chan tea.Msg, 1)
 	go func() { alphaResult <- alphaCmd() }()
 	<-alphaStarted
@@ -2163,7 +2163,7 @@ func TestSubagentSelectionFollowsIdentityAcrossLiveReorder(t *testing.T) {
 		Subagents: []*model.Session{scout, mapper, verifier},
 	}
 	m := NewModel([]*model.Session{root}, nil)
-	m = send(openSubagents(m), "down")
+	m = send(openSubagents(m), "up")
 
 	replacement := cloneSession(root)
 	replacement.Subagents = []*model.Session{
@@ -3554,10 +3554,10 @@ func TestPathKeepsTheCurrentSession(t *testing.T) {
 	m := inputScreen("timeline", 80, 8)
 	m.detail.(*detailState).crumbs = []string{"moonbase", "Plan the lunar launch"}
 	for width, want := range map[int]string{
-		80: "─ moonbase › Plan the lunar launch › flight-000 ─",
-		50: "─ …the lunar launch › flight-000  1/30  ? help ─",
-		34: "─ … › flight-000  1/30  ? help ─",
-		24: "─ flight-000  ? help ─",
+		80: "─ moonbase › Plan the lunar launch › flight-029 ─",
+		50: "─ …the lunar launch › flight-029  1/30  ? help ─",
+		34: "─ … › flight-029  1/30  ? help ─",
+		24: "─ flight-029  ? help ─",
 		18: "─ fli…  ? help ─",
 	} {
 		lines := strings.Split(view(send(m, tea.WindowSizeMsg{Width: width, Height: 8})), "\n")

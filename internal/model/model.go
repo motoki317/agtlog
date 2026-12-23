@@ -344,15 +344,6 @@ func (s *Session) Identity() string {
 	return string(s.Agent) + "\x00" + s.Path + "\x00" + s.ID
 }
 
-// NewestFirst orders sessions by start. The order of a running session does not
-// change, so a live update moves no row.
-func NewestFirst(a, b *Session) int {
-	if started := b.StartedAt.Compare(a.StartedAt); started != 0 {
-		return started
-	}
-	return strings.Compare(a.Identity(), b.Identity())
-}
-
 func (s *Session) ownsRequest(index int) bool {
 	return index >= len(s.DuplicatedRequests) || !s.DuplicatedRequests[index]
 }

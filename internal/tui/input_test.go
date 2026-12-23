@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,28 +68,26 @@ func TestKeysPerScreen(t *testing.T) {
 	order := []string{"up", "down", "left", "right", "tab", "shift+tab", "enter", "esc", "?"}
 	for _, test := range []struct {
 		screen string
-		start  tea.Msg
+		start  []tea.Msg
 		want   string // By key, in order.
 	}{
-		{"overview", nil, "Overview @filter,Overview 0,Overview @filter,Overview 0,Sessions 0,Cost 0,Overview 0,quit,‹Help 0"},
-		{"sessions", row(3), "Sessions 2,Sessions 4,Sessions @filter,Sessions 3,Cost 0,Overview 0,‹Timeline 0,quit,‹Help 0"},
-		{"sessions", row(29), "Sessions 28,Sessions 29,Sessions @↑ latest,Sessions 29,Cost 0,Overview 0,‹Timeline 0,quit,‹Help 0"},
-		{"sessions", "up", "Sessions @filter,Sessions 0,Sessions @AGENT,Sessions @PROJECT,Cost 0,Overview 0,Sessions @AGENT,Sessions 0,‹Help 0"},
-		{"cost", row(1), "Cost 0,Cost 2,Cost 1,Cost 1,Overview 0,Sessions 0,Cost 1,quit,‹Help 0"},
-		{"cost", row(2), "Cost 1,Cost 3,Cost @filter,Cost 2,Overview 0,Sessions 0,Cost 2,quit,‹Help 0"},
-		{"detail overview", nil, "‹Overview @help,‹Overview 0,‹Overview 0,‹Overview 0,‹Timeline 29,‹Cost 0,‹Overview 0,Sessions 0,‹‹Help 0"},
-		{"timeline", row(1), "‹Timeline 0,‹Timeline 2,‹Timeline @↓ latest,‹Timeline 1,‹Subagents 0,‹Overview 0,‹‹User 0,Sessions 0,‹‹Help 0"},
-		{"subagents", row(1), "‹Subagents 0,‹Subagents 2,‹Subagents @AGENT,‹Subagents 1,‹Cost 0,‹Timeline 29,‹‹Timeline 0,Sessions 0,‹‹Help 0"},
-		{"detail cost", row(1), "‹Cost 0,‹Cost 2,‹Cost @month,‹Cost 1,‹Overview 0,‹Subagents 0,‹Cost 1,Sessions 0,‹‹Help 0"},
-		{"item", nil, "‹‹User @help,‹‹User 1,‹‹User 0,‹‹User 0,‹‹User 0,‹‹User 0,‹‹User 0,‹Timeline 0,‹‹‹Help 0"},
-		{"help", nil, "‹Help @help,‹Help 1,‹Help 0,‹Help 0,‹Help 0,‹Help 0,‹Help 0,Sessions 0,Sessions 0"},
+		{"overview", nil, "Overview @filter,Overview 0,Overview @filter,Overview 0,Sessions 29,Cost 0,Overview 0,quit,‹Help 0"},
+		{"sessions", []tea.Msg{row(3)}, "Sessions 2,Sessions 4,Sessions @↓ bottom,Sessions 3,Cost 0,Overview 0,‹Timeline 0,quit,‹Help 0"},
+		{"sessions", nil, "Sessions 28,Sessions 29,Sessions @↑ top,Sessions 29,Cost 0,Overview 0,‹Timeline 29,quit,‹Help 0"},
+		{"sessions", []tea.Msg{row(0), "up"}, "Sessions @filter,Sessions 0,Sessions @AGENT,Sessions @PROJECT,Cost 0,Overview 0,Sessions @AGENT,Sessions 0,‹Help 0"},
+		{"cost", []tea.Msg{row(1)}, "Cost 0,Cost 2,Cost 1,Cost 1,Overview 0,Sessions 29,Cost 1,quit,‹Help 0"},
+		{"cost", []tea.Msg{row(2)}, "Cost 1,Cost 3,Cost @filter,Cost 2,Overview 0,Sessions 29,Cost 2,quit,‹Help 0"},
+		{"detail overview", nil, "‹Overview @help,‹Overview 0,‹Overview 0,‹Overview 0,‹Timeline 29,‹Cost 0,‹Overview 0,Sessions 29,‹‹Help 0"},
+		{"timeline", []tea.Msg{row(1)}, "‹Timeline 0,‹Timeline 2,‹Timeline @↓ bottom,‹Timeline 1,‹Subagents 28,‹Overview 0,‹‹User 0,Sessions 29,‹‹Help 0"},
+		{"subagents", []tea.Msg{row(1)}, "‹Subagents 0,‹Subagents 2,‹Subagents @↓ bottom,‹Subagents 1,‹Cost 0,‹Timeline 29,‹‹Timeline 0,Sessions 29,‹‹Help 0"},
+		{"detail cost", []tea.Msg{row(1)}, "‹Cost 0,‹Cost 2,‹Cost @month,‹Cost 1,‹Overview 0,‹Subagents 28,‹Cost 1,Sessions 29,‹‹Help 0"},
+		{"item", nil, "‹‹User @↓ bottom,‹‹User 1,‹‹User @↓ bottom,‹‹User 0,‹‹User 0,‹‹User 0,‹‹User 0,‹Timeline 0,‹‹‹Help 0"},
+		{"help", nil, "‹Help @↓ bottom,‹Help 1,‹Help @↓ bottom,‹Help 0,‹Help 0,‹Help 0,‹Help 0,Sessions 29,Sessions 29"},
 	} {
 		wants := strings.Split(test.want, ",")
 		for i, key := range order {
 			m := openScreen(test.screen, 100, 12)
-			if test.start != nil {
-				m = send(m, test.start)
-			}
+			m = send(m, test.start...)
 			got := where(send(m, key))
 			if quits(m, key) {
 				got = "quit"
@@ -186,13 +185,13 @@ func TestEveryControlRunsByEnterAndByClick(t *testing.T) {
 func TestWalkWithThePointer(t *testing.T) {
 	m := openScreen("sessions", 100, 14)
 	for _, do := range []struct{ click, want string }{
-		{"Overview", "Overview 0"}, {"Cost", "Cost 0"}, {"[ ] model", "Cost 0"}, {"Sessions", "Sessions 0"},
-		{"flight-002", "Sessions 2"}, {"flight-000", "Sessions 0"}, {"flight-000", "‹Timeline 29"},
-		{"Overview", "‹Overview 0"}, {"Cost", "‹Cost 0"}, {"Timeline", "‹Timeline 29"}, {"↑ first", "‹Timeline 0"},
+		{"Overview", "Overview 0"}, {"Cost", "Cost 0"}, {"[ ] model", "Cost 0"}, {"Sessions", "Sessions 29"},
+		{"flight-022", "Sessions 22"}, {"flight-029", "Sessions 29"}, {"flight-029", "‹Timeline 29"},
+		{"Overview", "‹Overview 0"}, {"Cost", "‹Cost 0"}, {"Timeline", "‹Timeline 29"}, {"↑ top", "‹Timeline 0"},
 		{"▸", "‹Timeline 0"}, {"route", "‹Timeline 2"}, {"route", "‹‹User 0"}, {"? help", "‹‹‹Help 0"},
 		{"‹ back", "‹‹User 0"}, {"‹ back", "‹Timeline 2"}, {"▾", "‹Timeline 0"},
-		{"Subagents (29)", "‹Subagents 0"}, {"flight-002", "‹Subagents 1"}, {"flight-002", "‹‹Timeline 0"},
-		{"‹ back", "‹Subagents 1"}, {"‹ back", "Sessions 0"},
+		{"Subagents (29)", "‹Subagents 28"}, {"flight-020", "‹Subagents 20"}, {"flight-020", "‹‹Timeline 0"},
+		{"‹ back", "‹Subagents 20"}, {"‹ back", "Sessions 29"},
 	} {
 		if m = clickText(t, m, do.click); where(m) != do.want {
 			t.Fatalf("a click on %q leads to %q, want %q:\n%s", do.click, where(m), do.want, view(m))
@@ -213,17 +212,19 @@ func TestPointerReachesEveryTabOfANarrowTerminal(t *testing.T) {
 }
 
 func TestASecondClickAtOnePlaceHitsNothingElse(t *testing.T) {
-	m := openScreen("timeline", 80, 12)
-	for _, test := range []struct {
-		at   Model
-		text string
-	}{
-		{m, "‹ back"}, {send(m, last), "↑ first"}, {m, "↓ latest"}, {openScreen("timeline", 44, 12), "‹ back"},
-	} {
-		click := clickOn(t, test.at, test.text)
-		once := send(test.at, click)
-		if twice := send(once, click); where(twice) != where(once) {
-			t.Errorf("a second click on the place of %q goes from %q to %q", test.text, where(once), where(twice))
+	for width := 30; width <= 80; width++ {
+		sessions, timeline := openScreen("sessions", width, 12), openScreen("timeline", width, 12)
+		for _, m := range []Model{sessions, send(sessions, last), timeline, send(timeline, last)} {
+			for _, text := range []string{"‹ back", "↑ top", "↓ bottom"} {
+				if !strings.Contains(view(m), text) {
+					continue
+				}
+				click := clickOn(t, m, text)
+				once := send(m, click)
+				if twice := send(once, click); where(twice) != where(once) {
+					t.Errorf("%d columns: a second click on the place of %q goes from %q to %q", width, text, where(once), where(twice))
+				}
+			}
 		}
 	}
 }
@@ -231,13 +232,14 @@ func TestASecondClickAtOnePlaceHitsNothingElse(t *testing.T) {
 func TestWalkWithTheArrows(t *testing.T) {
 	m := openScreen("sessions", 100, 14)
 	for _, do := range []struct{ keys, want string }{
-		{"shift+tab", "Overview 0"}, {"shift+tab", "Cost 0"}, {"tab tab", "Sessions 0"},
-		{"up", "Sessions @AGENT"}, {"right right enter", "Sessions @TITLE"}, {"up", "Sessions @filter"},
-		{"up", "Sessions @help"}, {"enter", "‹Help 0"}, {"up", "‹Help @help"}, {"enter", "Sessions @help"}, {"down down", "Sessions @AGENT"}, {"down", "Sessions 0"},
-		{"enter", "‹Timeline 29"}, {"left", "‹Timeline @↑ first"}, {"enter", "‹Timeline 0"},
+		{"shift+tab", "Overview 0"}, {"shift+tab", "Cost 0"}, {"tab tab", "Sessions 29"},
+		{"left", "Sessions @↑ top"}, {"enter", "Sessions 0"},
+		{"up", "Sessions @AGENT"}, {"right right enter enter", "Sessions @TITLE"}, {"up", "Sessions @filter"}, {"up", "Sessions @↓ bottom"},
+		{"up", "Sessions @help"}, {"enter", "‹Help 0"}, {"up", "‹Help @help"}, {"enter", "Sessions @help"}, {"down down down", "Sessions @AGENT"}, {"down", "Sessions 0"},
+		{"enter", "‹Timeline 29"}, {"left", "‹Timeline @↑ top"}, {"enter", "‹Timeline 0"},
 		{"right", "‹Timeline 0"}, {"down enter", "‹‹User 0"}, {"?", "‹‹‹Help 0"}, {"?", "‹‹User 0"}, {"esc", "‹Timeline 1"},
 		{"left up", "‹Timeline @expand all"}, {"right enter", "‹Timeline @clock time"}, {"esc", "‹Timeline 0"},
-		{"tab", "‹Subagents 0"}, {"down enter", "‹‹Timeline 0"}, {"esc", "‹Subagents 1"},
+		{"tab", "‹Subagents 28"}, {"up enter", "‹‹Timeline 0"}, {"esc", "‹Subagents 27"},
 		{"tab", "‹Cost 0"}, {"tab", "‹Overview 0"}, {"esc", "Sessions 0"},
 	} {
 		for _, key := range strings.Fields(do.keys) {
@@ -287,7 +289,7 @@ func TestQuitGuards(t *testing.T) {
 	m := inputModel(3)
 	m.now = func() time.Time { return now }
 
-	if m = send(m, use(filterField), "flight", "enter", "enter", "esc"); where(m) != "Sessions 0" {
+	if m = send(m, use(filterField), "flight", "enter", "enter", "esc"); where(m) != "Sessions 2" {
 		t.Fatalf("esc leads to %q", where(m))
 	}
 	// A held key repeats fast, but only after a delay.
@@ -303,7 +305,7 @@ func TestQuitGuards(t *testing.T) {
 	if !quits(m, "esc") {
 		t.Fatal("esc must quit")
 	}
-	if two := (tea.KeyMsg{Type: tea.KeyEsc, Alt: true}); where(send(m, "enter", two)) != "Sessions 0" {
+	if two := (tea.KeyMsg{Type: tea.KeyEsc, Alt: true}); where(send(m, "enter", two)) != "Sessions 2" {
 		t.Fatal("two presses read as one must go back")
 	}
 }
@@ -325,11 +327,11 @@ func TestFilterField(t *testing.T) {
 		{"backspace of an old terminal", []tea.Msg{"月面", "ctrl+h"}, "月", "月", "Sessions @filter"},
 		{"the end of a long text", []tea.Msg{long}, long, "…" + long[14:] + " ", "Sessions @filter"},
 		{"a limit", []tea.Msg{strings.Repeat("x", 200)}, strings.Repeat("x", filterRunes), "…xxx", "Sessions @filter"},
-		{"enter", []tea.Msg{"flight", "enter"}, "flight", "flight", "Sessions 0"},
+		{"enter", []tea.Msg{"flight", "enter"}, "flight", "flight", "Sessions 2"},
 		{"down", []tea.Msg{"flight", "down"}, "flight", "flight", "Sessions @AGENT"},
-		{"esc", []tea.Msg{"flight", "esc"}, "flight", "flight", "Sessions 0"},
+		{"esc", []tea.Msg{"flight", "esc"}, "flight", "flight", "Sessions 2"},
 		{"right", []tea.Msg{"flight", "right"}, "flight", "flight", "Sessions @×"},
-		{"clear", []tea.Msg{"flight", "right", "enter"}, "", "agent, project, or title", "Sessions 0"},
+		{"clear", []tea.Msg{"flight", "right", "enter"}, "", "agent, project, or title", "Sessions 2"},
 	} {
 		m := send(send(inputModel(3), use(filterField)), test.inputs...)
 		if m.filter != test.filter || where(m) != test.where || !strings.Contains(view(m), "filter "+test.shown) {
@@ -340,7 +342,7 @@ func TestFilterField(t *testing.T) {
 
 func TestFilterRowActsOnEveryTopTab(t *testing.T) {
 	m := send(openScreen("sessions", 120, 14), use(filterField), "flight-00", use("codex"))
-	for tab, want := range map[use]string{"Overview": "Sessions 5", "Sessions": "1/5", "Cost": "total ~$0.00! — 5"} {
+	for tab, want := range map[use]string{"Overview": "Sessions 5", "Sessions": "5/5", "Cost": "total ~$0.00! — 5"} {
 		if shown := strings.Join(strings.Fields(view(send(m, tab))), " "); !strings.Contains(shown, want) || !strings.Contains(shown, "agent all claude [codex]") {
 			t.Errorf("%s misses %q:\n%s", tab, want, shown)
 		}
@@ -400,8 +402,8 @@ func TestFocusReturns(t *testing.T) {
 	}
 	m = send(m, "enter")
 	// The rows and the size change while a child covers the list.
-	root := cloneSession(m.sessions[0])
-	root.Subagents = append(root.Subagents, &model.Session{ID: "new", Title: "new", StartedAt: goldenNow.Add(time.Hour)})
+	root := cloneSession(m.sessions[29])
+	root.Subagents = append(root.Subagents, &model.Session{ID: "found", Title: "found", StartedAt: goldenNow.Add(-time.Hour)})
 	root.Events = append(root.Events, model.Event{Kind: model.EventUser, Text: "landing"})
 	m = send(m, tea.WindowSizeMsg{Width: 70, Height: 16}, source.SessionUpdate{Sessions: []*model.Session{root}}, "esc")
 	for _, want := range []string{"‹Subagents 10", "‹Timeline 7"} {
@@ -412,65 +414,90 @@ func TestFocusReturns(t *testing.T) {
 	}
 
 	// A screen remembers its last control, and the rows their focus.
-	m = send(m, "left", "down", "right", "esc")
+	m = send(m, "left", "right", "esc")
 	if where(m) != "‹Timeline 7" || where(send(m, "left")) != "‹Timeline @clock time" {
 		t.Fatal(where(m), where(send(m, "left")))
 	}
 }
 
 func TestJumps(t *testing.T) {
-	m := inputModel(30) // A page shows 8 sessions or 9 events.
+	m := inputModel(30) // A page shows 8 sessions, 9 events or subagents, and 10 lines of help or of an item.
 	for _, test := range []struct {
 		at   []tea.Msg
 		want string
 	}{
-		{[]tea.Msg{row(14)}, ""},
-		{[]tea.Msg{row(15)}, "↑ latest"},
-		{[]tea.Msg{use("AGENT"), row(15)}, "↑ top"},
-		{[]tea.Msg{"enter", row(0)}, "↓ latest"},
-		{[]tea.Msg{"enter", row(0), row(17)}, "↑ first  ↓ latest"},
-		{[]tea.Msg{"enter", last}, "↑ first"},
+		{nil, "↑ top"},
+		{[]tea.Msg{row(0)}, "↓ bottom"},
+		{[]tea.Msg{row(0), row(14)}, "↓ bottom"},
+		{[]tea.Msg{row(0), row(15)}, "↑ top ↓ bottom"},
+		{[]tea.Msg{use(filterField), "flight-00"}, ""},
+		{[]tea.Msg{"enter"}, "↑ top"},
+		{[]tea.Msg{"enter", row(0)}, "↓ bottom"},
+		{[]tea.Msg{"enter", row(0), row(17)}, "↑ top ↓ bottom"},
+		{[]tea.Msg{"enter", use("Subagents (29)")}, "↑ top"},
+		{[]tea.Msg{"enter", "enter"}, "↓ bottom"},
+		{[]tea.Msg{"?"}, "↓ bottom"},
 	} {
 		at := send(m, test.at...)
 		border, _, _ := strings.Cut(view(at), "\n")
-		if _, jumps, _ := strings.Cut(border, "─ ↑"); test.want == "" && strings.ContainsAny(border, "↑↓") || !strings.Contains(border, test.want) {
-			t.Errorf("%s: %q shows jumps %q, want %q", where(at), border, jumps, test.want)
+		var shown []string
+		for _, name := range []string{"↑ top", "↓ bottom"} {
+			if strings.Contains(border, name) {
+				shown = append(shown, name)
+			}
+		}
+		if got := strings.Join(shown, " "); got != test.want {
+			t.Errorf("%s: %q shows the jumps %q, want %q", where(at), border, got, test.want)
 		}
 	}
 	m = send(m, "enter", row(0))
-	m = clickText(t, m, "↓ latest")
-	root := cloneSession(m.sessions[0])
+	m = clickText(t, m, "↓ bottom")
+	root := cloneSession(m.sessions[29])
 	root.Events = append(root.Events, model.Event{Kind: model.EventUser, Text: "landing"})
 	if m = send(m, source.SessionUpdate{Sessions: []*model.Session{root}}); !strings.Contains(view(m), "landing") {
-		t.Fatalf("a jump to the latest event must follow new ones:\n%s", view(m))
+		t.Fatalf("a jump to the last event must follow new ones:\n%s", view(m))
 	}
 }
 
-func TestANewSessionKeepsTheFocusAndTheScreen(t *testing.T) {
-	for _, start := range []row{0, 12} {
-		for _, open := range [][]tea.Msg{nil, {"enter", use("Subagents (19)")}} {
-			m := send(send(inputModel(20), open...), start)
-			f := m.frame()
-			focus, offset, count := f.view.cursor, f.view.offset, f.view.count
-			line := f.line(focus).plain
+func TestANewSessionKeepsTheFocus(t *testing.T) {
+	newer, older := goldenNow.Add(time.Minute), goldenNow.Add(-time.Hour)
+	for _, open := range [][]tea.Msg{nil, {"enter", use("Subagents (19)")}} {
+		opened := send(inputModel(20), open...)
+		bottom := opened.frame().view.offset
+		for _, test := range []struct {
+			name   string
+			inputs []tea.Msg
+			starts time.Time
+			moved  int // The focused row.
+			offset int
+		}{
+			{"below the last row", nil, newer, 0, bottom + 3},
+			{"below the window", []tea.Msg{row(bottom - 1)}, newer, 0, bottom - 1},
+			{"below a full window", []tea.Msg{row(0), last, row(bottom + 1)}, newer, 0, bottom + 1},
+			{"above the bottom", nil, older, 3, bottom + 3},
+			{"above the middle", []tea.Msg{row(5)}, older, 3, 8},
+			{"above the first row", []tea.Msg{use("STARTED")}, newer, 3, 0},
+			{"above a lower window", []tea.Msg{use("STARTED"), last}, newer, 3, bottom + 3},
+		} {
+			m := send(send(inputModel(20), open...), test.inputs...)
+			before := m.frame()
+			focus, count, line := before.view.cursor, before.view.count, before.line(before.view.cursor).plain
 
-			root := cloneSession(m.sessions[0])
-			var newer []*model.Session
+			root := cloneSession(m.sessions[slices.IndexFunc(m.sessions, func(s *model.Session) bool { return s.Subagents != nil })])
+			var added []*model.Session
 			for i := range 3 {
 				name := fmt.Sprintf("new-%d", i)
-				newer = append(newer, &model.Session{ID: name, Path: name, Title: name, StartedAt: goldenNow.Add(time.Minute)})
+				added = append(added, &model.Session{ID: name, Path: name, Title: name, StartedAt: test.starts})
 			}
 			if open != nil {
-				root.Subagents, newer = append(root.Subagents, newer...), nil
+				root.Subagents, added = append(root.Subagents, added...), nil
 			}
-			m = send(m, source.SessionUpdate{Sessions: append(newer, root)})
+			m = send(m, source.SessionUpdate{Sessions: append(added, root)})
+			f := m.frame()
 
-			if offset > 0 {
-				offset += 3
-			}
-			f = m.frame()
-			if f.view.count != count+3 || f.view.cursor != focus+3 || f.line(focus+3).plain != line || f.view.offset != offset {
-				t.Errorf("row %d of %d at offset %d, want the same session and offset %d:\n%s", f.view.cursor, f.view.count, f.view.offset, offset, view(m))
+			if f.view.count != count+3 || f.view.cursor != focus+test.moved || f.line(f.view.cursor).plain != line || f.view.offset != test.offset {
+				t.Errorf("%s: %q at row %d and offset %d, want %q at row %d and offset %d",
+					test.name, f.line(f.view.cursor).plain, f.view.cursor, f.view.offset, line, focus+test.moved, test.offset)
 			}
 		}
 	}

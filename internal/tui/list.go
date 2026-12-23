@@ -415,7 +415,7 @@ func (s styles) headers(columns []listColumn, order *viewState) controlRow {
 			row = append(row, newControl(column.title, column.sortTitle(order.sort), style, func(m *Model) {
 				order.sort = order.sort.press(column.kind)
 				m.rebuild()
-				order.place(0)
+				order.toStart()
 			}))
 		}
 		row[i].gap = 1
@@ -454,7 +454,6 @@ func (m *Model) topFrame() frame {
 	if m.status != "" {
 		f.path = []string{m.status}
 	}
-	first := "↑ top"
 	if m.tab == topCost {
 		f.rows = append(f.rows, st.dimensions(&m.viewState, topDimensions))
 	}
@@ -477,11 +476,7 @@ func (m *Model) topFrame() frame {
 				return sessionCell(session, p, m.now(), c), st.cell(c.kind, session.Agent, p.cost)
 			})
 		}
-		if m.sort.desc && (m.sort.kind == columnStarted || m.sort.kind == columnUpdated) {
-			first = "↑ latest"
-		}
 	}
-	f.jumps = m.jumps(st, first, "")
 	return f.fit()
 }
 
@@ -497,7 +492,7 @@ func (m *Model) filterRow() controlRow {
 		choose := func(name string, kind model.AgentKind) {
 			row = append(row, st.choice(name, m.agent == kind, func(m *Model) {
 				m.agent = kind
-				m.narrow()
+				m.refilter()
 			}))
 		}
 		label := st.label("agent")

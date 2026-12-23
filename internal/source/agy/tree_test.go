@@ -73,7 +73,7 @@ func TestAgySubagentTree(t *testing.T) {
 	if err != nil || len(roots) != 2 {
 		t.Fatalf("registry discover = %v, %v", roots, err)
 	}
-	root, orphan := roots[0], roots[1]
+	orphan, root := roots[0], roots[1]
 	if root.Path != rootPath || orphan.Path != orphanPath || orphan.Title != "Check the spare relay." ||
 		orphan.ParentID != "" || orphan.CWD != "" || len(root.Subagents) != 1 || root.TotalCost().USD != 5.5 || !root.TotalCost().Estimated {
 		t.Fatalf("root = %+v, orphan = %+v", root, orphan)

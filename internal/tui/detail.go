@@ -139,6 +139,9 @@ func (d *detailState) focusKey() string { return d.focused().key }
 func (d *detailState) position() anchor {
 	pos := d.anchor(d.focusKey())
 	pos.tail = d.followingTail()
+	if d.tab == tabTimeline {
+		pos.atStart = false // New events must not move the text that is being read.
+	}
 	if d.count > 0 {
 		pos.within = d.cursor - d.rendered[d.cursor].owner
 	}
@@ -205,6 +208,7 @@ func (d *detailState) build(pos anchor) {
 	}
 	d.rendered = layoutLines(d.lines, contentWidth(d.width)-d.gutterWidth())
 	d.passive = d.lines[0].key == ""
+	d.newestLast = d.tab == tabTimeline || d.tab == tabSubagents && d.sort.newestLast()
 
 	row := pos.row
 	for i, r := range d.rendered {
@@ -219,10 +223,7 @@ func (d *detailState) build(pos anchor) {
 	if pos.tail {
 		row = len(d.rendered) - 1
 	}
-	if d.tab == tabSubagents {
-		pos.screenRow = pos.listRow(row)
-	}
-	d.restore(row, pos.screenRow, len(d.rendered), d.frame().page())
+	d.restore(pos, row, len(d.rendered), d.frame().page())
 }
 
 func (d *detailState) timelineLines() []detailLine {
@@ -244,11 +245,9 @@ func (d *detailState) frame() frame {
 		path: d.path(), line: d.line, open: (*Model).openDetailRow,
 		fold: d.foldMark, toggleFold: d.toggleFold,
 	}
-	first, last := "↑ top", ""
 	switch {
 	case d.loadStatus == detailStatusFailed:
 	case d.tab == tabTimeline:
-		first, last = "↑ first", "↓ latest"
 		f.rows = []controlRow{pinned(
 			st.checkbox("expand all", d.events.open, func(*Model) { d.toggleExpandAll() }),
 			st.checkbox("clock time", d.clockTime, (*Model).toggleClockTime),
@@ -258,7 +257,6 @@ func (d *detailState) frame() frame {
 	case d.tab == tabCost:
 		f.rows = []controlRow{st.dimensions(&d.viewState, detailDimensions), st.headers(d.columns, nil)}
 	}
-	f.jumps = d.jumps(st, first, last)
 	return f.fit()
 }
 

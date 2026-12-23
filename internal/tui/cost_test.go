@@ -121,7 +121,7 @@ func TestCostSessionJumpAndInactiveReorder(t *testing.T) {
 	for _, s := range m.sessions {
 		ledgerSession(s, nil, model.Usage{CostUSD: new(0.5)})
 	}
-	m.sessions[0].Subagents = nil
+	m.sessions[19].Subagents = nil
 	m = send(m, use("Cost"), use("agent"), use("session"), row(last), use("↑ top"))
 	if m.cursor != 0 {
 		t.Fatal(view(m))

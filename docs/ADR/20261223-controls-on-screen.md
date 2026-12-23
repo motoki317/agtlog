@@ -26,17 +26,17 @@ because without wrapping the end of a long line was out of reach.
 the first row goes on through the control rows above, and finally to `? help`. Control rows stay in
 place while the content scrolls. `←` closes an open row, and on any other row it goes to the control
 that the reader used last, because `↑` alone would need thousands of presses from the end of a long
-Timeline. `↓` or `esc` returns to the same content row. `tab` belongs to the tabs only.
+list. `↓` or `esc` returns to the same content row. `tab` belongs to the tabs only.
 
 The wheel moves the content focus and stops at both ends. A click on a control does not take the focus,
 so the next wheel event still scrolls. The filter field is the exception, because it needs the focus for
 typing.
 
 A row is one screen row, so a wrapped line has as many rows as it fills. Live updates and rebuilds keep
-the focus on its item and its place on the screen. There are two exceptions. At the top of a list, new
-rows appear above the focus while it still fits. On the Timeline, a focus on the last row follows new
-events. Sorting and filtering put the focus on the first row, because the reader then wants the top of
-the new order and no key jumps there.
+the focus on its item and its place on the screen. There are two exceptions. A list that shows the end
+where [new sessions](./20261223-start-time-order.md) come in keeps showing it while the focus still fits.
+On the Timeline, a focus on the last row follows new events. Sorting, and filtering out the focused row,
+put the focus where reading the new order starts, because no key jumps there.
 
 **The borders hold what every screen needs**: the way back, the tabs, and the jumps to a far end at the
 top, and the path to the open session, the position, and `? help` at the bottom. Each jump appears only

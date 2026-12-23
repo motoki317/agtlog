@@ -22,11 +22,11 @@ Click the filter field and type. The filter matches the agent, the project, and 
 
 ## Sort a table
 
-Click a column header in Sessions or Subagents once to sort by that column, again to reverse the order, and a third time to return to the default, the newest start first. That order stays fixed while sessions run. An arrow marks the active sort column.
+Click a column header in Sessions or Subagents once to sort by that column, again to reverse the order, and a third time to return to the default, by start time with the newest at the bottom. That order stays fixed while sessions run. An arrow marks the active sort column.
 
-## Jump to the newest row
+## Jump to an end
 
-When a page or more hides the newest row, `latest` appears in the top border. A Timeline also shows `first`, which jumps to the start of the session. At its last row, a Timeline follows new events.
+When a page or more hides the first or the last row, `↑ top` or `↓ bottom` appears in the top border. At its last row, a Timeline follows new events.
 
 ## Refresh
 

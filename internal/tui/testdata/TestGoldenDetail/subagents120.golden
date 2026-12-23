@@ -1,10 +1,10 @@
 ╭─ ‹ back  Overview  Timeline  [Subagents (2)]  Cost ──────────────────────────────────────────────────────────────────╮
-│  AGENT    TITLE                                                            MODEL         STARTED↓     UPDATED    COST│
-│› claude   Scout the ridge                                                  opus-4.8      01-02 05:49      now   $0.44│
-│  codex    └─ Map the cavern                                                gpt-5.6       01-02 05:52       9m   $0.12│
+│  AGENT    TITLE                                                            MODEL         STARTED↑     UPDATED    COST│
+│  claude   Scout the ridge                                                  opus-4.8      01-02 05:49      now   $0.44│
+│› codex    └─ Map the cavern                                                gpt-5.6       01-02 05:52       9m   $0.12│
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
-╰─ starship › Plan route ──────────────────────────────────────────────────────────────────────────────── 1/2  ? help ─╯
+╰─ starship › Plan route ──────────────────────────────────────────────────────────────────────────────── 2/2  ? help ─╯

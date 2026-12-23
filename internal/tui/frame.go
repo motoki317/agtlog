@@ -16,9 +16,9 @@ type frame struct {
 	styles        styles
 	view          *viewState
 	back          bool
-	tabs          controlRow // One label without an action on a screen without tabs.
-	title         controlRow // The way back and the tabs, as far as fit found room.
-	jumps         controlRow
+	tabs          controlRow   // One label without an action on a screen without tabs.
+	title         controlRow   // The way back and the tabs, as far as fit found room.
+	jumps         controlRow   // Set by fit, like title.
 	rows          []controlRow // Pinned above the content.
 	path          []string     // Where the reader is, outermost first.
 	line          func(index int) panelLine
@@ -49,14 +49,8 @@ func (f frame) fit() frame {
 	if !f.back {
 		back = back.hide()
 	}
-	f.title = append(controlRow{back}, f.tabs...)
+	f.title, f.jumps = append(controlRow{back}, f.tabs...), f.view.jumps(f.styles)
 	crowded := func() bool { return ruleWidth(f.title)+ruleWidth(f.jumps) > f.width-2 }
-	if crowded() {
-		f.jumps = f.jumps.shown()
-	}
-	if crowded() {
-		f.title = f.title.shown()
-	}
 	if crowded() {
 		f.jumps = nil
 	}

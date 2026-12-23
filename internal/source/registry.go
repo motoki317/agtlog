@@ -327,7 +327,8 @@ func buildSessionSnapshotWithCandidatesContext(ctx context.Context, parsedSessio
 		}
 		sessions = append(sessions, session)
 	}
-	slices.SortFunc(sessions, model.NewestFirst)
+	// The workers finish in any order.
+	slices.SortFunc(sessions, func(a, b *model.Session) int { return strings.Compare(a.Identity(), b.Identity()) })
 	if err := attributeOwnershipContext(ctx, sessions); err != nil {
 		return nil, mirrorCandidates{}, err
 	}

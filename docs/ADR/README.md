@@ -67,4 +67,4 @@ links to the later record, and the later record names what it replaces.
 | 2026-12-22 | [Cost views](./_20261222-cost-views.md) | Break owned cost down by agent, session, or model, and per session by model or own/subagents. Superseded by cost outline |
 | 2026-12-23 | [Controls on screen](./20261223-controls-on-screen.md) | Put every command on the screen as a control that the pointer alone or the arrow keys alone can reach, and remove the letter keys, the key bar, and the header panels |
 | 2026-12-23 | [Cost outline](./20261223-cost-outline.md) | Combine the cost dimensions in one outline, and add the month and the day that each request was billed |
-| 2026-12-23 | [Start time order](./20261223-start-time-order.md) | Order Sessions and Subagents by start time so that live updates move no row, and show the last update in its own column |
+| 2026-12-23 | [Start time order](./20261223-start-time-order.md) | Order Sessions and Subagents by start time, oldest first, so that live updates move no row and time runs downward in every list, and show the last update in its own column |

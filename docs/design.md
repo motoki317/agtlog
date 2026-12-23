@@ -35,10 +35,16 @@ screen where it acts. Its one function serves the click and `enter`. Help explai
 label can, such as the signs beside a cost. Add no key, and make a preference a flag. Order the control
 rows by scope: what narrows every tab first, column headers last.
 
+[Let time run downward](ADR/20261223-start-time-order.md) in Sessions, Subagents and the Timeline.
+Reading a list starts at its last row while a time column sorts ascending, and at its first row
+otherwise. Put the focus there when the list opens, when it is sorted, and when the focused row is gone,
+such as behind a filter.
+
 Keep one focus visible. Restore it by item and screen row after a rebuild, a live update or a view
-change, and put it on the first row after the reader sorts or filters. At the top of a list, let new
-rows appear above it. On the Timeline, follow the tail while the last row has the focus. Offer a jump
-only when a full page or more hides that end.
+change. If the window of a list shows the end where reading starts, keep it there, so that a new row
+appears. On the Timeline, follow the tail only while the last row has the focus, because a text must not
+move while it is read. Offer `↑ top` and `↓ bottom` on every screen, each only when a full page or more
+hides that end.
 
 ## Width and glyph safety
 
@@ -84,8 +90,8 @@ Cost, covers the sessions that the filters leave visible.
 
 Interleave agents, one row per top-level session. Leave out a log without a message or a request. Use
 human-scale counts. Cost includes descendants. [Order rows by start
-time](ADR/20261223-start-time-order.md), so that live updates move none. Show the start as a date and
-time, and the last update as an age. `SUBS` excludes [Workflow group
+time](ADR/20261223-start-time-order.md), oldest first, so that live updates move none. Show the start as
+a date and time, and the last update as an age. `SUBS` excludes [Workflow group
 nodes](ADR/20260805-workflow-subagent-groups.md) and stays blank at zero. Show the costliest **own**
 model plus the count of others. **Own** excludes descendants.
 [**Owned**](ADR/20260724-cross-session-cost-dedup.md) excludes replay billed to an earlier session. Use

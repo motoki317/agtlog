@@ -5,6 +5,7 @@ package tui
 type scroll struct {
 	cursor, offset, page, count int
 	passive                     bool
+	newestLast                  bool // New lines come in at the end, so reading starts there.
 }
 
 func (s *scroll) place(row int) {
@@ -19,10 +20,33 @@ func (s *scroll) place(row int) {
 	s.offset = max(first, min(s.offset, last))
 }
 
-func (s *scroll) restore(row, screenRow, count, page int) {
-	s.offset = row - screenRow
-	s.cursor = row
+func (s *scroll) toStart() {
+	if s.newestLast {
+		s.place(s.count - 1)
+	} else {
+		s.place(0)
+	}
+}
+
+func (s *scroll) startOffset() int {
+	if s.newestLast {
+		return max(0, s.count-s.page)
+	}
+	return 0
+}
+
+// restore brings back the focus of a, whose line is now at row.
+func (s *scroll) restore(a anchor, row, count, page int) {
+	s.cursor, s.offset = row, row-a.screenRow
 	s.bound(count, page)
+	switch {
+	case s.passive:
+	case a.key == "":
+		s.toStart()
+	case a.atStart:
+		s.offset = s.startOffset()
+		s.place(row)
+	}
 }
 
 func (s *scroll) bound(count, page int) {
@@ -32,27 +56,20 @@ func (s *scroll) bound(count, page int) {
 
 func (s *scroll) move(by int) { s.place(s.cursor + by) }
 
+// anchor is a place to come back to. Without a key, reading a list starts anew.
 type anchor struct {
 	key                    string
 	within, row, screenRow int
-	tail                   bool
+	atStart                bool // The window stays where new lines come in, so that they show.
+	tail                   bool // The focus follows the last line.
 }
 
-func (s scroll) anchor(key string) anchor {
-	return anchor{key: key, row: s.cursor, screenRow: s.cursor - s.offset}
+func (s *scroll) anchor(key string) anchor {
+	return anchor{key: key, row: s.cursor, screenRow: s.cursor - s.offset, atStart: s.offset == s.startOffset()}
 }
 
-// listRow is the screen row for a focus that is now at row. A list at its top
-// stays there, so that a new first row appears.
-func (a anchor) listRow(row int) int {
-	if a.row == a.screenRow {
-		return row
-	}
-	return a.screenRow
-}
-
-// jumps offers a way to each end of the list that is a page or more away.
-func (v *viewState) jumps(st styles, first, last string) controlRow {
+// jumps offers a way to each end of the content that is a page or more away.
+func (v *viewState) jumps(st styles) controlRow {
 	jump := func(name string, rows, to int) control {
 		c := st.button(name, func(*Model) { v.place(to) })
 		if rows < v.page {
@@ -60,9 +77,5 @@ func (v *viewState) jumps(st styles, first, last string) controlRow {
 		}
 		return c
 	}
-	jumps := controlRow{jump(first, v.offset, 0)}
-	if last != "" {
-		jumps = append(jumps, jump(last, v.count-v.offset-v.page, v.count-1))
-	}
-	return jumps
+	return controlRow{jump("↑ top", v.offset, 0), jump("↓ bottom", v.count-v.offset-v.page, v.count-1)}
 }

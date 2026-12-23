@@ -14,13 +14,13 @@ func TestSortPresses(t *testing.T) {
 		presses []listColumnKind
 		want    sortState
 	}{
-		{nil, sortState{columnStarted, true}},
-		{[]listColumnKind{columnStarted}, sortState{columnStarted, false}},
-		{[]listColumnKind{columnStarted, columnStarted}, sortState{columnStarted, true}},
+		{nil, sortState{columnStarted, false}},
+		{[]listColumnKind{columnStarted}, sortState{columnStarted, true}},
+		{[]listColumnKind{columnStarted, columnStarted}, sortState{columnStarted, false}},
 		{[]listColumnKind{columnTitle}, sortState{columnTitle, false}},
 		{[]listColumnKind{columnTitle, columnTitle}, sortState{columnTitle, true}},
-		{[]listColumnKind{columnTitle, columnTitle, columnTitle}, sortState{columnStarted, true}},
-		{[]listColumnKind{columnTitle, columnUpdated}, sortState{columnUpdated, true}},
+		{[]listColumnKind{columnTitle, columnTitle, columnTitle}, sortState{columnStarted, false}},
+		{[]listColumnKind{columnTitle, columnUpdated}, sortState{columnUpdated, false}},
 		{[]listColumnKind{columnCost}, sortState{columnCost, true}},
 		{[]listColumnKind{columnSubagents}, sortState{columnSubagents, true}},
 		{[]listColumnKind{columnAgent}, sortState{columnAgent, false}},
@@ -51,8 +51,8 @@ func TestALiveUpdateMovesNoRow(t *testing.T) {
 		}
 		return ids
 	}
-	want := []string{"newest", "twin a", "twin b", "old", "unknown",
-		"newest", "twin a", "twin b", "old", "nested later", "nested", "unknown"}
+	want := []string{"unknown", "old", "twin a", "twin b", "newest",
+		"unknown", "old", "nested", "nested later", "twin a", "twin b", "newest"}
 	for _, updated := range [][]*model.Session{nil, {old}, {nested, old}, {sessions[2]}, {sessions[0]}} {
 		for _, s := range updated {
 			s.UpdatedAt = at(20)
@@ -103,13 +103,13 @@ func TestSortSessionsUsesOwnedCost(t *testing.T) {
 	}
 }
 
-func TestAnUnknownTimeIsLastInBothDirections(t *testing.T) {
+func TestAnUnknownTimeIsTheOldest(t *testing.T) {
 	at := goldenNow
 	early, late := &model.Session{ID: "early", StartedAt: at, UpdatedAt: at}, &model.Session{ID: "late", StartedAt: at.Add(1), UpdatedAt: at.Add(1)}
 	unknown := &model.Session{ID: "unknown"}
 	for _, kind := range []listColumnKind{columnStarted, columnUpdated} {
-		for desc, want := range map[bool][]*model.Session{false: {early, late, unknown}, true: {late, early, unknown}} {
-			sessions := []*model.Session{unknown, late, early}
+		for desc, want := range map[bool][]*model.Session{false: {unknown, early, late}, true: {late, early, unknown}} {
+			sessions := []*model.Session{early, unknown, late}
 			if sortSessions(sessions, sortState{kind, desc}); !slices.Equal(sessions, want) {
 				t.Errorf("column %v, desc %t: %q first and %q last", kind, desc, sessions[0].ID, sessions[2].ID)
 			}
@@ -134,9 +134,9 @@ func TestSortSessionsNormalizesNonFiniteAndNegativeCosts(t *testing.T) {
 func TestEqualValuesKeepTheDefaultOrder(t *testing.T) {
 	older, newer := &model.Session{ID: "a", StartedAt: goldenNow}, &model.Session{ID: "b", StartedAt: goldenNow.Add(time.Hour)}
 	for _, desc := range []bool{false, true} {
-		sessions := []*model.Session{older, newer}
-		if sortSessions(sessions, sortState{columnTitle, desc}); sessions[0] != newer {
-			t.Errorf("desc %t: the older of two equal titles is first", desc)
+		sessions := []*model.Session{newer, older}
+		if sortSessions(sessions, sortState{columnTitle, desc}); sessions[0] != older {
+			t.Errorf("desc %t: the newer of two equal titles is first", desc)
 		}
 	}
 }
