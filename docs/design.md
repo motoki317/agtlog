@@ -100,10 +100,10 @@ hides. Fit its arrow beside a left-aligned label or at the right edge.
 ## Cost
 
 Show one [outline](ADR/20261223-cost-outline.md) for every combination of the checked dimensions, with
-owned cost and tokens whose levels add up to the `total` row. Show the share as a number beside its
-bar. When space is short, drop the session count, shorten the names, then drop the token kinds, the
-bar, and the share in that order. Cut a model name in the middle, because related models differ at
-either end. Cut a title at its end.
+owned cost and tokens whose levels add up to the `total` row. Month and day are one choice, so checking
+one unchecks the other. Show the share as a number beside its bar. When space is short, drop the session
+count, shorten the names, then drop the token kinds, the bar, and the share in that order. Cut a model
+name in the middle, because related models differ at either end. Cut a title at its end.
 
 In a session, put the applied rates under each model while model is the only checked dimension: logged
 overrides, the stand-in model of an estimate, and replay. Distinguish no usage from unavailable

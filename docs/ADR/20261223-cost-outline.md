@@ -20,8 +20,8 @@ The rows form an outline. The first row is the total, and each checked dimension
 the order of the checkboxes. Dates come first, because the reader picks a period and then asks what
 happened in it. Within a group, dates run newest first, own comes before subagents, and everything else
 is costliest first. A group can be folded, because with thousands of sessions under one month the month
-before would be out of reach. Month and day are two dimensions, so together they nest days in months and
-no second control for the unit is needed.
+before would be out of reach. Month and day are two units of one dimension, so checking one unchecks the
+other, and both can be off.
 
 A share is a part of the row's own group, so the agents of one day add up to 100%. The bar compares a row
 with the costliest group of the first level, so bars compare across the whole table.
@@ -50,13 +50,16 @@ This record supersedes Cost views.
 # Consequences
 
 On about 3,000 local sessions with 160,000 requests, the stored times grew the summary cache by 4.4%, from
-163 MB to 170 MB, and did not change the start time measurably. Building the table with all five
-dimensions took 16 ms.
+163 MB to 170 MB, and did not change the start time measurably. Building a table with all five
+dimensions, more than the checkboxes combine, took 16 ms.
 
 # Alternatives
 
 We rejected a cost per day in the summary. It would fix the time zone at parse time and store the same
 sums twice.
+
+We rejected days nested in months. A day already names its month, so the extra level would only be one
+more layout to learn.
 
 We rejected one column per dimension. Four columns do not fit in 80 cells, and a flat table has no
 subtotals.

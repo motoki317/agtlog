@@ -24,6 +24,7 @@ var dimensions = []struct {
 const (
 	topDimensions    = model.ByMonth | model.ByDay | model.ByAgent | model.BySession | model.ByModel
 	detailDimensions = model.ByMonth | model.ByDay | model.ByActivity | model.ByModel
+	dateDimensions   = model.ByMonth | model.ByDay
 )
 
 func (s styles) dimensions(view *viewState, offered model.Dimensions) controlRow {
@@ -31,6 +32,9 @@ func (s styles) dimensions(view *viewState, offered model.Dimensions) controlRow
 	for _, dimension := range dimensions {
 		if offered&dimension.by != 0 {
 			row = append(row, s.checkbox(dimension.name, view.by&dimension.by != 0, func(m *Model) {
+				if dimension.by&dateDimensions != 0 { // A day already names its month.
+					view.by &^= dateDimensions &^ dimension.by
+				}
 				view.by ^= dimension.by
 				view.groups = newFolds(true) // The keys name rows of the old outline.
 				m.rebuild()
