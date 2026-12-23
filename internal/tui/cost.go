@@ -7,146 +7,239 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/motoki317/agtlog/internal/model"
 )
 
-func costColumns(width int, view viewSpec, top bool, groups []model.CostGroup) []listColumn {
-	var cols []listColumn
-	if view.dimension == "session" {
-		cols = columnSpecs(false, sessionListColumnOrder[:3])
-	} else {
-		label := strings.ToUpper(view.dimension)
-		if !top && view.dimension != "model" {
-			label = "ACTIVITY"
+// dimensions names what CostTree can split by, in its nesting order.
+var dimensions = []struct {
+	by   model.Dimensions
+	name string
+}{
+	{model.ByMonth, "month"}, {model.ByDay, "day"}, {model.ByAgent, "agent"},
+	{model.ByActivity, "own/subagents"}, {model.BySession, "session"}, {model.ByModel, "model"},
+}
+
+const (
+	topDimensions    = model.ByMonth | model.ByDay | model.ByAgent | model.BySession | model.ByModel
+	detailDimensions = model.ByMonth | model.ByDay | model.ByActivity | model.ByModel
+)
+
+func (s styles) dimensions(view *viewState, offered model.Dimensions) controlRow {
+	row := pinned(s.label("group by"))
+	for _, dimension := range dimensions {
+		if offered&dimension.by != 0 {
+			row = append(row, s.checkbox(dimension.name, view.by&dimension.by != 0, func(m *Model) {
+				view.by ^= dimension.by
+				view.groups = newFolds(true) // The keys name rows of the old outline.
+				m.rebuild()
+				view.place(0)
+			}))
 		}
-		n := len(label)
-		for _, g := range groups {
-			n = max(n, ansi.StringWidth(displayModelName(g.Label)))
+	}
+	return row
+}
+
+// costRow is a cost group that no folded group hides.
+type costRow struct {
+	model.CostGroup
+	fold  foldMark
+	group float64 // The cost of the group that it is in.
+}
+
+type costTable struct {
+	by        model.Dimensions
+	label     int     // Counts hidden rows too, so that a fold moves no column.
+	costliest float64 // Of the top-level groups.
+	rows      []costRow
+}
+
+func newCostTable(roots []*model.Session, by model.Dimensions, folds folds) costTable {
+	table := costTable{by: by}
+	groups := model.CostTree(roots, by, time.Local)
+	var path []float64
+	hidden := math.MaxInt
+	for i, g := range groups {
+		table.label = max(table.label, 2*g.Level+ansi.StringWidth(costLabel(g)))
+		if g.Level == 1 {
+			table.costliest = max(table.costliest, g.Cost.USD)
 		}
-		cols = []listColumn{{kind: columnGroup, title: label, width: n}}
+		if g.Level >= hidden {
+			continue
+		}
+		hidden = math.MaxInt
+		path = append(path[:g.Level], g.Cost.USD)
+		parent := g.Level > 0 && i+1 < len(groups) && groups[i+1].Level > g.Level
+		row := costRow{g, folds.mark(g.Key, parent), path[max(0, g.Level-1)]}
+		if parent && !row.fold.expanded {
+			hidden = g.Level + 1
+		}
+		table.rows = append(table.rows, row)
 	}
-	cols = append(cols,
-		listColumn{kind: columnBar, width: 7},
-		listColumn{kind: columnShare, title: "SHARE", width: 5, right: true},
-		listColumn{kind: columnCost, title: "COST", width: listCostWidth, right: true})
-	if top && view.dimension != "session" {
-		cols = append(cols, listColumn{kind: columnSessions, title: "SESSIONS", width: 8, right: true})
-	} else if view.dimension != "model" {
-		cols = append(cols, listColumn{kind: columnSteps, title: "STEPS", width: listStepsWidth, right: true})
+	return table
+}
+
+func (t costTable) columns(width int, top bool) []listColumn {
+	var names []string
+	for _, dimension := range dimensions {
+		if t.by&dimension.by != 0 {
+			names = append(names, strings.ToUpper(dimension.name))
+		}
 	}
-	cols = append(cols,
+	heading := strings.Join(names, " › ")
+	share := listColumn{kind: columnShare, title: "SHARE", width: 5, right: true}
+	if len(names) > 1 {
+		share.title, share.width = "OF GROUP", 8
+	}
+	label := max(t.label, ansi.StringWidth(heading))
+	columns := []listColumn{
+		{kind: columnGroup, title: heading, width: min(label, 40)},
+		{kind: columnCost, title: "COST", width: listCostWidth, right: true},
+		{kind: columnBar, width: 7},
+		share,
+	}
+	if top {
+		columns = append(columns, listColumn{kind: columnSessions, title: "SESSIONS", width: 8, right: true})
+	}
+	columns = append(columns,
 		listColumn{kind: columnRead, title: "CACHE R", width: 7, right: true},
 		listColumn{kind: columnWrite, title: "CACHE W", width: 7, right: true},
 		listColumn{kind: columnInput, title: "INPUT", width: 5, right: true},
 		listColumn{kind: columnOutput, title: "OUTPUT", width: 6, right: true})
-	return fitColumns(width, cols, []columnLimit{{columnSessions, 0}, {columnSteps, 0}, {columnProject, 0}, {columnBar, 0},
-		{columnGroup, 28}, {columnRead, 0}, {columnWrite, 0}, {columnInput, 0}, {columnOutput, 0},
-		{columnGroup, 1}, {columnTitle, 1}, {columnAgent, 0}, {columnShare, 4}})
-}
-
-func costRow(g model.CostGroup, columns []listColumn, total float64) (string, []string) {
-	share := 0.0
-	if total > 0 {
-		share = min(1, normalizedUSD(g.Cost.USD/total))
-	}
-	return tableRow(columns, func(c listColumn) string {
-		switch c.kind {
-		case columnAgent, columnProject, columnTitle:
-			return sessionCellWithPresentation(g.Session, sessionPresentation{}, time.Time{}, c)
-		case columnGroup:
-			name := displayModelName(g.Label)
-			if n := ansi.StringWidth(name); n > c.width && c.width >= 3 {
-				half := (c.width - 1) / 2
-				return ansi.Cut(name, 0, half) + "…" + ansi.Cut(name, n-(c.width-1-half), n)
-			}
-			return name
-		case columnBar:
-			units := int(math.Round(share * float64(c.width*8)))
-			full := units / 8
-			bar := strings.Repeat("█", full)
-			if fraction := units % 8; fraction != 0 {
-				bar += string([]rune(" ▏▎▍▌▋▊▉")[fraction])
-			}
-			return bar
-		case columnShare:
-			if total <= 0 || g.Cost.USD == 0 && len(g.Cost.MissingPricingModels) > 0 {
-				return "—"
-			}
-			percent := fmt.Sprintf("%.0f%%", share*100)
-			if share > 0 && percent == "0%" {
-				return "<1%"
-			}
-			return percent
-		case columnCost:
-			return formatCostWidth(g.Cost, c.width)
-		case columnSessions:
-			return compactCount(int64(g.Sessions), c.width)
-		case columnSteps:
-			return compactCount(int64(g.Steps), c.width)
-		case columnRead:
-			return humanTokens(g.Usage.CacheReadTokens)
-		case columnWrite:
-			return humanTokens(g.Usage.CacheWriteTokens())
-		case columnInput:
-			return humanTokens(g.Usage.InputTokens)
-		case columnOutput:
-			return humanTokens(g.Usage.OutputTokens)
-		}
-		return ""
+	return fitColumns(width, columns, []columnLimit{
+		{columnSessions, dropped}, {columnGroup, 27 + 2*len(names)}, {columnRead, dropped}, {columnWrite, dropped}, {columnInput, dropped},
+		{columnOutput, dropped}, {columnBar, dropped}, {columnGroup, 12}, {columnShare, dropped}, {columnGroup, 1},
+	}, []columnLimit{
+		{columnGroup, min(label, 40)}, {columnBar, 12}, {columnGroup, min(label, 60)}, {columnBar, 24}, {columnGroup, label},
 	})
 }
 
-func (d *detailState) updateCosts() {
-	d.costs = d.session.TreeCosts()
-	d.total = d.session.OwnedCost()
-	d.splitCosts = "own " + formatCost(d.session.OwnedSelfCost()) + headerFieldSep + "subagents " + formatCost(d.session.OwnedDescendantCost())
+func costLabel(g model.CostGroup) string {
+	if g.Dimension == model.BySession {
+		return sessionLabel(g.Session)
+	}
+	return displayModelName(g.Label)
+}
+
+// mark puts the marker into the indentation, which gives way to the name in a
+// narrow column.
+func (r costRow) mark(columns []listColumn) foldMark {
+	mark := r.fold
+	mark.cell = min(2*r.Level, columns[0].width/2&^1) - 2
+	return mark
+}
+
+func (s styles) costLine(t costTable, columns []listColumn, width, index int) panelLine {
+	row := t.rows[index]
+	name, bar := s.row, s.muted
+	if row.Agent != "" {
+		bar = s.agentStyle(row.Agent)
+		if row.Dimension&(model.ByAgent|model.ByModel) != 0 {
+			name = bar
+		}
+	}
+	return s.tableLine(columns, width, func(c listColumn) (string, lipgloss.Style) {
+		switch c.kind {
+		case columnGroup:
+			indent, label := "", costLabel(row.CostGroup)
+			if mark := row.mark(columns); mark.cell >= 0 {
+				indent = strings.Repeat(" ", mark.cell) + mark.glyph() + " "
+			}
+			if row.Dimension == model.ByModel {
+				label = cutMiddle(label, c.width-ansi.StringWidth(indent))
+			}
+			return indent + label, name
+		case columnCost:
+			return formatCostWidth(row.Cost, c.width), s.cell(c.kind, row.Agent, row.Cost)
+		case columnBar:
+			if row.Level == 0 {
+				return "", s.row
+			}
+			units := int(math.Round(part(row.Cost.USD, t.costliest) * float64(c.width*8)))
+			cells := strings.Repeat("█", units/8)
+			if fraction := units % 8; fraction != 0 {
+				cells += string([]rune(" ▏▎▍▌▋▊▉")[fraction])
+			}
+			return cells, bar
+		case columnShare:
+			if row.group <= 0 || row.Cost.USD == 0 && len(row.Cost.MissingPricingModels) > 0 {
+				return "—", s.row
+			}
+			share := part(row.Cost.USD, row.group)
+			percent := fmt.Sprintf("%.0f%%", share*100)
+			if share > 0 && percent == "0%" {
+				return "<1%", s.row
+			}
+			return percent, s.row
+		case columnSessions:
+			if row.Session != nil {
+				return "", s.row
+			}
+			return compactCount(int64(row.Sessions), c.width), s.row
+		case columnRead:
+			return humanTokens(row.Usage.CacheReadTokens), s.row
+		case columnWrite:
+			return humanTokens(row.Usage.CacheWriteTokens()), s.row
+		case columnInput:
+			return humanTokens(row.Usage.InputTokens), s.row
+		case columnOutput:
+			return humanTokens(row.Usage.OutputTokens), s.row
+		}
+		return "", s.row
+	})
+}
+
+func part(usd, whole float64) float64 {
+	if whole <= 0 {
+		return 0
+	}
+	return min(1, normalizedUSD(usd/whole))
+}
+
+// cutMiddle keeps both ends of a name, because related models differ in either.
+func cutMiddle(name string, width int) string {
+	n := ansi.StringWidth(name)
+	if n <= width || width < 3 {
+		return name
+	}
+	half := (width - 1) / 2
+	return ansi.Cut(name, 0, half) + "…" + ansi.Cut(name, n-(width-1-half), n)
 }
 
 func (d *detailState) costLines() []detailLine {
-	groups := d.costs.ByModel
-	if d.tab == tabActivity {
-		groups = d.costs.Activity
-	}
-	columns := costColumns(d.width-4, detailViews[d.tab], false, groups)
-	d.costColumns = columns
-	if len(groups) == 0 {
-		return []detailLine{{text: "No model usage.", role: detailSecondary}}
-	}
+	width := contentWidth(d.width)
+	table := newCostTable([]*model.Session{d.session}, d.by, d.groups)
+	d.columns = table.columns(width, false)
 	var lines []detailLine
-	for _, g := range groups {
-		row, cells := costRow(g, columns, d.total.USD)
-		line := detailLine{key: "group:" + g.Label, text: row, nowrap: true}
-		for i, c := range columns {
-			if c.kind == columnBar {
-				line.label = strings.TrimSpace(cells[i])
-			}
-		}
-		lines = append(lines, line)
-		if d.tab == tabModelCosts {
-			lines = append(lines, rateLines(g)...)
+	var rateOf map[string]model.ModelRates
+	if d.by == model.ByModel {
+		rateOf = d.session.ModelRates()
+	}
+	for i, row := range table.rows {
+		table.rows[i].Agent = d.session.Agent
+		text := d.styles.costLine(table, d.columns, width, i)
+		lines = append(lines, detailLine{key: row.Key, text: text.plain, styled: text.styled, nowrap: true, fold: row.mark(d.columns)})
+		if rateOf != nil && row.Dimension == model.ByModel {
+			lines = append(lines, rateLines(row.CostGroup, rateOf[row.Label])...)
 		}
 	}
-	if d.tab == tabModelCosts {
-		terms, amount := 0, 0
-		for _, line := range lines {
-			if line.role == detailSecondary && line.label != "" {
-				terms = max(terms, ansi.StringWidth(line.text))
-				amount = max(amount, ansi.StringWidth(line.label))
-			}
-		}
-		terms = min(terms, max(0, d.width-4-amount-3))
-		for i := range lines {
-			line := &lines[i]
-			if line.role == detailSecondary && line.label != "" {
-				line.text = fmt.Sprintf("%-*s ≈ %*s", terms, line.text, amount, line.label)
-			}
+	terms, amount := 0, 0
+	for _, line := range lines {
+		if line.label != "" {
+			terms = max(terms, ansi.StringWidth(line.text))
+			amount = max(amount, ansi.StringWidth(line.label))
 		}
 	}
-	if d.tab == tabActivity {
-		lines = append(lines, attributionLines(d.session)...)
-	} else if len(d.total.EstimatedRates) > 0 {
-		lines = append(lines, detailLine{key: "estimate", text: "~ means the applied rate is not the logged model's own published rate.", role: detailSecondary})
+	terms = min(terms, max(0, width-amount-3))
+	for i, line := range lines {
+		if line.label != "" {
+			lines[i].text = fmt.Sprintf("%-*s ≈ %*s", terms, line.text, amount, line.label)
+		}
+	}
+	lines = append(lines, attributionLines(d.session)...)
+	if len(table.rows[0].Cost.EstimatedRates) > 0 {
+		lines = append(lines, attributionLine("estimate", "~ means the applied rate is not the logged model's own published rate.", detailSecondary))
 	}
 	return lines
 }
@@ -157,11 +250,11 @@ func attributionLines(session *model.Session) []detailLine {
 		lines = append(lines,
 			attributionLine("owned", infoCostLine("owned", session.OwnedCost()), detailRow),
 			attributionLine("gross", infoCostLine("gross", session.TotalCost()), detailRow),
-			attributionLine("replayed", fmt.Sprintf("replayed total: %s, %s", formatReplayedCost(session.DuplicatedUSD, session.Cost.Estimated), requestCount(session.DuplicatedCount)), detailRow),
+			attributionLine("replayed", fmt.Sprintf("replayed total: %s, %s", formatReplayedCost(session.DuplicatedUSD, session.Cost.Estimated), plural(session.DuplicatedCount, "request")), detailRow),
 		)
 		for _, owner := range session.DuplicatedOwners {
 			lines = append(lines, attributionLine("owner:"+owner.SessionID, fmt.Sprintf("  replayed %s, %s, from %s",
-				formatReplayedCost(owner.USD, session.Cost.Estimated), requestCount(owner.Count), duplicateOwnerLabel(owner)), detailRow))
+				formatReplayedCost(owner.USD, session.Cost.Estimated), plural(owner.Count, "request"), duplicateOwnerLabel(owner)), detailRow))
 		}
 		lines = append(lines, attributionLine("tokens", "gross tokens: "+formatTokenFlow(sessionFlowUsage(session)), detailRow))
 	}
@@ -212,13 +305,6 @@ func formatReplayedCost(usd float64, estimated bool) string {
 	return "−" + formatCost(model.Cost{USD: usd, Estimated: estimated})
 }
 
-func requestCount(count int) string {
-	if count == 1 {
-		return "1 request"
-	}
-	return fmt.Sprintf("%d requests", count)
-}
-
 func duplicateOwnerLabel(owner model.DuplicateOwner) string {
 	title := model.TerminalLine(owner.Title, 160)
 	id := model.TerminalLine(owner.SessionID, 96)
@@ -235,7 +321,7 @@ func duplicateOwnerLabel(owner model.DuplicateOwner) string {
 }
 
 func attributionLine(key, text string, role detailRole) detailLine {
-	return detailLine{key: key, text: model.TerminalText(text), role: role}
+	return detailLine{key: key, text: model.TerminalText(text), hang: noteIndent, role: role}
 }
 
 func sessionFlowUsage(session *model.Session) model.Usage {
@@ -249,18 +335,18 @@ func sessionFlowUsage(session *model.Session) model.Usage {
 	return total
 }
 
-func rateLines(g model.CostGroup) []detailLine {
+func rateLines(g model.CostGroup, rates model.ModelRates) []detailLine {
 	usage, modelUSD := g.Usage, g.Cost.USD
-	if r := g.Replayed; r != nil {
+	if r := rates.Replayed; r != nil {
 		usage = usage.Add(r.Usage)
 		modelUSD += r.USD
 	}
-	breakdown := g.Breakdown
+	breakdown := rates.Breakdown
 	priced := len(g.Cost.MissingPricingModels) == 0 && validCostBreakdown(breakdown)
 	modelEstimated := g.Cost.Estimated
 	var lines []detailLine
 	add := func(text, amount string) {
-		lines = append(lines, detailLine{text: text, label: amount, role: detailSecondary})
+		lines = append(lines, detailLine{text: "  " + text, hang: 2 + noteIndent, label: amount, role: detailSecondary})
 	}
 	for _, rate := range g.Cost.EstimatedRates {
 		add("  priced as "+displayModelName(rate.PricingModel), "")
@@ -292,12 +378,12 @@ func rateLines(g model.CostGroup) []detailLine {
 	}
 	if priced && math.Abs(modelUSD-breakdown.Total()) > 1e-9 {
 		label := "model cost"
-		if g.Logged {
+		if rates.Logged {
 			label = "logged cost"
 		}
 		add("  "+label, formatCost(model.Cost{USD: modelUSD, Estimated: modelEstimated}))
 	}
-	if r := g.Replayed; r != nil {
+	if r := rates.Replayed; r != nil {
 		add(fmt.Sprintf("  %-12s %s", "replayed", formatTokenFlow(r.Usage)), formatReplayedCost(r.USD, modelEstimated))
 	}
 	return lines

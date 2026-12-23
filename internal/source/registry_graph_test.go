@@ -27,7 +27,7 @@ func TestBuildSessionSnapshotCopiesInputsBeforeLinking(t *testing.T) {
 	}
 	child := &model.Session{
 		ID: "thread-child", ParentID: parent.ID, Agent: model.AgentCodex,
-		Path: "/fictional/follow/child.jsonl", UpdatedAt: childUpdated,
+		Path: "/fictional/follow/child.jsonl", UpdatedAt: childUpdated, Messages: 1,
 	}
 
 	var previous *model.Session

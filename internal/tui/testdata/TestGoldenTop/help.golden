@@ -1,0 +1,24 @@
+╭─ ‹ back  Help ───────────────────────────────────────────────────────────────╮
+│  Keys                                                                        │
+│  ↑ ↓          Move. ↑ on the first row goes to the controls above it.        │
+│  ← →          Fold or unfold a row, or move along the controls. ← on any     │
+│               other row goes to the controls.                                │
+│  tab          Next tab. shift+tab goes to the previous one.                  │
+│  enter        Do what a click on the focused thing does.                     │
+│  esc          Clear the filter, step back, or quit from the first screen.    │
+│  ?            Open or close this help.                                       │
+│                                                                              │
+│  Pointer                                                                     │
+│  wheel        Move one row.                                                  │
+│  click        Use a control, or focus a row.                                 │
+│  click again  Open the focused row, or fold it.                              │
+│  shift+drag   Select text. In iTerm2, option+drag.                           │
+│                                                                              │
+│  Numbers                                                                     │
+│  $1.20!       Partial: a model has no known price.                           │
+│  ~$1.20       Estimated: not at the published rate of the model.             │
+│  COST         Includes subagents.                                            │
+│  OF GROUP     Share of the group that the row is in.                         │
+│  ↑1/2/3 ↓4    Tokens: cache read / cache write / other input, then output.   │
+│  ctx          Context tokens after the request, or before it on a prompt.    │
+╰───────────────────────────────────────────────────────────────────── ? help ─╯

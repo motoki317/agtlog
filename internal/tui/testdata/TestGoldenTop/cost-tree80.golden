@@ -1,0 +1,14 @@
+╭───────── Overview  Sessions  [Cost] ─────────────────────────────────────────╮
+│ filter agent, project, or title    agent  [all]  claude  codex               │
+│ group by  [x] month  [ ] day  [ ] agent  [ ] session  [x] model              │
+│  MONTH › MODEL          COST            OF GROUP CACHE R CACHE W INPUT OUTPUT│
+│› total                ~$2.12                100%    110k    4000  208k    23k│
+│  ▾ 2026-01             $0.44 █████▎          21%       0       0   48k   7000│
+│      claude-opus-4-8   $0.32 ███▊            73%       0       0   40k   5000│
+│      gpt-5.6-sol       $0.12 █▍              27%       0       0  8000   2000│
+│  ▾ 2025-12             $0.84 ██████████      40%     30k    4000  120k   8000│
+│      claude-opus-4-8   $0.84 ██████████     100%     30k    4000  120k   8000│
+│  ▾ no date            ~$0.84 ██████████      40%     80k       0   40k   8000│
+│      gpt-5.6          ~$0.84 ██████████     100%     80k       0   40k   8000│
+│                                                                              │
+╰──────────────────────────────────────────────────────────────── 1/8  ? help ─╯

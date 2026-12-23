@@ -46,7 +46,7 @@ list records the removed paths and the parsed session paths from watcher updates
 snapshot entries for those paths, so the snapshot cannot replace or duplicate newer watcher results.
 
 `--no-watch` skips the follower but still runs the initial discovery asynchronously. Non-TTY output
-waits for the snapshot before it prints. The `r` key calls `Registry.Discover`, so a manual refresh
+waits for the snapshot before it prints. The `refresh` control calls `Registry.Discover`, so a manual refresh
 uses the same authoritative path as startup.
 
 # Consequences

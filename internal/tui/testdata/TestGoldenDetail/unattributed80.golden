@@ -1,0 +1,14 @@
+╭─ ‹ back  Overview  Timeline  Subagents (0)  [Cost] ──────────────────────────╮
+│ group by  [ ] month  [ ] day  [ ] own/subagents  [x] model                   │
+│  MODEL        COST                         SHARE CACHE R CACHE W INPUT OUTPUT│
+│› total      ~$0.84                          100%     80k       0   40k   8000│
+│    gpt-5.6  ~$0.84 ███████████████████████  100%     80k       0   40k   8000│
+│      priced as gpt-5                                                         │
+│      cache read    80k × $2.5/Mtok ≈ ~$0.20                                  │
+│      input         40k × $10/Mtok  ≈ ~$0.40                                  │
+│      output       8000 × $30/Mtok  ≈ ~$0.24                                  │
+│  unattributed: gpt-5.6 · ↑80k/0/40k ↓8000 · ~$0.84                           │
+│  Codex's cumulative total did not reconcile with per-request usage for that  │
+│    span, so its usage rows carry no cost.                                    │
+│  ~ means the applied rate is not the logged model's own published rate.      │
+╰─ starship › Plan route ─────────────────────────────────────── 1/10  ? help ─╯

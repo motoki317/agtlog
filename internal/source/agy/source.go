@@ -50,7 +50,7 @@ func (s Source) Agent() model.AgentKind { return model.AgentAgy }
 
 func (s Source) Roots() []string { return slices.Clone(s.roots) }
 
-func (s Source) CacheFingerprint() string { return "agy-4" }
+func (s Source) CacheFingerprint() string { return "agy-5" }
 
 func (s Source) Reprice(session *model.Session) { s.calculator.ApplySessionAgy(session) }
 
@@ -109,8 +109,10 @@ func (s Source) parseNode(ctx context.Context, conversation conversationPath, cl
 	var spawnCalls map[int]string
 	var promptSeen bool
 	size, err := readTranscript(ctx, root, 0, func(step transcriptStep, answered *toolCallRef, _ []byte, offset, _ int64) {
+		var unix int64
 		if stamp := step.timestamp(); !stamp.IsZero() {
 			session.ObserveTimestamp(stamp)
+			unix = stamp.Unix()
 		}
 		session.HasError = session.HasError || step.Type == errorMessage
 		if claim.parent != "" && session.Title == "" {
@@ -129,7 +131,7 @@ func (s Source) parseNode(ctx context.Context, conversation conversationPath, cl
 			}
 			session.ToolCalls += len(step.ToolCalls)
 			usage := step.usage()
-			session.Requests = append(session.Requests, model.RequestUsage{Offset: offset, Usage: usage})
+			session.Requests = append(session.Requests, model.RequestUsage{Offset: offset, Usage: usage, Unix: unix})
 			index, ok := usageIndexes[usage.Model]
 			if !ok {
 				index = len(session.Usage)

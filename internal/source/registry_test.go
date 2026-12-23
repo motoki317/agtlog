@@ -184,7 +184,7 @@ func TestRegistryRootsReturnsDeduplicatedUnion(t *testing.T) {
 func TestRegistryReportsPerPathDiagnostics(t *testing.T) {
 	adapter := diagnosticSource{
 		sessions: map[string]*model.Session{
-			"good.jsonl": {ID: "session-good", Agent: model.AgentClaude, Path: "good.jsonl"},
+			"good.jsonl": {ID: "session-good", Agent: model.AgentClaude, Path: "good.jsonl", Messages: 1},
 		},
 		errors: map[string]error{
 			"broken-b.jsonl": errors.New("bad record b"),
@@ -301,6 +301,58 @@ func TestRegistryReportsClaudeSubagentDiagnosticsFromCache(t *testing.T) {
 			!strings.HasSuffix(diagnostics[1].Path, filepath.Join("project-orbit", "session-root", "subagents", "workflows", "wf-river-run", "agent-nested-broken.jsonl")) {
 			t.Fatalf("attempt %d: sessions = %#v, diagnostics = %#v", attempt, sessions, diagnostics)
 		}
+	}
+}
+
+func TestRegistryLeavesOutTranscriptsWithoutStepOrRequest(t *testing.T) {
+	const title = `{"type":"ai-title","aiTitle":"Chart tides","sessionId":"session-tide"}`
+	tests := []struct {
+		name, transcript, subagent string
+		listed                     bool
+	}{
+		{name: "title", transcript: title},
+		{
+			name: "local command",
+			transcript: `{"type":"mode","mode":"normal","sessionId":"session-tide"}
+{"type":"system","subtype":"local_command","timestamp":"2026-01-02T00:00:00Z","sessionId":"session-tide","content":"<command-name>/model</command-name>"}
+{"type":"last-prompt","lastPrompt":"/model","sessionId":"session-tide"}`,
+		},
+		{
+			name: "message in a subagent", transcript: title, listed: true,
+			subagent: `{"type":"user","timestamp":"2026-01-02T00:00:00Z","sessionId":"session-tide","agentId":"scout","message":{"content":"Read the tide gauge"}}`,
+		},
+		{
+			name: "request without a step", listed: true,
+			transcript: `{"type":"assistant","timestamp":"2026-01-02T00:00:00Z","sessionId":"session-tide","requestId":"request-tide","message":{"id":"message-tide","model":"claude-fable-5","content":[],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			files := map[string]string{"session-tide.jsonl": test.transcript}
+			if test.subagent != "" {
+				files[filepath.Join("session-tide", "subagents", "agent-scout.jsonl")] = test.subagent
+			}
+			for name, contents := range files {
+				path := filepath.Join(root, "project-harbor", name)
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(contents+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			adapter := claude.NewSource(claude.NewParser(cost.NewCalculator(cost.Table{})), []string{root})
+			registry := source.NewRegistry([]source.Source{adapter}, source.Options{Workers: 1})
+
+			sessions, diagnostics, err := registry.DiscoverWithDiagnostics(t.Context())
+			if err != nil || len(diagnostics) != 0 {
+				t.Fatalf("DiscoverWithDiagnostics() = %v, %v", diagnostics, err)
+			}
+			if listed := len(sessions) == 1; listed != test.listed {
+				t.Fatalf("sessions = %#v, want listed = %t", sessions, test.listed)
+			}
+		})
 	}
 }
 

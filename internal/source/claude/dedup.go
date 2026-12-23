@@ -12,6 +12,7 @@ type usageRecord struct {
 	RequestID   string
 	IsSidechain bool
 	Usage       model.Usage
+	Unix        int64 `json:",omitempty"`
 }
 
 func deduplicateContext(ctx context.Context, records []usageRecord) ([]usageRecord, error) {

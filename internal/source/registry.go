@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -321,24 +322,24 @@ func buildSessionSnapshotWithCandidatesContext(ctx context.Context, parsedSessio
 		if err := ctx.Err(); err != nil {
 			return nil, mirrorCandidates{}, err
 		}
-		if linkedChildren[session] {
+		if linkedChildren[session] || isEmptySession(session) {
 			continue
 		}
 		sessions = append(sessions, session)
 	}
-	sort.Slice(sessions, func(i, j int) bool {
-		if !sessions[i].UpdatedAt.Equal(sessions[j].UpdatedAt) {
-			return sessions[i].UpdatedAt.After(sessions[j].UpdatedAt)
-		}
-		if sessions[i].Agent != sessions[j].Agent {
-			return sessions[i].Agent < sessions[j].Agent
-		}
-		return sessions[i].ID < sessions[j].ID
-	})
+	slices.SortFunc(sessions, model.NewestFirst)
 	if err := attributeOwnershipContext(ctx, sessions); err != nil {
 		return nil, mirrorCandidates{}, err
 	}
 	return sessions, mirrors, nil
+}
+
+// isEmptySession reports a transcript that holds only settings or a title, such
+// as Claude Code leaves after /model. A Codex sidecar can hold all the steps of
+// its parent, so judge a Codex session only after its graph is linked.
+func isEmptySession(session *model.Session) bool {
+	return session.Steps() == 0 && len(session.Requests) == 0 &&
+		!slices.ContainsFunc(session.Subagents, func(child *model.Session) bool { return !isEmptySession(child) })
 }
 
 func copySessionTreeContext(ctx context.Context, session *model.Session) (*model.Session, error) {

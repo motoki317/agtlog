@@ -28,7 +28,7 @@ func NewParser(calculator cost.Calculator, defaultPricingModel string) Parser {
 }
 
 func (p Parser) CacheFingerprint() string {
-	return "codex-parser-v31"
+	return "codex-parser-v32"
 }
 
 type tokenUsage struct {
@@ -43,6 +43,7 @@ type tokenUsageRecord struct {
 	model  string
 	usage  tokenUsage
 	offset int64
+	unix   int64
 }
 
 type logRecord struct {
@@ -161,8 +162,10 @@ func (a *summaryAccumulator) ingest(line []byte, offset int64) {
 	if jsonl.Unmarshal(line, &envelope) != nil {
 		return
 	}
+	var unix int64
 	if timestamp, parseErr := time.Parse(time.RFC3339Nano, envelope.Timestamp); parseErr == nil {
 		a.session.ObserveTimestamp(timestamp)
+		unix = timestamp.Unix()
 	}
 	if envelope.Type == "token_usage_record" {
 		var record struct {
@@ -185,7 +188,7 @@ func (a *summaryAccumulator) ingest(line []byte, offset int64) {
 		if len(a.recordLedger) == 0 {
 			a.keepTokenCountLedger = len(a.closedRecords) > 0 || len(a.segmentRecords()) > 0
 		}
-		a.recordLedger = append(a.recordLedger, tokenUsageRecord{model: a.currentModel, usage: *usage, offset: offset})
+		a.recordLedger = append(a.recordLedger, tokenUsageRecord{model: a.currentModel, usage: *usage, offset: offset, unix: unix})
 		return
 	}
 	if envelope.Type == "response_item" {
@@ -310,7 +313,7 @@ func (a *summaryAccumulator) ingest(line []byte, offset int64) {
 		}
 		a.usageByModel[a.currentModel] = &modelTotal
 		a.summedLast = allModelsTotal
-		a.pricingRecords = append(a.pricingRecords, tokenUsageRecord{model: a.currentModel, usage: *record.Payload.Info.Last, offset: offset})
+		a.pricingRecords = append(a.pricingRecords, tokenUsageRecord{model: a.currentModel, usage: *record.Payload.Info.Last, offset: offset, unix: unix})
 		a.hasLast = true
 	}
 }
@@ -374,7 +377,7 @@ func (a *summaryAccumulator) finish(ctx context.Context, sourceSize int64) (*mod
 				session.Usage[index] = session.Usage[index].Add(usage)
 				session.Usage[index].Model = record.model
 			}
-			session.Requests = append(session.Requests, model.RequestUsage{Offset: record.offset, Usage: usage})
+			session.Requests = append(session.Requests, model.RequestUsage{Offset: record.offset, Usage: usage, Unix: record.unix})
 		}
 	}
 	a.parser.calculator.ApplySessionCodex(session, a.parser.defaultPricingModel)

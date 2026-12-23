@@ -11,8 +11,8 @@ lines per section. A screen shows few events, so a reader must page through bodi
 
 # Decision
 
-[One input model](./20261222-one-input-model.md) replaces the keys below: `space` toggles the focused body,
-and `e` toggles all bodies.
+[Controls on screen](./20261223-controls-on-screen.md) replaces the keys below: `→` opens the focused
+body, `←` closes it, and an `expand all` checkbox opens all bodies.
 
 We start each session opened from the list with its Timeline rows collapsed so that readers can
 scan events before they inspect bodies. `space` and `→` open the focused body, and `E` opens all

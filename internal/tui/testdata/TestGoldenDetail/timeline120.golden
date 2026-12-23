@@ -1,0 +1,18 @@
+╭─ ‹ back  Overview  [Timeline]  Subagents (1)  Cost ──────────────────────────────────────────────────────────────────╮
+│ [x] expand all  [ ] clock time                                                                                       │
+│›  14m   you: Delegate the survey                                                                             ctx 120k│
+│   13m   ◇ thinking: Select a safe path                                                                               │
+│   12m ▾ ⚙ Read(/workspace/starship/map.go) · 400ms                                                                   │
+│         output:                                                                                                      │
+│         map ready                                                                                                    │
+│   11m   ◇ unattributed usage (gpt-5.6)                                             ↑0/0/120k ↓8000 · $0.84 · ctx 128k│
+│   11m   codex: Survey delegated                                                                                      │
+│   10m   ⑃ Task(Scout terrain) opus-4.8                                                                    45k · $0.32│
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+╰─ starship › Plan route ──────────────────────────────────────────────────────────────────────────────── 1/8  ? help ─╯

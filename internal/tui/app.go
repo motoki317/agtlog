@@ -1,53 +1,47 @@
 package tui
 
 import (
+	"cmp"
 	"context"
-	"maps"
 	"slices"
 	"time"
 
-	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/x/ansi"
+	"github.com/motoki317/agtlog/internal/agents"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
 	"github.com/sahilm/fuzzy"
 )
 
 type detailScreen interface {
-	setWrap(bool)
-	render(*hit) string
+	clone() detailScreen
+	frame() frame
 	resize(width, height int)
 }
 
 type Model struct {
-	registry        *source.Registry
-	sessions        []*model.Session
-	visible         []*model.Session
-	visibleProjects int
-	visibleCost     model.Cost
-	costs           [len(topViews)][]model.CostGroup
-	filter          textinput.Model
-	filtering       bool
-	sortState       sortState
-	agent           model.AgentKind
-	detail          detailScreen
-	detailStack     []detailScreen
-	scroll
-	tab             int
-	saved           [len(topViews)]anchor
-	filterSelection anchor
-	width           int
-	height          int
-	helpScroll      scroll
-	helpOpen        bool
-	status          string
-	watchingRoots   int
-	theme           Theme
-	styles          styles
-	absoluteTime    bool
-	now             func() time.Time
-	ctx             context.Context
+	viewState
+	registry      *source.Registry
+	sessions      []*model.Session
+	visible       []*model.Session
+	costs         costTable         // The total comes first. Empty on Sessions.
+	text          []renderedRow     // What a passive top screen shows.
+	agents        []model.AgentKind // The choices of the agent filter.
+	agent         model.AgentKind
+	filter        string
+	detail        detailScreen
+	detailStack   []detailScreen
+	width         int
+	height        int
+	help          viewState
+	helpOpen      bool
+	status        string
+	lastEscape    time.Time
+	watchingRoots int
+	styles        styles
+	clockTime     bool
+	now           func() time.Time
+	ctx           context.Context
 	// Generation counters tag async commands. A result applies only where its
 	// generation still matches, so a superseded command cannot apply stale data.
 	refreshGeneration   uint64
@@ -78,19 +72,18 @@ func NewModelWithContextAndTheme(ctx context.Context, sessions []*model.Session,
 }
 
 func newModelWithClockAndTheme(sessions []*model.Session, registry *source.Registry, now func() time.Time, theme Theme) Model {
-	filter := textinput.New()
-	filter.Prompt = "/"
-	filter.CharLimit = 128
-	styleSet := newStyles(theme)
-	m := Model{registry: registry, sessions: append([]*model.Session(nil), sessions...), filter: filter, width: 80, height: 24, theme: theme, styles: styleSet, now: now, ctx: context.Background()}
+	m := Model{
+		viewState: viewState{tab: topSessions, by: model.ByAgent, groups: newFolds(true), sort: defaultSort},
+		registry:  registry, sessions: append([]*model.Session(nil), sessions...),
+		width: 80, height: 24, styles: newStyles(theme), now: now, ctx: context.Background(),
+	}
 	m.rebuildList()
 	return m
 }
 
-func (m Model) ThemeName() string { return m.theme.Name }
-
 func (m Model) WithWatchingRoots(count int) Model {
 	m.watchingRoots = max(0, count)
+	m.syncList(m.listPlace())
 	return m
 }
 
@@ -102,6 +95,7 @@ func (m Model) WithDiscoveryProgress(progress func() (completed, total int, know
 	m.discoveryProgress = progress
 	m.discoveryTouched = make(map[string]bool)
 	m.readDiscoveryProgress()
+	m.refilter()
 	return m
 }
 
@@ -137,7 +131,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	// Update has a value receiver, but detail screens are pointers. Clone the
 	// active screen before any change so that the caller's Model stays intact.
-	m.detail = cloneDetailScreen(m.detail)
+	if m.detail != nil {
+		m.detail = m.detail.clone()
+	}
+	m.detailStack = slices.Clone(m.detailStack)
 	var cmd tea.Cmd
 	switch msg := msg.(type) {
 	case ageTickMsg:
@@ -161,11 +158,30 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	default:
 		if item, ok := m.detail.(*itemView); ok {
 			cmd = item.update(msg)
-		} else if m.filtering {
-			cmd = m.editFilter(msg)
 		}
 	}
+	m.layout()
 	return m, cmd
+}
+
+// layout fits the state to what the screen shows, so that frame only reads it.
+func (m *Model) layout() {
+	m.text = m.textRows()
+	m.passive = m.text != nil
+	count := len(m.visible)
+	switch {
+	case m.passive:
+		count = len(m.text)
+	case m.tab == topCost:
+		count = len(m.costs.rows)
+	}
+	m.bound(count, m.topFrame().page())
+	if m.helpOpen {
+		m.help.bound(len(m.helpRows()), m.height-2)
+	}
+	if f := m.frame(); f.view.onControl {
+		_, f.view.onControl = f.focused()
+	}
 }
 
 func (m *Model) ageTick() tea.Cmd {
@@ -253,18 +269,18 @@ func (m *Model) handleSessionUpdate(update source.SessionUpdate) tea.Cmd {
 			openChanged = openChanged || session.Path == open.path
 		}
 	}
-	m.applySessionUpdate(update)
 	if update.DiscoveryComplete {
-		m.readDiscoveryProgress()
 		m.discoveryLoading = false
 		m.discoveryProgress = nil
-		m.discoveryTouched = nil
 		m.discoveryErr = update.DiscoveryErr
 		if update.DiscoveryErr != nil {
-			m.status = "discovery: " + model.TerminalLine(update.DiscoveryErr.Error(), 160)
 			// No watcher runs after initial discovery fails.
 			m.watchingRoots = 0
 		}
+	}
+	m.applySessionUpdate(update)
+	if update.DiscoveryComplete {
+		m.discoveryTouched = nil
 	}
 	if isOpen {
 		return m.reconcileOpenDetail(open, openChanged)
@@ -273,78 +289,56 @@ func (m *Model) handleSessionUpdate(update source.SessionUpdate) tea.Cmd {
 }
 
 func (m *Model) resize(size tea.WindowSizeMsg) tea.Cmd {
-	selected := m.listPosition()
-	m.width, m.height = max(1, size.Width), max(3, size.Height)
-	m.syncList(selected)
+	place := m.listPlace()
+	m.width, m.height = max(1, size.Width), max(1, size.Height)
+	m.syncList(place)
 	if m.detail != nil {
 		m.detail.resize(m.width, m.height)
 	}
 	for index, detail := range m.detailStack {
-		m.detailStack[index] = cloneDetailScreen(detail)
+		m.detailStack[index] = detail.clone()
 		m.detailStack[index].resize(m.width, m.height)
 	}
 	return nil
 }
 
-func (m *Model) editFilter(msg tea.Msg) tea.Cmd {
-	before := m.filter.Value()
-	selected := m.listPosition()
-	var cmd tea.Cmd
-	m.filter, cmd = m.filter.Update(msg)
-	if before != m.filter.Value() {
-		m.applyFilter()
-		if selected.key == "" {
-			selected = m.filterSelection
-		}
-		m.syncList(selected)
-	}
-	return cmd
-}
-
-func (m *Model) activateDetailSelection() tea.Cmd {
-	detail, ok := m.detail.(*detailState)
-	if !ok {
+func (m *Model) openDetailRow() tea.Cmd {
+	detail := m.detail.(*detailState)
+	if detail.tab == tabCost {
+		detail.toggleFold()
 		return nil
 	}
 	if subagent := detail.focusedSubagent(); subagent != nil {
-		wrap := detail.wrap
-		crumbs := append([]string(nil), detail.crumbs...)
-		if label := detailCrumbLabel(detail.session); label != "" {
-			crumbs = append(crumbs, label)
-		}
-		if detail.tab == tabSubagents {
-			crumbs = append(crumbs, subagentCrumbLabels(detail.session, subagent)...)
-		}
-		m.detailStack = append(m.detailStack, m.detail)
 		child := newDetailStateBase(subagent, m.styles)
-		child.now = m.now()
-		child.absoluteTime = m.absoluteTime
-		child.crumbs = crumbs
-		child.defaultExpanded = detail.defaultExpanded
-		child.wrap = wrap
-		child.subagentSort = detail.subagentSort
+		child.now, child.clockTime = m.now(), m.clockTime
+		child.events, child.sort, child.by = newFolds(detail.events.open), detail.sort, detail.by
+		child.crumbs = append(slices.Clone(detail.crumbs), sessionLabel(detail.session))
+		if detail.tab == tabSubagents {
+			child.crumbs = append(child.crumbs, subagentCrumbLabels(detail.session, subagent)...)
+		}
 		child.resize(m.width, m.height)
+		m.detailStack = append(m.detailStack, m.detail)
 		m.detail = child
 		if m.registry == nil {
 			return nil
 		}
 		return m.startChildDetailLoad(child, nil)
 	}
-	if event, exists := detail.focusedEvent(); exists {
-		crumbs := append([]string(nil), detail.crumbs...)
-		if label := detailCrumbLabel(detail.session); label != "" {
-			crumbs = append(crumbs, label)
-		}
-		m.detailStack = append(m.detailStack, m.detail)
-		item := newItemViewWithState(event, detail.session.Agent, crumbs, m.width, m.height, m.styles, m.now(), detail.wrap)
-		m.itemGeneration++
-		item.ctx = m.ctx
-		item.generation = m.itemGeneration
-		item.focusKey = detail.focusKey()
-		m.detail = item
-		return item.requestRaw()
+	event, exists := detail.focusedEvent()
+	if !exists {
+		return nil
 	}
-	return nil
+	m.detailStack = append(m.detailStack, m.detail)
+	item, cmd := m.newItemView(event, detail)
+	m.detail = item
+	return cmd
+}
+
+func (m *Model) newItemView(event model.Event, parent *detailState) (*itemView, tea.Cmd) {
+	item := newItemView(event, parent.session.Agent, parent.path(), m.width, m.height, m.styles, m.now())
+	m.itemGeneration++
+	item.ctx, item.generation, item.focusKey = m.ctx, m.itemGeneration, parent.focusKey()
+	return item, item.requestRaw()
 }
 
 // previous is the screen being replaced, or nil when opening a new one.
@@ -356,16 +350,16 @@ func (m *Model) startChildDetailLoad(detail, previous *detailState) tea.Cmd {
 		// The reader can move on them, so the load keeps the live focus rather
 		// than a saved one.
 		detail.markLoading(m.childGeneration, nil, previous.timelineSession())
-		detail.restoreView(captureDetailRestoreState(previous), m.width, m.height)
+		detail.build(previous.position())
 	} else {
 		if previous == nil {
 			previous = detail
 		}
-		loadRestore := captureDetailRestoreState(previous)
+		pos := previous.position()
 		if previous.loadRestore != nil {
-			loadRestore = *previous.loadRestore
+			pos = *previous.loadRestore
 		}
-		detail.markLoading(m.childGeneration, &loadRestore, nil)
+		detail.markLoading(m.childGeneration, &pos, nil)
 		detail.rebuild()
 	}
 	return loadChildDetail(m.ctx, m.registry, detail.session, m.detailGeneration, detail.loadGeneration)
@@ -378,7 +372,7 @@ func (m *Model) failLoadingChildDetails(err error) {
 		if !ok || detail.loadStatus != detailStatusLoading {
 			continue
 		}
-		detail = detail.clone()
+		detail = detail.copy()
 		detail.markLoadFailed(err)
 		detail.rebuild()
 		m.detailStack[index] = detail
@@ -396,18 +390,22 @@ func (m *Model) failLoadingChildDetails(err error) {
 }
 
 func (m *Model) openListSelection() tea.Cmd {
-	if m.count == 0 {
+	if m.passive {
 		return nil
 	}
-	index := m.cursor
-	m.detailStack = nil
-	session := m.visible[index]
-	if m.tab == tabSessionCosts {
-		session = m.costs[m.tab][index].Session
+	var session *model.Session
+	if m.tab == topSessions {
+		session = m.visible[m.cursor]
+	} else if session = m.costs.rows[m.cursor].Session; session == nil {
+		m.toggleGroup()
+		return nil
 	}
+	m.detailStack = nil
 	detail := newDetailStateBase(session, m.styles)
-	detail.now = m.now()
-	detail.absoluteTime = m.absoluteTime
+	if m.tab == topCost {
+		detail.by = cmp.Or(m.by&detailDimensions, detail.by)
+	}
+	detail.now, detail.clockTime = m.now(), m.clockTime
 	var cmd tea.Cmd
 	if m.registry != nil {
 		detail.markLoading(0, nil, nil)
@@ -419,11 +417,16 @@ func (m *Model) openListSelection() tea.Cmd {
 	return cmd
 }
 
-func detailCrumbLabel(session *model.Session) string {
-	if title := firstLine(session.Title); title != "" {
-		return ansi.Truncate(title, 48, "…")
+func (m *Model) toggleGroup() {
+	if !m.costs.rows[m.cursor].fold.expandable {
+		return
 	}
-	return model.TerminalLine(session.ID, 48)
+	m.groups.toggle(m.selectedIdentity())
+	m.rebuild()
+}
+
+func sessionLabel(session *model.Session) string {
+	return cmp.Or(firstLine(session.Title), model.TerminalLine(session.ID, 0))
 }
 
 func subagentCrumbLabels(root, target *model.Session) []string {
@@ -433,7 +436,7 @@ func subagentCrumbLabels(root, target *model.Session) []string {
 	}
 	labels := make([]string, 0, len(path)-2)
 	for _, session := range path[1 : len(path)-1] {
-		if label := detailCrumbLabel(session); label != "" {
+		if label := sessionLabel(session); label != "" {
 			labels = append(labels, label)
 		}
 	}
@@ -472,7 +475,7 @@ func detailBreadcrumbs(root, target *model.Session) []string {
 		crumbs = append(crumbs, project)
 	}
 	for _, ancestor := range path[:len(path)-1] {
-		if label := detailCrumbLabel(ancestor); label != "" {
+		if label := sessionLabel(ancestor); label != "" {
 			crumbs = append(crumbs, label)
 		}
 	}
@@ -489,23 +492,12 @@ func (m Model) detailRoot() *detailState {
 	return detail
 }
 
-func cloneDetailScreen(screen detailScreen) detailScreen {
-	switch screen := screen.(type) {
-	case *detailState:
-		return screen.clone()
-	case *itemView:
-		return screen.clone()
-	default:
-		return screen
-	}
-}
-
 func (m *Model) replaceDetailTree(root *model.Session, reloadChildren bool) tea.Cmd {
 	screens := append(append([]detailScreen(nil), m.detailStack...), m.detail)
 	sessions := make(map[string]*model.Session)
 	var indexSessions func(*model.Session)
 	indexSessions = func(session *model.Session) {
-		sessions[sessionIdentity(session)] = session
+		sessions[session.Identity()] = session
 		for _, child := range session.Subagents {
 			indexSessions(child)
 		}
@@ -523,7 +515,7 @@ func (m *Model) replaceDetailTree(root *model.Session, reloadChildren bool) tea.
 					continue
 				}
 				if parent.loadStatus == detailStatusLoading {
-					replacements = append(replacements, cloneDetailScreen(item))
+					replacements = append(replacements, item.clone())
 					continue
 				}
 				if replacement, rawCmd, exists := m.replacementItemView(item, parent); exists {
@@ -535,7 +527,7 @@ func (m *Model) replaceDetailTree(root *model.Session, reloadChildren bool) tea.
 			}
 			continue
 		}
-		session := sessions[sessionIdentity(state.session)]
+		session := sessions[state.session.Identity()]
 		if state == openRoot {
 			// Callers match the open root by path, so its ID can differ from root's.
 			session = root
@@ -543,8 +535,7 @@ func (m *Model) replaceDetailTree(root *model.Session, reloadChildren bool) tea.
 		if session == nil {
 			break
 		}
-		replacement := m.replacementDetailState(state, session, root)
-		replacement.markLoaded()
+		replacement := state.withSession(session, detailBreadcrumbs(root, session), m.now(), state.position())
 		if reloadChildren && len(replacements) > 0 {
 			cmds = append(cmds, m.startChildDetailLoad(replacement, state))
 		}
@@ -565,21 +556,13 @@ func (m *Model) replacementItemView(previous *itemView, parent *detailState) (*i
 	if !exists || !sameItemEvent(previous.event, event) {
 		return nil, nil, false
 	}
-	crumbs := append([]string(nil), parent.crumbs...)
-	if label := detailCrumbLabel(parent.session); label != "" {
-		crumbs = append(crumbs, label)
-	}
-	offset := previous.intendedYOffset()
-	replacement := newItemViewWithState(event, parent.session.Agent, crumbs, m.width, m.height, m.styles, m.now(), previous.wrap)
-	m.itemGeneration++
-	replacement.ctx = m.ctx
-	replacement.generation = m.itemGeneration
-	rawCmd := replacement.requestRaw()
+	replacement, rawCmd := m.newItemView(event, parent)
 	replacement.focusKey = previous.focusKey
-	replacement.moveTo(offset)
-	if rawCmd != nil {
-		replacement.restoreYOffset = &offset
-	}
+	// The previous record stays until the new one arrives, as the reader's place
+	// in it does.
+	replacement.rawLines = previous.rawLines
+	replacement.rebuild()
+	replacement.place(previous.offset)
 	return replacement, rawCmd, true
 }
 
@@ -599,67 +582,18 @@ func sameItemEvent(previous, replacement model.Event) bool {
 	return previous.Kind != model.EventToolCall || previous.ToolName == replacement.ToolName
 }
 
-func (m *Model) replacementDetailState(previous *detailState, session, root *model.Session) *detailState {
-	return m.replacementDetailStateFromRestore(captureDetailRestoreState(previous), session, detailBreadcrumbs(root, session))
-}
-
-func captureDetailRestoreState(detail *detailState) detailRestoreState {
-	restore := detailRestoreState{
-		position: detail.position(), saved: detail.saved,
-		defaultExpanded: detail.defaultExpanded,
-		wrap:            detail.wrap,
-		tab:             detail.tab,
-		subagentSort:    detail.subagentSort,
-		expanded:        detail.expanded,
-	}
-
-	return restore
-}
-
-func (m *Model) replacementDetailStateFromRestore(restore detailRestoreState, session *model.Session, crumbs []string) *detailState {
-	replacement := newDetailStateBase(session, m.styles)
-	replacement.now = m.now()
-	replacement.absoluteTime = m.absoluteTime
-	replacement.wrap = restore.wrap
-	replacement.defaultExpanded = restore.defaultExpanded
-	replacement.crumbs = append([]string(nil), crumbs...)
-	replacement.tab = restore.tab
-	replacement.subagentSort = restore.subagentSort
-	replacement.expanded = restore.expanded
-	replacement.restoreView(restore, m.width, m.height)
-	return replacement
-}
-
-func (d *detailState) restoreView(restore detailRestoreState, width, height int) {
-	d.width, d.height = width, height
-	d.saved = restore.saved
-	d.build(restore.position)
-}
-
-func (m *Model) cycleTheme() {
-	m.theme = cycleTheme(m.theme)
-	m.styles = newStyles(m.theme)
-	if m.detail != nil {
-		setDetailScreenStyles(m.detail, m.styles)
-	}
-	for index, detail := range m.detailStack {
-		m.detailStack[index] = cloneDetailScreen(detail)
-		setDetailScreenStyles(m.detailStack[index], m.styles)
-	}
-}
-
-func (m *Model) toggleTimeFormat() {
-	m.absoluteTime = !m.absoluteTime
+func (m *Model) toggleClockTime() {
+	m.clockTime = !m.clockTime
 	m.refreshDetailTimes()
 }
 
 func (m *Model) refreshDetailTimes() {
 	now := m.now()
 	refresh := func(screen detailScreen) detailScreen {
-		screen = cloneDetailScreen(screen)
+		screen = screen.clone()
 		if detail, ok := screen.(*detailState); ok {
 			detail.now = now
-			detail.absoluteTime = m.absoluteTime
+			detail.clockTime = m.clockTime
 			detail.rebuild()
 		} else if item, ok := screen.(*itemView); ok {
 			item.setNow(now)
@@ -674,15 +608,13 @@ func (m *Model) refreshDetailTimes() {
 	}
 }
 
-func setDetailScreenStyles(screen detailScreen, styleSet styles) {
-	switch screen := screen.(type) {
-	case *detailState:
-		screen.styles = styleSet
-		screen.rebuild()
-	case *itemView:
-		screen.styles = styleSet
-		screen.rebuild()
+func (m *Model) refresh() tea.Cmd {
+	if m.discoveryLoading || m.registry == nil {
+		return nil
 	}
+	m.status = refreshingStatus
+	m.refreshGeneration++
+	return refreshSessions(m.ctx, m.registry, m.refreshGeneration)
 }
 
 type refreshedMsg struct {
@@ -739,27 +671,27 @@ func (m *Model) applySessionUpdate(update source.SessionUpdate) {
 }
 
 type ownershipAttribution struct {
-	usd     float64
-	usage   model.Usage
-	count   int
-	byModel map[string]model.Replay
-	owners  []model.DuplicateOwner
+	usd      float64
+	usage    model.Usage
+	count    int
+	requests []bool
+	owners   []model.DuplicateOwner
 }
 
 func snapshotOwnershipAttribution(session *model.Session) ownershipAttribution {
 	return ownershipAttribution{
-		usd:     session.DuplicatedUSD,
-		usage:   session.DuplicatedUsage,
-		count:   session.DuplicatedCount,
-		byModel: maps.Clone(session.DuplicatedByModel),
-		owners:  append([]model.DuplicateOwner(nil), session.DuplicatedOwners...),
+		usd:      session.DuplicatedUSD,
+		usage:    session.DuplicatedUsage,
+		count:    session.DuplicatedCount,
+		requests: session.DuplicatedRequests,
+		owners:   session.DuplicatedOwners,
 	}
 
 }
 
 func (a ownershipAttribution) equalSession(session *model.Session) bool {
 	return a.usd == session.DuplicatedUSD && a.usage == session.DuplicatedUsage && a.count == session.DuplicatedCount &&
-		maps.Equal(a.byModel, session.DuplicatedByModel) && slices.Equal(a.owners, session.DuplicatedOwners)
+		slices.Equal(a.requests, session.DuplicatedRequests) && slices.Equal(a.owners, session.DuplicatedOwners)
 }
 
 type openDetailSnapshot struct {
@@ -818,7 +750,7 @@ func (m *Model) refreshOpenOwnership(path string, previous ownershipAttribution)
 			if _, ok := screen.(*detailState); !ok {
 				continue
 			}
-			m.detailStack[index] = cloneDetailScreen(screen)
+			m.detailStack[index] = screen.clone()
 			root, _ = m.detailStack[index].(*detailState)
 			break
 		}
@@ -827,8 +759,7 @@ func (m *Model) refreshOpenOwnership(path string, previous ownershipAttribution)
 		return
 	}
 	copyOwnershipAttribution(root.session, summary)
-	root.updateCosts()
-	if detailViews[root.tab].dimension != "" {
+	if root.tab == tabOverview || root.tab == tabCost {
 		root.rebuild()
 	}
 }
@@ -840,8 +771,8 @@ func copyOwnershipAttribution(target, source *model.Session) {
 	target.DuplicatedUSD = source.DuplicatedUSD
 	target.DuplicatedUsage = source.DuplicatedUsage
 	target.DuplicatedCount = source.DuplicatedCount
-	target.DuplicatedByModel = maps.Clone(source.DuplicatedByModel)
-	target.DuplicatedOwners = append([]model.DuplicateOwner(nil), source.DuplicatedOwners...)
+	target.DuplicatedRequests = source.DuplicatedRequests
+	target.DuplicatedOwners = source.DuplicatedOwners
 }
 
 type detailLoadedMsg struct {
@@ -863,23 +794,21 @@ func (m *Model) applyChildDetailLoaded(loaded childDetailLoadedMsg) tea.Cmd {
 		return nil
 	}
 	apply := func(previous *detailState) (*detailState, bool) {
-		if previous.loadStatus != detailStatusLoading || previous.loadGeneration != loaded.loadGeneration || sessionIdentity(previous.session) != loaded.identity {
+		if previous.loadStatus != detailStatusLoading || previous.loadGeneration != loaded.loadGeneration || previous.session.Identity() != loaded.identity {
 			return previous, false
 		}
 		if loaded.err != nil {
-			replacement := previous.clone()
+			replacement := previous.copy()
 			replacement.markLoadFailed(loaded.err)
 			replacement.rebuild()
 			return replacement, true
 		}
 
-		restore := captureDetailRestoreState(previous)
+		pos := previous.position()
 		if previous.loadRestore != nil && previous.tab == tabTimeline {
-			restore.position = previous.loadRestore.position
+			pos = *previous.loadRestore
 		}
-		replacement := m.replacementDetailStateFromRestore(restore, loaded.session, previous.crumbs)
-		replacement.markLoaded()
-		return replacement, true
+		return previous.withSession(loaded.session, previous.crumbs, m.now(), pos), true
 	}
 
 	for index, screen := range m.detailStack {
@@ -919,7 +848,7 @@ func loadDetail(ctx context.Context, registry *source.Registry, session *model.S
 }
 
 func loadChildDetail(ctx context.Context, registry *source.Registry, session *model.Session, detailGeneration, loadGeneration uint64) tea.Cmd {
-	identity := sessionIdentity(session)
+	identity := session.Identity()
 	copy := cloneSession(session)
 	return func() tea.Msg {
 		err := registry.LoadNodeDetail(ctx, copy)
@@ -970,68 +899,109 @@ func cloneSessionGraph(session *model.Session, cloned map[*model.Session]*model.
 	return &copy
 }
 
-func (m *Model) rebuildList() {
-	selected := m.listPosition()
-
-	state := m.sortState
-	if !state.active {
-		state = sortState{kind: columnAge, desc: true, active: true}
+// rebuild applies a changed setting of the screen that shows.
+func (m *Model) rebuild() {
+	if d, ok := m.detail.(*detailState); ok {
+		d.rebuild()
+	} else {
+		m.rebuildList()
 	}
-	sortSessions(m.sessions, state)
-	m.applyFilter()
-	m.syncList(selected)
 }
 
-func (m Model) listPosition() anchor { return m.anchor(m.selectedIdentity()) }
+func (m *Model) rebuildList() {
+	sortSessions(m.sessions, m.sort)
+	m.refilter()
+}
+
+func (m *Model) refilter() {
+	m.saved[m.tab] = m.listPlace()
+	m.applyFilter()
+	m.updateCosts()
+	m.syncList(m.saved[m.tab])
+}
+
+func (m *Model) setFilter(text string) {
+	m.filter = text
+	m.narrow()
+}
+
+// narrow applies a changed filter. When it hides the focused row, the best place
+// to go on is the top.
+func (m *Model) narrow() {
+	m.refilter()
+	if m.selectedIdentity() != m.saved[m.tab].key {
+		m.place(0)
+	}
+}
+
+func (m *Model) openTab(tab int) {
+	if d, ok := m.detail.(*detailState); ok {
+		d.openTab(tab)
+		return
+	}
+	m.saved[m.tab] = m.listPlace()
+	m.tab, m.onControl = tab, false
+	m.updateCosts()
+	m.syncList(m.saved[tab])
+}
+
+// listPlace is the focused row. While no row is listed, it is the last one, so
+// the focus returns with its row.
+func (m *Model) listPlace() anchor {
+	if m.passive && m.tab != topOverview {
+		return m.saved[m.tab]
+	}
+	return m.anchor(m.selectedIdentity())
+}
 
 func (m *Model) listKey(index int) string {
-	if m.tab == tabSessions {
-		return sessionIdentity(m.visible[index])
+	if m.tab == topCost {
+		return m.costs.rows[index].Key
 	}
-	g := m.costs[m.tab][index]
-	if g.Session != nil {
-		return sessionIdentity(g.Session)
-	}
-	return "group:" + g.Label
+	return m.visible[index].Identity()
 }
 
-func (m Model) selectedIdentity() string {
-	if m.count == 0 {
+func (m *Model) selectedIdentity() string {
+	if m.passive || m.count == 0 {
 		return ""
 	}
 	return m.listKey(m.cursor)
 }
 
-func (m *Model) syncList(selected anchor) {
-	count := len(m.visible)
-	if m.tab != tabSessions {
-		count = len(m.costs[m.tab])
+func (m *Model) syncList(place anchor) {
+	m.layout()
+	if m.passive {
+		m.place(place.row)
+		return
 	}
-	cursor := selected.row
-	for i := range count {
-		if m.listKey(i) == selected.key {
+	cursor := place.row
+	for i := range m.count {
+		if m.listKey(i) == place.key {
 			cursor = i
 			break
 		}
 	}
-	if selected.row == selected.screenRow {
-		selected.screenRow = cursor
-	}
-	m.restore(cursor, selected.screenRow, count, m.listLayout().rowCapacity)
+	m.restore(cursor, place.listRow(cursor), m.count, m.page)
 }
 
 func (m *Model) applyFilter() {
+	listed := map[model.AgentKind]bool{m.agent: true}
 	candidates := make([]*model.Session, 0, len(m.sessions))
 	for _, session := range m.sessions {
-		if m.agent != "" && session.Agent != m.agent {
-			continue
+		listed[session.Agent] = true
+		if m.agent == "" || session.Agent == m.agent {
+			candidates = append(candidates, session)
 		}
-		candidates = append(candidates, session)
 	}
-	query := model.SessionFilterQuery(m.filter.Value())
+	m.agents = nil
+	for _, definition := range agents.All() {
+		if listed[definition.Kind] {
+			m.agents = append(m.agents, definition.Kind)
+		}
+	}
+	m.visible = candidates
+	query := model.SessionFilterQuery(m.filter)
 	if query == "" {
-		m.visible = candidates
-		m.updateVisibleSummary()
 		return
 	}
 	haystacks := make([]string, len(candidates))
@@ -1039,34 +1009,30 @@ func (m *Model) applyFilter() {
 		haystacks[index] = model.SessionFilterText(session)
 	}
 	matches := fuzzy.FindNoSort(query, haystacks)
-	m.visible = make([]*model.Session, 0, len(matches))
-	for _, match := range matches {
-		m.visible = append(m.visible, candidates[match.Index])
+	m.visible = make([]*model.Session, len(matches))
+	for index, match := range matches {
+		m.visible[index] = candidates[match.Index]
 	}
-	m.updateVisibleSummary()
 }
 
-func (m *Model) updateVisibleSummary() {
-	groups := model.ListCosts(m.visible)
-	m.costs[tabAgents], m.costs[tabSessionCosts], m.costs[tabModels] = groups.ByAgent, groups.BySession, groups.ByModel
-	projects := make(map[string]bool)
-	for _, s := range m.visible {
-		projects[s.Project] = true
+// updateCosts builds only what the current tab shows, because a filter keystroke
+// waits for it.
+func (m *Model) updateCosts() {
+	switch m.tab {
+	case topOverview:
+		m.costs = newCostTable(m.visible, 0, m.groups)
+	case topCost:
+		m.costs = newCostTable(m.visible, m.by, m.groups)
+	default:
+		m.costs = costTable{}
 	}
-	m.visibleProjects = len(projects)
-	m.visibleCost = groups.Total
 }
 
-func (m Model) View() string { return m.render(nil) }
+func (m Model) View() string { return m.frame().render(nil) }
 
 // StaticView renders every visible row for output that is not a terminal.
 func (m Model) StaticView() string {
-	contextHeight := 3
-	if m.filtering {
-		contextHeight++
-	}
-	// Four rows hold the session panel borders, its header, and the key bar.
-	m.height = max(m.height, len(m.visible)+contextHeight+4)
-	m.syncList(m.listPosition())
+	m.height = max(m.height, len(m.visible)+m.height-m.page)
+	m.syncList(m.listPlace())
 	return m.View()
 }

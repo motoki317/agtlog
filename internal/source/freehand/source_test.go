@@ -104,7 +104,7 @@ func TestFreeHandJournal(t *testing.T) {
 		if event.Usage != nil {
 			request := session.Requests[calls]
 			digest := sha256.Sum256(raw)
-			if request.MessageID != hex.EncodeToString(digest[:]) || request.Offset != event.RecordRef.Offset ||
+			if request.MessageID != hex.EncodeToString(digest[:]) || request.Offset != event.RecordRef.Offset || request.Unix != event.Timestamp.Unix() ||
 				request.Usage != *event.Usage || !event.Priced || event.Cost.Total() != request.USD {
 				t.Fatalf("usage event %d = %+v, ledger = %+v", i, event, request)
 			}

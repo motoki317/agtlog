@@ -301,17 +301,18 @@ func TestSessionJSONCachesPricingInputsButNotPricedValues(t *testing.T) {
 			MessageID: "message-fiction",
 			RequestID: "request-fiction",
 			Usage:     Usage{Model: "claude-fable-5", InputTokens: 10},
+			Unix:      1767398400,
 			USD:       0.25,
 		}},
 		ModelCosts: map[string]float64{"claude-fable-5": 0.25},
 		ModelCostBreakdowns: map[string]CostBreakdown{
 			"claude-fable-5": {Input: CostBuckets{{RatePerToken: 0.025, Tokens: 10}}},
 		},
-		Cost:              Cost{USD: 0.25},
-		DuplicatedUSD:     0.25,
-		DuplicatedUsage:   Usage{InputTokens: 10},
-		DuplicatedCount:   1,
-		DuplicatedByModel: map[string]Replay{"claude-fable-5": {USD: 0.25, Usage: Usage{InputTokens: 10}}},
+		Cost:               Cost{USD: 0.25},
+		DuplicatedUSD:      0.25,
+		DuplicatedUsage:    Usage{InputTokens: 10},
+		DuplicatedCount:    1,
+		DuplicatedRequests: []bool{true},
 		DuplicatedOwners: []DuplicateOwner{{
 			SessionID: "session-origin",
 			Title:     "Origin",
@@ -335,7 +336,7 @@ func TestSessionJSONCachesPricingInputsButNotPricedValues(t *testing.T) {
 	}
 	if !reflect.DeepEqual(decoded.Cost, Cost{}) || decoded.ModelCosts != nil || decoded.ModelCostBreakdowns != nil ||
 		decoded.DuplicatedUSD != 0 || decoded.DuplicatedUsage.TotalTokens() != 0 ||
-		decoded.DuplicatedCount != 0 || decoded.DuplicatedByModel != nil || decoded.DuplicatedOwners != nil {
+		decoded.DuplicatedCount != 0 || decoded.DuplicatedRequests != nil || decoded.DuplicatedOwners != nil {
 		t.Fatalf("cached runtime fields = %#v, want zero pricing and ownership", decoded)
 	}
 	var fields map[string]json.RawMessage

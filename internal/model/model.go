@@ -39,7 +39,10 @@ type RequestUsage struct {
 	// no physical record.
 	Offset int64
 	Usage  Usage
-	USD    float64 `json:"-"`
+	// Unix is the second at which the agent logged the source record of the billed
+	// request, or 0 when it is unknown. An aggregate has no single time.
+	Unix int64   `json:",omitempty"`
+	USD  float64 `json:"-"`
 }
 
 func (u Usage) Add(other Usage) Usage {
@@ -317,11 +320,14 @@ type Session struct {
 	DuplicatedUSD       float64                  `json:"-"`
 	DuplicatedUsage     Usage                    `json:"-"`
 	DuplicatedCount     int                      `json:"-"`
-	DuplicatedByModel   map[string]Replay        `json:"-"`
-	DuplicatedOwners    []DuplicateOwner         `json:"-"`
-	Events              []Event
-	Group               bool
-	Subagents           []*Session
+	// DuplicatedRequests marks the entries of Requests that another session owns.
+	// It is nil if there are none. It is not a field of RequestUsage, because
+	// copies of a session share the array behind Requests with other goroutines.
+	DuplicatedRequests []bool           `json:"-"`
+	DuplicatedOwners   []DuplicateOwner `json:"-"`
+	Events             []Event
+	Group              bool
+	Subagents          []*Session
 }
 
 // SetSourcePath keeps the display path compatible with summaries already on disk.
@@ -330,6 +336,25 @@ func (s *Session) SetSourcePath(file, inlineName string) {
 	if inlineName != "" {
 		s.Path += "#" + inlineName
 	}
+}
+
+// Identity includes the path, because copies of one session in two agent homes
+// share an ID.
+func (s *Session) Identity() string {
+	return string(s.Agent) + "\x00" + s.Path + "\x00" + s.ID
+}
+
+// NewestFirst orders sessions by start. The order of a running session does not
+// change, so a live update moves no row.
+func NewestFirst(a, b *Session) int {
+	if started := b.StartedAt.Compare(a.StartedAt); started != 0 {
+		return started
+	}
+	return strings.Compare(a.Identity(), b.Identity())
+}
+
+func (s *Session) ownsRequest(index int) bool {
+	return index >= len(s.DuplicatedRequests) || !s.DuplicatedRequests[index]
 }
 
 func (s *Session) InlineName() string {

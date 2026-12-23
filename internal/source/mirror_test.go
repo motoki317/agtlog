@@ -18,7 +18,7 @@ func TestBuildSessionSnapshotCollapsesExactMirrorsBeforeLinking(t *testing.T) {
 			t.Fatal(err)
 		}
 		return &model.Session{
-			ID: "thread-shared", Agent: model.AgentCodex, Path: path, SourceSize: int64(len(content)),
+			ID: "thread-shared", Agent: model.AgentCodex, Path: path, SourceSize: int64(len(content)), Messages: 1,
 			Events: []model.Event{{RecordRef: model.RecordRef{Path: path}}},
 		}
 	}
@@ -49,7 +49,7 @@ func TestBuildSessionSnapshotKeepsSameIdentityWithDifferentBytes(t *testing.T) {
 			t.Fatal(err)
 		}
 		return &model.Session{
-			ID: "thread-shared", Agent: model.AgentCodex, Path: path, SourceSize: int64(len(content)), Title: "Same parsed state",
+			ID: "thread-shared", Agent: model.AgentCodex, Path: path, SourceSize: int64(len(content)), Title: "Same parsed state", Messages: 1,
 		}
 	}
 	first := newSession("a.jsonl", "assistant text alpha\n")

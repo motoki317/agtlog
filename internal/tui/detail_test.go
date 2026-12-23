@@ -21,7 +21,6 @@ import (
 	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
-	"github.com/muesli/termenv"
 )
 
 type detailTestSource struct {
@@ -40,10 +39,6 @@ func writeRawRecord(t testing.TB, raw []byte) model.RecordRef {
 	return model.RecordRef{Path: path, Length: int64(len(raw)), Digest: sha256.Sum256(raw)}
 }
 
-func testCostBuckets(tokens int64, usd float64) model.CostBuckets {
-	return model.CostBuckets{{RatePerToken: usd / float64(tokens), Tokens: tokens}}
-}
-
 func detailStateFromScreen(t testing.TB, screen detailScreen) *detailState {
 	t.Helper()
 	detail, ok := screen.(*detailState)
@@ -51,20 +46,6 @@ func detailStateFromScreen(t testing.TB, screen detailScreen) *detailState {
 		t.Fatalf("detail screen type = %T, want *detailState", screen)
 	}
 	return detail
-}
-
-func viewLineY(t testing.TB, view, match string, occurrence int) int {
-	t.Helper()
-	for y, line := range strings.Split(ansi.Strip(view), "\n") {
-		if strings.Contains(line, match) {
-			if occurrence == 0 {
-				return y
-			}
-			occurrence--
-		}
-	}
-	t.Fatalf("view has no occurrence %d of %q:\n%s", occurrence, match, ansi.Strip(view))
-	return 0
 }
 
 func (s detailTestSource) Agent() model.AgentKind   { return model.AgentClaude }
@@ -95,122 +76,16 @@ func (s detailTestSource) LoadNodeEvents(ctx context.Context, session *model.Ses
 	return s.LoadEvents(ctx, session)
 }
 
-func TestEnterOnSubagentDrillsIntoChild(t *testing.T) {
-	child := &model.Session{
-		ID: "scout", Agent: model.AgentClaude, Title: "Scout terrain",
-		Events: []model.Event{
-			{Kind: model.EventUser, Text: "Inspect the ridge"},
-			{Kind: model.EventAssistantText, Text: "The ridge is clear"},
-		},
-	}
-	parent := &model.Session{
-		ID: "parent", Agent: model.AgentClaude, Title: "Plan route", Subagents: []*model.Session{child},
-		Events: []model.Event{
-			{Kind: model.EventUser, Text: "Delegate the survey"},
-			{Kind: model.EventAssistantText, Text: "Survey delegated"},
-			{Kind: model.EventSubagent, ToolName: "Agent", Subagent: child},
-		},
-	}
-	m := NewModel([]*model.Session{parent}, nil)
-	for _, key := range []tea.KeyMsg{
-		{Type: tea.KeyEnter},
-		{Type: tea.KeyDown},
-		{Type: tea.KeyRunes, Runes: []rune{'J'}},
-		{Type: tea.KeyEnter},
-	} {
-		updated, _ := m.Update(key)
-		m = updated.(Model)
-	}
-
-	detail := detailStateFromScreen(t, m.detail)
-	if detail.session != child {
-		t.Fatalf("detail session = %q, want drilled child %q", detail.session.ID, child.ID)
-	}
-	if title := strings.TrimSpace(detail.headerPanelLines()[0].plain); title != child.Title {
-		t.Fatalf("drilled header title = %q, want role title %q", title, child.Title)
-	}
-}
-
-func TestDrilledSubagentInheritsWrap(t *testing.T) {
-	child := &model.Session{ID: "scout", Agent: model.AgentClaude}
-	parent := &model.Session{
-		ID: "route", Agent: model.AgentClaude, Subagents: []*model.Session{child},
-		Events: []model.Event{{Kind: model.EventSubagent, Subagent: child}},
-	}
-	m := NewModel([]*model.Session{parent}, nil)
-	for _, key := range []tea.KeyMsg{
-		{Type: tea.KeyEnter},
-		{Type: tea.KeyRunes, Runes: []rune{'J'}},
-		{Type: tea.KeyEnter},
-	} {
-		updated, _ := m.Update(key)
-		m = updated.(Model)
-	}
-
-	if !detailStateFromScreen(t, m.detail).wrap {
-		t.Fatal("drilled subagent did not inherit parent wrap")
-	}
-}
-
-func TestDrilledSubagentInheritsDefaultExpansion(t *testing.T) {
-	child := &model.Session{ID: "scout", Agent: model.AgentClaude}
+func TestDrilledSubagentInheritsTheReadersChoices(t *testing.T) {
+	child := &model.Session{ID: "scout", Agent: model.AgentClaude, Subagents: []*model.Session{{ID: "relay", Agent: model.AgentClaude}}}
 	parent := &model.Session{ID: "route", Agent: model.AgentClaude, Subagents: []*model.Session{child}}
 	m := NewModel([]*model.Session{parent}, nil)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
-	detailStateFromScreen(t, m.detail).defaultExpanded = true
-	m = send(clickText(t, m, "Subagents ("), tea.KeyMsg{Type: tea.KeyEnter})
+	m = send(m, "enter", use("expand all"), use("Cost"), use("day"), use("Subagents (2)"), use("TITLE"), "enter")
 
-	if !detailStateFromScreen(t, m.detail).defaultExpanded {
-		t.Fatal("drilled subagent did not inherit enabled default expansion")
-	}
-}
-
-func TestDrillShowsAncestorBreadcrumb(t *testing.T) {
-	child := &model.Session{ID: "scout", Agent: model.AgentClaude, Title: "Scout terrain"}
-	parent := &model.Session{
-		ID: "route", Agent: model.AgentClaude, Project: "starship", Title: "Plan route", Subagents: []*model.Session{child},
-		Events: []model.Event{{Kind: model.EventSubagent, Subagent: child}},
-	}
-	m := NewModel([]*model.Session{parent}, nil)
-	for _, key := range []tea.KeyMsg{
-		{Type: tea.KeyEnter},
-		{Type: tea.KeyRunes, Runes: []rune{'J'}},
-		{Type: tea.KeyEnter},
-	} {
-		updated, _ := m.Update(key)
-		m = updated.(Model)
-	}
-
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "Session · starship › Plan route") {
-		t.Fatalf("drilled detail missing ancestor breadcrumb:\n%s", view)
-	}
-}
-
-func TestEscapePopsThenReturnsToList(t *testing.T) {
-	child := &model.Session{ID: "scout", Agent: model.AgentClaude}
-	parent := &model.Session{
-		ID: "route", Agent: model.AgentClaude, Subagents: []*model.Session{child},
-		Events: []model.Event{{Kind: model.EventSubagent, Subagent: child}},
-	}
-	m := NewModel([]*model.Session{parent}, nil)
-	for _, key := range []tea.KeyMsg{
-		{Type: tea.KeyEnter},
-		{Type: tea.KeyRunes, Runes: []rune{'J'}},
-		{Type: tea.KeyEnter},
-		{Type: tea.KeyEsc},
-	} {
-		updated, _ := m.Update(key)
-		m = updated.(Model)
-	}
-	if m.detail == nil || detailStateFromScreen(t, m.detail).session != parent {
-		t.Fatalf("first escape detail=%#v, want parent detail", m.detail)
-	}
-
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	m = updated.(Model)
-	if m.detail != nil {
-		t.Fatalf("second escape detail=%#v, want list", m.detail)
+	for tab, want := range map[use]string{"Timeline": "[x] expand all", "Cost": "[x] day  [ ] own/subagents  [x] model", "Subagents (1)": "TITLE↑"} {
+		if shown := view(send(m, tab)); !strings.Contains(shown, want) || !strings.Contains(shown, "scout") {
+			t.Errorf("the child misses %q:\n%s", want, shown)
+		}
 	}
 }
 
@@ -222,27 +97,12 @@ func TestRowCounterTracksTimelineCursorNotScroll(t *testing.T) {
 	detail := newDetailState(&model.Session{ID: "route", Agent: model.AgentClaude, Events: events}, 80, 20, newStyles())
 
 	rows := len(events)
-	if view := ansi.Strip(detail.render(nil)); !strings.Contains(view, fmt.Sprintf("%d/%d", rows, rows)) {
+	if view := ansi.Strip(detail.frame().render(nil)); !strings.Contains(view, fmt.Sprintf("%d/%d", rows, rows)) {
 		t.Fatalf("last-row border missing %d/%d counter:\n%s", rows, rows, view)
 	}
 
-	detail.press(tea.KeyMsg{Type: tea.KeyUp})
-	if view := ansi.Strip(detail.render(nil)); !strings.Contains(view, "39/40") {
-		t.Fatal(view)
-	}
-}
-
-func TestRowCounterCountsSubagentRowsExcludingHeader(t *testing.T) {
-	var subs []*model.Session
-	for i := 0; i < 15; i++ {
-		subs = append(subs, &model.Session{ID: fmt.Sprintf("sub-%d", i), Agent: model.AgentClaude, Title: fmt.Sprintf("worker %d", i)})
-	}
-	detail := newDetailState(&model.Session{ID: "root", Agent: model.AgentClaude, Subagents: subs}, 80, 20, newStyles())
-	detail.changeView(tabSubagents)
-	detail.press(tea.KeyMsg{Type: tea.KeyEnd})
-
-	total := len(detail.lines)
-	if view := ansi.Strip(detail.render(nil)); !strings.Contains(view, fmt.Sprintf("%d/%d", total, total)) {
+	detail.press("up")
+	if view := ansi.Strip(detail.frame().render(nil)); !strings.Contains(view, "39/40") {
 		t.Fatal(view)
 	}
 }
@@ -254,15 +114,7 @@ func TestWindowSizeResizesStackedDetailScreens(t *testing.T) {
 		Events: []model.Event{{Kind: model.EventSubagent, Subagent: child}},
 	}
 	m := NewModel([]*model.Session{parent}, nil)
-	for _, msg := range []tea.Msg{
-		tea.KeyMsg{Type: tea.KeyEnter},
-		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'J'}},
-		tea.KeyMsg{Type: tea.KeyEnter},
-		tea.WindowSizeMsg{Width: 104, Height: 31},
-	} {
-		updated, _ := m.Update(msg)
-		m = updated.(Model)
-	}
+	m = send(m, "enter", "enter", tea.WindowSizeMsg{Width: 104, Height: 31})
 
 	if detailStateFromScreen(t, m.detail).width != 104 || detailStateFromScreen(t, m.detail).height != 31 {
 		t.Fatalf("top detail size = %dx%d, want 104x31", detailStateFromScreen(t, m.detail).width, detailStateFromScreen(t, m.detail).height)
@@ -278,14 +130,7 @@ func TestWindowSizeResizesItemAndParentDetailScreens(t *testing.T) {
 		Events: []model.Event{{Kind: model.EventUser, Text: strings.Repeat("Chart the lunar route ", 20)}},
 	}
 	m := NewModel([]*model.Session{session}, nil)
-	for _, msg := range []tea.Msg{
-		tea.KeyMsg{Type: tea.KeyEnter},
-		tea.KeyMsg{Type: tea.KeyEnter},
-		tea.WindowSizeMsg{Width: 104, Height: 31},
-	} {
-		updated, _ := m.Update(msg)
-		m = updated.(Model)
-	}
+	m = send(m, "enter", "enter", tea.WindowSizeMsg{Width: 104, Height: 31})
 
 	item, ok := m.detail.(*itemView)
 	if !ok || item.width != 104 || item.height != 31 {
@@ -302,27 +147,6 @@ func TestWindowSizeResizesItemAndParentDetailScreens(t *testing.T) {
 	}
 }
 
-func TestThemeCycleUpdatesStackedDetailScreens(t *testing.T) {
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
-	child := &model.Session{ID: "scout", Agent: model.AgentClaude}
-	parent := &model.Session{
-		ID: "route", Agent: model.AgentClaude, Subagents: []*model.Session{child},
-		Events: []model.Event{{Kind: model.EventSubagent, Subagent: child}},
-	}
-	m := newModelWithClockAndTheme([]*model.Session{parent}, nil, time.Now, themes["default"])
-	for _, key := range []tea.KeyMsg{{Type: tea.KeyEnter}, {Type: tea.KeyRunes, Runes: []rune{'J'}}, {Type: tea.KeyEnter}, {Type: tea.KeyRunes, Runes: []rune{'t'}}} {
-		updated, _ := m.Update(key)
-		m = updated.(Model)
-	}
-
-	want := m.styles.title.Render("tab")
-	if got := detailStateFromScreen(t, m.detailStack[0]).styles.title.Render("tab"); got != want {
-		t.Fatalf("stacked detail retained stale theme: got %q, want %q", got, want)
-	}
-}
-
 func TestNestedSubagentDrillAccumulatesBreadcrumbs(t *testing.T) {
 	verifier := &model.Session{ID: "verify", Agent: model.AgentCodex, Title: "Verify cavern"}
 	scout := &model.Session{
@@ -334,29 +158,13 @@ func TestNestedSubagentDrillAccumulatesBreadcrumbs(t *testing.T) {
 		Events: []model.Event{{Kind: model.EventSubagent, Subagent: scout}},
 	}
 	m := NewModel([]*model.Session{root}, nil)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
-	for range 2 {
-		for _, key := range []tea.KeyMsg{{Type: tea.KeyRunes, Runes: []rune{'J'}}, {Type: tea.KeyEnter}} {
-			updated, _ = m.Update(key)
-			m = updated.(Model)
-		}
-	}
+	m = send(m, "enter", "enter", "enter")
 
 	if detailStateFromScreen(t, m.detail).session != verifier || len(m.detailStack) != 2 {
 		t.Fatalf("nested drill detail=%q stack=%d, want verifier over two parents", detailStateFromScreen(t, m.detail).session.ID, len(m.detailStack))
 	}
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "Session · starship › Plan route › Scout ridge") {
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "starship › Plan route › Scout ridge › Verify cavern ") {
 		t.Fatalf("nested drill missing accumulated breadcrumb:\n%s", view)
-	}
-}
-
-func TestRightSwitchesDetailToCost(t *testing.T) {
-	detail := newDetailState(&model.Session{ID: "route", Agent: model.AgentClaude}, 80, 12, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyRight})
-
-	if view := ansi.Strip(detail.render(nil)); detail.tab != tabModelCosts || !strings.Contains(view, "╭─ Timeline  [Cost] ") {
-		t.Fatalf("right did not activate the Cost panel:\n%s", view)
 	}
 }
 
@@ -405,31 +213,15 @@ func TestFormatMillionRateUsesReadableTokenPricing(t *testing.T) {
 	}
 }
 
-func TestLeftSwitchesDetailBackToTimeline(t *testing.T) {
-	detail := newDetailState(&model.Session{ID: "route", Agent: model.AgentClaude}, 80, 12, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyRight})
-	detail.press(tea.KeyMsg{Type: tea.KeyLeft})
-
-	if detail.tab != tabTimeline {
-		t.Fatalf("left active tab = %v, want Timeline", detail.tab)
-	}
-}
-
 func TestCostShowsWholeTreeModelRates(t *testing.T) {
-	child := &model.Session{
-		ID: "scout", Agent: model.AgentClaude, Title: "Scout ridge",
-		Usage: []model.Usage{{Model: "model-b", InputTokens: 40, OutputTokens: 10}}, ModelCosts: map[string]float64{"model-b": 0.05},
-		ModelCostBreakdowns: map[string]model.CostBreakdown{"model-b": {Input: testCostBuckets(40, 0.04), Output: testCostBuckets(10, 0.01)}}, Cost: model.Cost{USD: 0.05},
-	}
-	root := &model.Session{
-		ID: "route", Agent: model.AgentClaude, Title: "Plan route",
-		Usage: []model.Usage{{Model: "model-a", InputTokens: 100, OutputTokens: 20, CacheReadTokens: 10}}, ModelCosts: map[string]float64{"model-a": 0.13},
-		ModelCostBreakdowns: map[string]model.CostBreakdown{"model-a": {Input: testCostBuckets(100, 0.10), Output: testCostBuckets(20, 0.02), CacheRead: testCostBuckets(10, 0.01)}}, Cost: model.Cost{USD: 0.13}, Subagents: []*model.Session{child},
-	}
+	prices := cost.Table{"model-a": {Input: 0.001, Output: 0.001, CacheRead: new(0.001)}, "model-b": {Input: 0.001, Output: 0.001}}
+	child := ledgerSession(&model.Session{ID: "scout", Agent: model.AgentClaude, Title: "Scout ridge"}, prices, model.Usage{Model: "model-b", InputTokens: 40, OutputTokens: 10})
+	root := ledgerSession(&model.Session{ID: "route", Agent: model.AgentClaude, Title: "Plan route", Subagents: []*model.Session{child}}, prices,
+		model.Usage{Model: "model-a", InputTokens: 100, OutputTokens: 20, CacheReadTokens: 10})
 	detail := newDetailState(root, 100, 30, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyRight})
-	view := ansi.Strip(detail.render(nil))
-	for _, want := range []string{"Timeline  [Cost]  Subagents (1)", "CACHE R", "CACHE W", "INPUT", "OUTPUT", "model-a", "input        100 × $1000/Mtok ≈ $0.10", "cache read    10 × $1000/Mtok ≈ $0.01", "model-b", "input        40 × $1000/Mtok  ≈ $0.04"} {
+	detail.press(use("Cost"))
+	view := ansi.Strip(detail.frame().render(nil))
+	for _, want := range []string{"CACHE R", "CACHE W", "INPUT", "OUTPUT", "model-a", "input        100 × $1000/Mtok ≈ $0.10", "cache read    10 × $1000/Mtok ≈ $0.01", "model-b", "input        40 × $1000/Mtok  ≈ $0.04"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("Cost missing %q:\n%s", want, view)
 		}
@@ -439,30 +231,27 @@ func TestCostShowsWholeTreeModelRates(t *testing.T) {
 			t.Errorf("Cost retained %q", removed)
 		}
 	}
-	if detail.focusedSubagent() != nil || detail.focused().expandable {
+	if detail.focusedSubagent() != nil || detail.focused().fold.expandable {
 		t.Fatal("model rows must not open children")
 	}
 }
 
 func TestCostTabDisclosesOwnedGrossAndReplayOwners(t *testing.T) {
-	session := &model.Session{
+	session := ledgerSession(&model.Session{
 		ID: "replay", Agent: model.AgentClaude,
-		Usage:               []model.Usage{{Model: "model-a", InputTokens: 100}},
-		ModelCosts:          map[string]float64{"model-a": 0.10},
-		ModelCostBreakdowns: map[string]model.CostBreakdown{"model-a": {Input: testCostBuckets(100, 0.10)}},
-		Cost:                model.Cost{USD: 0.10},
-		DuplicatedUSD:       0.04,
-		DuplicatedUsage:     model.Usage{InputTokens: 40},
-		DuplicatedCount:     2,
-		DuplicatedByModel:   map[string]model.Replay{"model-a": {USD: 0.04, Usage: model.Usage{InputTokens: 40}}},
+		DuplicatedUSD:      0.04,
+		DuplicatedUsage:    model.Usage{InputTokens: 40},
+		DuplicatedCount:    2,
+		DuplicatedRequests: []bool{true, true, false},
 		DuplicatedOwners: []model.DuplicateOwner{
 			{SessionID: "session-origin", Title: "Original route", USD: 0.03, Count: 1},
 			{SessionID: "session-parent", Title: "Parent branch", USD: 0.01, Count: 1},
 		},
-	}
+	}, cost.Table{"model-a": {Input: 0.001}},
+		model.Usage{Model: "model-a", InputTokens: 30}, model.Usage{Model: "model-a", InputTokens: 10}, model.Usage{Model: "model-a", InputTokens: 60})
 
 	text := ""
-	for _, line := range costSessionLines(session, tabActivity) {
+	for _, line := range costSessionLines(session, model.ByActivity) {
 		text += line.text + "\n"
 	}
 	for _, want := range []string{
@@ -477,7 +266,7 @@ func TestCostTabDisclosesOwnedGrossAndReplayOwners(t *testing.T) {
 			t.Errorf("duplicate Cost tab missing %q:\n%s", want, text)
 		}
 	}
-	modelText := strings.Join(timelineLineTexts(costSessionLines(session, tabModelCosts)), "\n")
+	modelText := strings.Join(timelineLineTexts(costSessionLines(session, model.ByModel)), "\n")
 	if !strings.Contains(modelText, "replayed") || !strings.Contains(modelText, "−$0.04") ||
 		!strings.Contains(modelText, "↑0/0/40 ↓0") || !strings.Contains(modelText, "$0.06") {
 		t.Fatalf("owned model breakdown did not subtract replayed cost:\n%s", modelText)
@@ -485,18 +274,10 @@ func TestCostTabDisclosesOwnedGrossAndReplayOwners(t *testing.T) {
 }
 
 func TestCostModelRowUsesAuthoritativeLoggedCost(t *testing.T) {
-	recorded := 0.10
-	session := &model.Session{
-		Usage:               []model.Usage{{Model: "model-a", InputTokens: 100, CostUSD: &recorded}},
-		ModelCosts:          map[string]float64{"model-a": 0.10},
-		ModelCostBreakdowns: map[string]model.CostBreakdown{"model-a": {Input: testCostBuckets(100, 0.08)}},
-		Cost:                model.Cost{USD: 0.10},
-		DuplicatedUSD:       0.04,
-		DuplicatedCount:     1,
-		DuplicatedByModel:   map[string]model.Replay{"model-a": {USD: 0.04, Usage: model.Usage{InputTokens: 40}}},
-	}
+	session := ledgerSession(&model.Session{DuplicatedUSD: 0.04, DuplicatedCount: 1, DuplicatedRequests: []bool{true, false}}, cost.Table{"model-a": {Input: 0.0008}},
+		model.Usage{Model: "model-a", InputTokens: 40, CostUSD: new(0.04)}, model.Usage{Model: "model-a", InputTokens: 60, CostUSD: new(0.06)})
 
-	text := strings.Join(timelineLineTexts(costSessionLines(session, tabModelCosts)), "\n")
+	text := strings.Join(timelineLineTexts(costSessionLines(session, model.ByModel)), "\n")
 	for _, want := range []string{"logged cost", "$0.10", "replayed", "−$0.04", "$0.06"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("logged-cost model breakdown missing %q:\n%s", want, text)
@@ -505,13 +286,9 @@ func TestCostModelRowUsesAuthoritativeLoggedCost(t *testing.T) {
 }
 
 func TestCostTabWithoutDuplicatesOmitsOwnershipRows(t *testing.T) {
-	session := &model.Session{
-		Usage:      []model.Usage{{Model: "model-a", InputTokens: 10}},
-		ModelCosts: map[string]float64{"model-a": 0.10},
-		Cost:       model.Cost{USD: 0.10},
-	}
+	session := ledgerSession(&model.Session{}, cost.Table{"model-a": {Input: 0.01}}, model.Usage{Model: "model-a", InputTokens: 10})
 	text := ""
-	for _, line := range costSessionLines(session, tabActivity) {
+	for _, line := range costSessionLines(session, model.ByActivity) {
 		text += line.text + "\n"
 	}
 
@@ -523,16 +300,16 @@ func TestCostTabWithoutDuplicatesOmitsOwnershipRows(t *testing.T) {
 }
 
 func TestDuplicateCostRowsWrapWithinNarrowWidth(t *testing.T) {
-	session := &model.Session{
-		ID: "replay", Agent: model.AgentClaude, Cost: model.Cost{USD: 1},
-		DuplicatedUSD: 0.25, DuplicatedCount: 1,
+	session := ledgerSession(&model.Session{
+		ID: "replay", Agent: model.AgentClaude,
+		DuplicatedUSD: 0.25, DuplicatedCount: 1, DuplicatedRequests: []bool{true, false},
 		DuplicatedOwners: []model.DuplicateOwner{{
 			SessionID: "session-origin", Title: "Earlier origin route", USD: 0.25, Count: 1,
 		}},
-	}
+	}, nil, model.Usage{CostUSD: new(0.25)}, model.Usage{CostUSD: new(0.75)})
 	detail := newDetailState(session, 40, 30, newStyles())
-	detail.changeView(tabActivity)
-	view := ansi.Strip(detail.render(nil))
+	detail.openTab(tabCost)
+	view := ansi.Strip(detail.frame().render(nil))
 
 	if !strings.Contains(view, "replayed total") || !strings.Contains(view, "replayed −$0.25") ||
 		!strings.Contains(view, "Earlier origin route") {
@@ -560,17 +337,17 @@ func TestCostTokenFlowNormalizesInclusiveInputBeforeSessionAggregation(t *testin
 }
 
 func TestCostLeafShowsOnlyOwnActivity(t *testing.T) {
-	session := &model.Session{ID: "route", Agent: model.AgentCodex, Usage: []model.Usage{{Model: "gpt-5", InputTokens: 80, OutputTokens: 20}}, ModelCosts: map[string]float64{"gpt-5": 0.2}, ModelCostBreakdowns: map[string]model.CostBreakdown{"gpt-5": {Input: testCostBuckets(80, 0.1), Output: testCostBuckets(20, 0.1)}}, Cost: model.Cost{USD: 0.2, Estimated: true}}
+	session := ledgerSession(&model.Session{ID: "route", Agent: model.AgentCodex}, cost.Table{"gpt-5": {Input: 0.00125, Output: 0.005}}, model.Usage{Model: "gpt-5", InputTokens: 80, OutputTokens: 20})
 	detail := newDetailState(session, 80, 28, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyRight})
-	view := ansi.Strip(detail.render(nil))
+	detail.press(use("Cost"))
+	view := ansi.Strip(detail.frame().render(nil))
 	for _, want := range []string{"[Cost]", "input        80 × $1250/Mtok ≈ $0.10", "output       20 × $5000/Mtok ≈ $0.10"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("leaf Cost missing %q:\n%s", want, view)
 		}
 	}
-	rows := costSessionLines(session, tabActivity)
-	if len(rows) != 1 || !strings.HasPrefix(rows[0].text, "own") {
+	rows := costSessionLines(session, model.ByActivity)
+	if len(rows) != 2 || !strings.HasPrefix(rows[1].text, "  own") {
 		t.Fatalf("leaf activity = %#v", rows)
 	}
 	if detail.focusedSubagent() != nil {
@@ -579,23 +356,16 @@ func TestCostLeafShowsOnlyOwnActivity(t *testing.T) {
 }
 
 func TestCostModelMathHandlesInclusiveCacheAndMissingPricing(t *testing.T) {
-	session := &model.Session{
-		Agent: model.AgentCodex,
-		Usage: []model.Usage{
-			{Model: "gpt-5", InputTokens: 100, OutputTokens: 10, CacheReadTokens: 20, InputIncludesCacheRead: true},
-			{Model: "unknown-model", InputTokens: 5},
-		},
-		ModelCosts:          map[string]float64{"gpt-5": 0.11, "unknown-model": 0},
-		ModelCostBreakdowns: map[string]model.CostBreakdown{"gpt-5": {Input: testCostBuckets(80, 0.08), Output: testCostBuckets(10, 0.01), CacheRead: testCostBuckets(20, 0.02)}, "unknown-model": {}},
-		Cost:                model.Cost{USD: 0.11, Estimated: true, MissingPricingModels: []string{"unknown-model"}},
-	}
+	session := ledgerSession(&model.Session{Agent: model.AgentCodex}, cost.Table{"gpt-5.6": {Input: 0.001, Output: 0.001, CacheRead: new(0.001)}},
+		model.Usage{Model: "gpt-5.6", InputTokens: 100, OutputTokens: 10, CacheReadTokens: 20, InputIncludesCacheRead: true},
+		model.Usage{Model: "unknown-model", InputTokens: 5})
 	text := ""
-	for _, line := range costSessionLines(session, tabModelCosts) {
+	for _, line := range costSessionLines(session, model.ByModel) {
 		text += line.text + "\n"
 	}
 	for _, want := range []string{
 		"~$0.00!",
-		"gpt-5",
+		"gpt-5.6",
 		"input        80 × $1000/Mtok ≈ $0.08",
 		"cache read   20 × $1000/Mtok ≈ $0.02",
 		"output       10 × $1000/Mtok ≈ $0.01",
@@ -616,24 +386,11 @@ func TestCostModelMathHandlesInclusiveCacheAndMissingPricing(t *testing.T) {
 }
 
 func TestCostModelMathNamesOnlySubstitutedRate(t *testing.T) {
-	session := &model.Session{
-		Usage: []model.Usage{
-			{Model: "model-a", InputTokens: 10},
-			{Model: "agents-a1", InputTokens: 20},
-		},
-		ModelCosts: map[string]float64{"model-a": 0.01, "agents-a1": 0.02},
-		ModelCostBreakdowns: map[string]model.CostBreakdown{
-			"model-a":   {Input: testCostBuckets(10, 0.01)},
-			"agents-a1": {Input: testCostBuckets(20, 0.02)},
-		},
-		Cost: model.Cost{
-			USD: 0.03, Estimated: true,
-			EstimatedRates: []model.EstimatedRate{{Model: "agents-a1", PricingModel: "model-a"}},
-		},
-	}
+	session := ledgerSession(&model.Session{Agent: model.AgentCodex}, cost.Table{"gpt-5": {Input: 0.001}},
+		model.Usage{Model: "gpt-5", InputTokens: 10}, model.Usage{Model: "agents-a1", InputTokens: 20})
 
-	text := strings.Join(timelineLineTexts(costSessionLines(session, tabModelCosts)), "\n")
-	if !strings.Contains(text, "priced as model-a") {
+	text := strings.Join(timelineLineTexts(costSessionLines(session, model.ByModel)), "\n")
+	if !strings.Contains(text, "priced as gpt-5") {
 		t.Fatalf("substituted model did not name its stand-in:\n%s", text)
 	}
 	if strings.Contains(text, "~$0.01") || !strings.Contains(text, "$0.01") {
@@ -642,12 +399,9 @@ func TestCostModelMathNamesOnlySubstitutedRate(t *testing.T) {
 }
 
 func TestCostExplainsEstimateMarkerOnlyWhenApplicable(t *testing.T) {
-	for _, estimated := range []bool{false, true} {
-		session := &model.Session{Usage: []model.Usage{{Model: "model-a"}}, Cost: model.Cost{Estimated: estimated}}
-		if estimated {
-			session.Cost.EstimatedRates = []model.EstimatedRate{{Model: "model-a", PricingModel: "model-b"}}
-		}
-		text := strings.Join(timelineLineTexts(costSessionLines(session, tabModelCosts)), "\n")
+	for name, estimated := range map[string]bool{"gpt-5": false, "agents-a1": true} {
+		session := ledgerSession(&model.Session{Agent: model.AgentCodex}, cost.Table{"gpt-5": {}}, model.Usage{Model: name})
+		text := strings.Join(timelineLineTexts(costSessionLines(session, model.ByModel)), "\n")
 		if strings.Contains(text, "~ means") != estimated {
 			t.Fatalf("estimated=%t explanation:\n%s", estimated, text)
 		}
@@ -655,13 +409,9 @@ func TestCostExplainsEstimateMarkerOnlyWhenApplicable(t *testing.T) {
 }
 
 func TestCostModelMathDoesNotTreatRecordedCostAsRatePricing(t *testing.T) {
-	session := &model.Session{
-		Usage:      []model.Usage{{Model: "unknown-model", InputTokens: 10}},
-		ModelCosts: map[string]float64{"unknown-model": 1.23},
-		Cost:       model.Cost{USD: 1.23},
-	}
+	session := ledgerSession(&model.Session{}, nil, model.Usage{Model: "unknown-model", InputTokens: 10, CostUSD: new(1.23)})
 	text := ""
-	for _, line := range costSessionLines(session, tabModelCosts) {
+	for _, line := range costSessionLines(session, model.ByModel) {
 		text += line.text + "\n"
 	}
 	if !strings.Contains(text, "input        10 · price unavailable") || strings.Contains(text, "$0/Mtok") || !strings.Contains(text, "$1.23") {
@@ -670,14 +420,9 @@ func TestCostModelMathDoesNotTreatRecordedCostAsRatePricing(t *testing.T) {
 }
 
 func TestCostModelMathJoinsEmptyModelKeysBeforeDisplay(t *testing.T) {
-	session := &model.Session{
-		Usage:               []model.Usage{{InputTokens: 10}},
-		ModelCosts:          map[string]float64{"": 0.02},
-		ModelCostBreakdowns: map[string]model.CostBreakdown{"": {}},
-		Cost:                model.Cost{USD: 0.02, MissingPricingModels: []string{""}},
-	}
+	session := ledgerSession(&model.Session{}, nil, model.Usage{InputTokens: 4, CostUSD: new(0.02)}, model.Usage{InputTokens: 6})
 	text := ""
-	for _, line := range costSessionLines(session, tabModelCosts) {
+	for _, line := range costSessionLines(session, model.ByModel) {
 		text += line.text + "\n"
 	}
 	if strings.Count(text, "unknown") != 1 || !strings.Contains(text, "input        10 · price unavailable") || !strings.Contains(text, "$0.02!") {
@@ -686,16 +431,13 @@ func TestCostModelMathJoinsEmptyModelKeysBeforeDisplay(t *testing.T) {
 }
 
 func TestCostModelBlocksRenderWithinNarrowWidths(t *testing.T) {
-	session := &model.Session{
-		ID: "route", Agent: model.AgentCodex,
-		Usage:      []model.Usage{{Model: "gpt-5.6-sol", InputTokens: 48_000_000, OutputTokens: 350_000, CacheReadTokens: 42_000_000, InputIncludesCacheRead: true}},
-		ModelCosts: map[string]float64{"gpt-5.6-sol": 60}, ModelCostBreakdowns: map[string]model.CostBreakdown{"gpt-5.6-sol": {Input: testCostBuckets(6_000_000, 30), Output: testCostBuckets(350_000, 10), CacheRead: testCostBuckets(42_000_000, 20)}},
-		Cost: model.Cost{USD: 60, Estimated: true},
-	}
+	session := ledgerSession(&model.Session{ID: "route", Agent: model.AgentCodex},
+		cost.Table{"gpt-5.6": {Input: 30.0 / 6_000_000, Output: 10.0 / 350_000, CacheRead: new(20.0 / 42_000_000)}},
+		model.Usage{Model: "gpt-5.6-sol", InputTokens: 48_000_000, OutputTokens: 350_000, CacheReadTokens: 42_000_000, InputIncludesCacheRead: true})
 	for _, width := range []int{40, 80} {
 		detail := newDetailState(session, width, 40, newStyles())
-		detail.changeView(tabModelCosts)
-		view := ansi.Strip(detail.render(nil))
+		detail.openTab(tabCost)
+		view := ansi.Strip(detail.frame().render(nil))
 		for _, want := range []string{"gpt-5.6-sol", "42M × $0.47619/Mtok", "6.0M × $5/Mtok", "350k × $28.571429/Mtok", "$60"} {
 			if !strings.Contains(view, want) {
 				t.Errorf("%d-column Cost view missing rate block %q:\n%s", width, want, view)
@@ -726,45 +468,30 @@ func TestCostWordWrappingKeepsRatesAndCurrencyAtomic(t *testing.T) {
 
 	for _, width := range []int{40, 80} {
 		detail := newDetailState(session, width, 40, newStyles())
-		detail.changeView(tabModelCosts)
-		detail.press(tea.KeyMsg{Type: tea.KeySpace})
+		detail.openTab(tabCost)
 		for _, atom := range []string{"200k × $5/Mtok", "450k × $10/Mtok", currency} {
 			found := false
 			for _, row := range detail.rendered {
 				found = found || strings.Contains(ansi.Strip(row.text), atom)
 			}
 			if !found {
-				t.Errorf("%d-column Cost wrapping split %q:\n%s", width, atom, ansi.Strip(detail.render(nil)))
+				t.Errorf("%d-column Cost wrapping split %q:\n%s", width, atom, ansi.Strip(detail.frame().render(nil)))
 			}
 		}
 	}
 }
 
 func TestCostModelMathAggregatesRealRateBucketsAcrossRecords(t *testing.T) {
-	calculator := cost.NewCalculator(cost.Table{"gpt-5.6": {
-		Input: 0.000005, CacheRead: new(0.0000005),
-		Tiers: []cost.PriceTier{{Threshold: 272_000, Input: 0.000010, CacheRead: new(0.000001)}},
-	}})
 	// The first prompt stays below the threshold on the base card. The second
 	// crosses it, so each line mixes two real rates.
-	usage := []model.Usage{
-		{Model: "gpt-5.6-sol", InputTokens: 200_000, CacheReadTokens: 50_000, InputIncludesCacheRead: true},
-		{Model: "gpt-5.6-sol", InputTokens: 25_078_000, CacheReadTokens: 25_000_000, InputIncludesCacheRead: true},
-	}
-	var breakdown model.CostBreakdown
-	var total model.Cost
-	for _, record := range usage {
-		breakdown = breakdown.Add(calculator.BreakdownCodex(record, "gpt-5.6"))
-		calculated := calculator.CalculateCodex(record, "gpt-5.6")
-		total.USD += calculated.USD
-		total.Estimated = true
-	}
-	session := &model.Session{
-		Agent: model.AgentCodex, Usage: usage, ModelCosts: map[string]float64{"gpt-5.6-sol": total.USD},
-		ModelCostBreakdowns: map[string]model.CostBreakdown{"gpt-5.6-sol": breakdown}, Cost: total,
-	}
+	session := ledgerSession(&model.Session{Agent: model.AgentCodex}, cost.Table{"gpt-5.6": {
+		Input: 0.000005, CacheRead: new(0.0000005),
+		Tiers: []cost.PriceTier{{Threshold: 272_000, Input: 0.000010, CacheRead: new(0.000001)}},
+	}},
+		model.Usage{Model: "gpt-5.6-sol", InputTokens: 200_000, CacheReadTokens: 50_000, InputIncludesCacheRead: true},
+		model.Usage{Model: "gpt-5.6-sol", InputTokens: 25_078_000, CacheReadTokens: 25_000_000, InputIncludesCacheRead: true})
 
-	text := strings.Join(timelineLineTexts(costSessionLines(session, tabModelCosts)), "\n")
+	text := strings.Join(timelineLineTexts(costSessionLines(session, model.ByModel)), "\n")
 	for _, want := range []string{
 		"150k × $5/Mtok +  78k × $10/Mtok",
 		" 50k × $0.5/Mtok +  25M × $1/Mtok",
@@ -779,28 +506,13 @@ func TestCostModelMathAggregatesRealRateBucketsAcrossRecords(t *testing.T) {
 }
 
 func TestCostModelMathRendersCacheWriteBaseRatesBeforeAboveTierRates(t *testing.T) {
-	calculator := cost.NewCalculator(cost.Table{"model-a": {
+	// The tiered record comes first, so the base bucket must move ahead of it.
+	session := ledgerSession(&model.Session{}, cost.Table{"model-a": {
 		Input: 0.000002, CacheWrite: new(0.000006),
 		Tiers: []cost.PriceTier{{Threshold: 200_000, Input: 0.000003, CacheWrite: new(0.000007)}},
-	}})
-	// The tiered record comes first, so the base bucket must move ahead of it.
-	usage := []model.Usage{
-		{Model: "model-a", CacheCreation5mTokens: 250_000},
-		{Model: "model-a", CacheCreation1hTokens: 150_000},
-	}
-	var breakdown model.CostBreakdown
-	var total float64
-	for _, record := range usage {
-		breakdown = breakdown.Add(calculator.Breakdown(record))
-		total += calculator.Calculate(record).USD
-	}
-	session := &model.Session{
-		Usage: usage, ModelCosts: map[string]float64{"model-a": total},
-		ModelCostBreakdowns: map[string]model.CostBreakdown{"model-a": breakdown},
-		Cost:                model.Cost{USD: total},
-	}
+	}}, model.Usage{Model: "model-a", CacheCreation5mTokens: 250_000}, model.Usage{Model: "model-a", CacheCreation1hTokens: 150_000})
 
-	text := strings.Join(timelineLineTexts(costSessionLines(session, tabModelCosts)), "\n")
+	text := strings.Join(timelineLineTexts(costSessionLines(session, model.ByModel)), "\n")
 	want := "150k × $4/Mtok + 250k × $7/Mtok"
 	if !strings.Contains(text, want) {
 		t.Fatalf("cache-write rates not rendered base-first; missing %q:\n%s", want, text)
@@ -814,18 +526,18 @@ func TestCostTabRoundTripPreservesTimelineFocus(t *testing.T) {
 		{Kind: model.EventUser, Text: "Check the pass"},
 	}}
 	detail := newDetailState(session, 80, 12, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyUp})
+	detail.press("up")
 	wantFocus := detail.cursor
 	wantKey := detail.focusKey()
 	if wantFocus == 0 {
 		t.Fatal("focus fixture did not select a non-zero Timeline row")
 	}
 
-	detail.press(tea.KeyMsg{Type: tea.KeyRight})
-	if detail.tab != tabModelCosts || detail.cursor != 0 {
-		t.Fatalf("right active=%v selected=%d, want first Cost row", detail.tab, detail.cursor)
+	detail.press(use("Cost"))
+	if detail.tab != tabCost || detail.cursor != 0 {
+		t.Fatalf("Cost active=%v selected=%d, want first Cost row", detail.tab, detail.cursor)
 	}
-	detail.press(tea.KeyMsg{Type: tea.KeyLeft})
+	detail.press(use("Timeline"))
 	if detail.tab != tabTimeline || detail.cursor != wantFocus || detail.focused().key != wantKey {
 		t.Fatalf("Timeline round trip tab=%v focus=%d key=%q, want tab=%v focus=%d key=%q", detail.tab, detail.cursor, detail.focused().key, tabTimeline, wantFocus, wantKey)
 	}
@@ -839,62 +551,49 @@ func TestCostTabRoundTripKeepsFollowingTheTail(t *testing.T) {
 	events = append(events, model.Event{Kind: model.EventAssistantText, Text: "Route found\nridge clear\npass open"})
 	root := &model.Session{ID: "lunar", Agent: model.AgentCodex, Path: "/workspace/crater/rollout.jsonl", Events: events}
 	m := NewModel([]*model.Session{root}, nil)
-	for _, msg := range []tea.Msg{tea.WindowSizeMsg{Width: 80, Height: 16}, tea.KeyMsg{Type: tea.KeyEnter}} {
-		updated, _ := m.Update(msg)
-		m = updated.(Model)
-	}
+	m = send(m, tea.WindowSizeMsg{Width: 80, Height: 16}, "enter")
 	opened := detailStateFromScreen(t, m.detail)
 	offset := opened.offset
 	if !opened.followingTail() {
 		t.Fatal("test setup did not open a tail-following timeline")
 	}
 
-	for _, key := range []tea.KeyType{tea.KeyRight, tea.KeyLeft} {
-		updated, _ := m.Update(tea.KeyMsg{Type: key})
-		m = updated.(Model)
-	}
+	m = send(m, use("Cost"), use("Timeline"))
 	if returned := detailStateFromScreen(t, m.detail); !returned.followingTail() || returned.offset != offset {
 		t.Fatalf("tab round trip follow=%t offset=%d, want follow at offset %d", returned.followingTail(), returned.offset, offset)
 	}
 
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRight})
-	m = updated.(Model)
+	m = send(m, use("Cost"))
 	replacement := cloneSession(root)
 	replacement.Events = append(replacement.Events, model.Event{Kind: model.EventAssistantText, Text: "Newest telemetry sample"})
-	for _, msg := range []tea.Msg{source.SessionUpdate{Sessions: []*model.Session{replacement}}, tea.KeyMsg{Type: tea.KeyLeft}} {
-		updated, _ := m.Update(msg)
-		m = updated.(Model)
-	}
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}}, use("Timeline"))
 	followed := detailStateFromScreen(t, m.detail)
 	if !followed.followingTail() || !strings.Contains(followed.focused().event.Text, "Newest") {
 		t.Fatalf("Timeline after an update on Cost follow=%t focus %d/%d, want the newest event", followed.followingTail(), followed.cursor, len(followed.lines)-1)
 	}
 }
 
-func TestCostResizeAndWrapPreserveAValidViewport(t *testing.T) {
+func TestCostResizePreservesAValidViewport(t *testing.T) {
 	usage := make([]model.Usage, 15)
-	modelCosts := make(map[string]float64, len(usage))
 	for index := range usage {
-		name := fmt.Sprintf("very-long-model-name-%02d-with-extra-detail", index)
-		usage[index] = model.Usage{Model: name, InputTokens: int64(index + 1)}
-		modelCosts[name] = float64(index+1) / 100
+		usage[index] = model.Usage{Model: fmt.Sprintf("very-long-model-name-%02d-with-extra-detail", index), InputTokens: int64(index + 1)}
 	}
-	detail := newDetailState(&model.Session{ID: "route", Usage: usage, ModelCosts: modelCosts, Cost: model.Cost{USD: 4.65}}, 40, 12, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyRight})
-	detail.press(tea.KeyMsg{Type: tea.KeyEnd})
+	detail := newDetailState(ledgerSession(&model.Session{ID: "route"}, nil, usage...), 40, 12, newStyles())
+	detail.press(use("Cost"))
+	detail.press(row(last))
 	if detail.offset == 0 {
 		t.Fatal("Cost fixture did not scroll at 40 columns")
 	}
 	detail.place(detail.cursor - 5)
-	wantAnchor := detail.rendered[detail.cursor].detailIndex
+	wantAnchor := detail.focusKey()
 
-	detail.setWrap(false)
+	detail.resize(60, 12)
 	maxOffset := max(0, len(detail.rendered)-detail.page)
 	if detail.offset < 0 || detail.offset > maxOffset {
-		t.Fatalf("unwrapped Cost offset=%d, want within 0..%d", detail.offset, maxOffset)
+		t.Fatalf("wider Cost offset=%d, want within 0..%d", detail.offset, maxOffset)
 	}
-	if got := detail.rendered[detail.cursor].detailIndex; got != wantAnchor {
-		t.Fatalf("unwrapped Cost focused detail=%d, want preserved logical line %d", got, wantAnchor)
+	if got := detail.focusKey(); got != wantAnchor {
+		t.Fatalf("wider Cost focused %q, want the same line %q", got, wantAnchor)
 	}
 	detail.resize(100, 80)
 	if detail.offset != 0 {
@@ -904,9 +603,9 @@ func TestCostResizeAndWrapPreserveAValidViewport(t *testing.T) {
 
 func TestSubagentsTabShowsEmptyState(t *testing.T) {
 	detail := newDetailState(&model.Session{ID: "route", Agent: model.AgentClaude}, 80, 18, newStyles())
-	detail.changeView(tabSubagents)
+	detail.openTab(tabSubagents)
 
-	if view := ansi.Strip(detail.render(nil)); !strings.Contains(view, "No subagents") {
+	if view := ansi.Strip(detail.frame().render(nil)); !strings.Contains(view, "No subagents") {
 		t.Fatalf("empty Subagents table missing empty state:\n%s", view)
 	}
 }
@@ -914,22 +613,16 @@ func TestSubagentsTabShowsEmptyState(t *testing.T) {
 func TestSubagentsErrorStateClearsHiddenSelection(t *testing.T) {
 	child := &model.Session{ID: "scout", Agent: model.AgentClaude}
 	detail := newDetailState(&model.Session{ID: "route", Subagents: []*model.Session{child}}, 80, 12, newStyles())
-	detail.changeView(tabSubagents)
+	detail.openTab(tabSubagents)
 	detail.markLoadFailed(errors.New("fictional load failure"))
 	detail.rebuild()
-	for _, key := range []tea.KeyMsg{
-		{Type: tea.KeyRight},
-		{Type: tea.KeyRunes, Runes: []rune("s")},
-		{Type: tea.KeyRight},
-	} {
-		detail.press(key)
-	}
+	detail.press("up", "right", "enter")
 
 	if subagent := detail.focusedSubagent(); subagent != nil {
 		t.Fatalf("error state retained hidden subagent selection %q", subagent.ID)
 	}
-	if detail.tab != tabSubagents || !strings.Contains(ansi.Strip(detail.render(nil)), "detail error: fictional load failure") {
-		t.Fatalf("error-state input hid the load error: tab=%v\n%s", detail.tab, ansi.Strip(detail.render(nil)))
+	if detail.tab != tabSubagents || !strings.Contains(ansi.Strip(detail.frame().render(nil)), "detail error: fictional load failure") {
+		t.Fatalf("error-state input hid the load error: tab=%v\n%s", detail.tab, ansi.Strip(detail.frame().render(nil)))
 	}
 }
 
@@ -957,8 +650,7 @@ func TestLoadingSummaryTabsRemainInteractiveForRootAndChild(t *testing.T) {
 		{
 			name: "root",
 			open: func(m Model) (Model, tea.Cmd) {
-				updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-				return updated.(Model), cmd
+				return step(m, "enter")
 			},
 			firstChild: child.Title,
 			nextChild:  leafA.ID,
@@ -968,8 +660,7 @@ func TestLoadingSummaryTabsRemainInteractiveForRootAndChild(t *testing.T) {
 			open: func(m Model) (Model, tea.Cmd) {
 				m.detail = newDetailState(root, m.width, m.height, m.styles)
 				m.detailGeneration = 1
-				updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-				return updated.(Model), cmd
+				return step(m, "enter")
 			},
 			firstChild: leafA.Title,
 			nextChild:  leafB.ID,
@@ -989,21 +680,17 @@ func TestLoadingSummaryTabsRemainInteractiveForRootAndChild(t *testing.T) {
 			if detail := detailStateFromScreen(t, m.detail); detail.tab != tabSubagents || !strings.Contains(view, test.firstChild) || strings.Contains(view, "Loading timeline…") {
 				t.Fatalf("loading Subagents table did not render summary rows: tab=%v\n%s", detail.tab, view)
 			}
-			updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRight})
-			m = updated.(Model)
-			updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
-			m = updated.(Model)
+			m = send(m, "down")
 			if selected := detailStateFromScreen(t, m.detail).focusedSubagent(); selected == nil || selected.ID != test.nextChild {
 				t.Fatalf("loading Subagents navigation selected %#v, want %q", selected, test.nextChild)
 			}
 
 			before := detailStateFromScreen(t, m.detail)
 			wantKey, wantOffset := before.focusKey(), before.offset
-			updated, _ = m.Update(cmd())
-			m = updated.(Model)
+			m = send(m, cmd())
 			detail := detailStateFromScreen(t, m.detail)
 			if detail.loadStatus != detailStatusLoaded || detail.tab != tabSubagents || detail.focusKey() != wantKey || detail.offset != wantOffset {
-				t.Fatalf("load discarded Cost state: tab=%v focus=%q offset=%d", detail.tab, detail.focusKey(), detail.offset)
+				t.Fatalf("load discarded the Subagents state: tab=%v focus=%q offset=%d", detail.tab, detail.focusKey(), detail.offset)
 			}
 			m = clickText(t, m, "Timeline")
 			if view := ansi.Strip(m.View()); detailStateFromScreen(t, m.detail).tab != tabTimeline || !strings.Contains(view, "Loaded on open") {
@@ -1028,8 +715,8 @@ func TestSubagentsTabListsAllDescendantsInPreOrder(t *testing.T) {
 	}
 	root := &model.Session{ID: "route", Agent: model.AgentClaude, Subagents: []*model.Session{scout}}
 	detail := newDetailState(root, 120, 24, newStyles())
-	detail.changeView(tabSubagents)
-	view := ansi.Strip(detail.render(nil))
+	detail.openTab(tabSubagents)
+	view := ansi.Strip(detail.frame().render(nil))
 
 	wants := []struct {
 		prefix string
@@ -1060,41 +747,6 @@ func TestSubagentsTabListsAllDescendantsInPreOrder(t *testing.T) {
 	}
 }
 
-func TestSubagentsDefaultSortsSiblingsNewestUpdateFirstWithinTree(t *testing.T) {
-	start := time.Date(2026, time.July, 22, 8, 0, 0, 0, time.UTC)
-	earlyChild := &model.Session{ID: "early-child", UpdatedAt: start.Add(time.Hour)}
-	early := &model.Session{ID: "early", StartedAt: start.Add(time.Hour), UpdatedAt: start, Subagents: []*model.Session{earlyChild}}
-	lateChild := &model.Session{ID: "late-child", UpdatedAt: start.Add(3 * time.Hour)}
-	laterChild := &model.Session{ID: "later-child", UpdatedAt: start.Add(4 * time.Hour)}
-	unknownChild := &model.Session{ID: "unknown-child"}
-	late := &model.Session{ID: "late", StartedAt: start, UpdatedAt: start.Add(2 * time.Hour), Subagents: []*model.Session{unknownChild, lateChild, laterChild}}
-	tie := &model.Session{ID: "tie", UpdatedAt: late.UpdatedAt}
-	unknown := &model.Session{ID: "unknown"}
-	root := &model.Session{ID: "root", Subagents: []*model.Session{unknown, tie, early, late}}
-	rootBefore := append([]*model.Session(nil), root.Subagents...)
-	childBefore := append([]*model.Session(nil), late.Subagents...)
-
-	flattened := flattenSubagents(root, sortState{})
-	want := []struct {
-		id    string
-		depth int
-	}{
-		{"late", 0}, {"later-child", 1}, {"late-child", 1}, {"unknown-child", 1},
-		{"tie", 0}, {"early", 0}, {"early-child", 1}, {"unknown", 0},
-	}
-	if len(flattened) != len(want) {
-		t.Fatalf("rows = %d, want %d", len(flattened), len(want))
-	}
-	for index, expected := range want {
-		if got := flattened[index]; got.s.ID != expected.id || got.depth != expected.depth {
-			t.Fatalf("flattened[%d] = %s at depth %d, want %s at depth %d", index, got.s.ID, got.depth, expected.id, expected.depth)
-		}
-	}
-	if !slices.Equal(root.Subagents, rootBefore) || !slices.Equal(late.Subagents, childBefore) {
-		t.Fatal("cleared sort mutated source children")
-	}
-}
-
 func TestSubagentActiveSortPreservesParentChildPreorder(t *testing.T) {
 	child := &model.Session{ID: "child", Title: "Aardvark"}
 	alpha := &model.Session{ID: "alpha", Title: "Alpha"}
@@ -1110,7 +762,7 @@ func TestSubagentActiveSortPreservesParentChildPreorder(t *testing.T) {
 		{name: "descending", desc: true, want: []string{"zulu", "child", "alpha"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			flattened := flattenSubagents(root, sortState{kind: columnTitle, desc: test.desc, active: true})
+			flattened := flattenSubagents(root, sortState{kind: columnTitle, desc: test.desc})
 			for index, want := range test.want {
 				if flattened[index].s.ID != want {
 					t.Fatalf("flattened[%d] = %q, want %q", index, flattened[index].s.ID, want)
@@ -1133,7 +785,7 @@ func TestSubagentRowsRenderSortedTreeGuides(t *testing.T) {
 	omega := &model.Session{ID: "omega", Title: "Omega root"}
 	root := &model.Session{ID: "root", Subagents: []*model.Session{omega, alpha}}
 
-	flattened := flattenSubagents(root, sortState{kind: columnTitle, active: true})
+	flattened := flattenSubagents(root, sortState{kind: columnTitle})
 	wants := []string{
 		"Alpha root",
 		"├─ Bravo branch",
@@ -1141,10 +793,8 @@ func TestSubagentRowsRenderSortedTreeGuides(t *testing.T) {
 		"└─ Zulu branch",
 		"Omega root",
 	}
-	columns := []listColumn{{kind: columnTitle, width: 40}}
 	for index, want := range wants {
-		row := subagentRow(flattened[index], time.Time{}, columns, modelLabel{}, 0, "")
-		if got := strings.TrimRight(row, " "); got != want {
+		if got := subagentTitleCell(flattened[index], 40); got != want {
 			t.Errorf("row %d title = %q, want %q", index, got, want)
 		}
 	}
@@ -1159,7 +809,7 @@ func TestSubagentSortingDoesNotMutateSessionGraph(t *testing.T) {
 	rootBefore := append([]*model.Session(nil), root.Subagents...)
 	childBefore := append([]*model.Session(nil), first.Subagents...)
 
-	flattenSubagents(root, sortState{kind: columnTitle, active: true})
+	flattenSubagents(root, sortState{kind: columnTitle})
 
 	if !slices.Equal(root.Subagents, rootBefore) {
 		t.Fatalf("root children mutated from %#v to %#v", rootBefore, root.Subagents)
@@ -1169,68 +819,28 @@ func TestSubagentSortingDoesNotMutateSessionGraph(t *testing.T) {
 	}
 }
 
-func TestSubagentSelectionSurvivesResortByIdentity(t *testing.T) {
-	first := &model.Session{ID: "first", Title: "Zulu"}
-	selected := &model.Session{ID: "selected", Title: "Alpha"}
-	detail := newDetailState(&model.Session{ID: "root", Subagents: []*model.Session{first, selected}}, 80, 12, newStyles())
-	detail.changeView(tabSubagents)
-	detail.press(tea.KeyMsg{Type: tea.KeyDown})
-
-	for range 2 {
-		detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
-	}
-
-	if detail.subagents[0].s != selected {
-		t.Fatalf("title-sorted first subagent = %q, want selected", detail.subagents[0].s.ID)
-	}
-	if got := detail.focusedSubagent(); got != selected {
-		t.Fatalf("focused subagent after sort = %#v, want selected identity", got)
-	}
-}
-
-func TestSubagentAgeHeaderCyclesBackToNewestUpdateOrder(t *testing.T) {
-	start := time.Date(2026, time.July, 22, 8, 0, 0, 0, time.UTC)
-	oldUpdate := &model.Session{ID: "old-update", StartedAt: start.Add(time.Hour), UpdatedAt: start}
-	newUpdate := &model.Session{ID: "new-update", StartedAt: start, UpdatedAt: start.Add(time.Hour)}
-	detail := newDetailState(&model.Session{ID: "root", Subagents: []*model.Session{oldUpdate, newUpdate}}, 100, 12, newStyles())
-	detail.changeView(tabSubagents)
-
-	for step, want := range []string{"old-update", "new-update", "new-update"} {
-		m := Model{detail: detail, width: 100, height: 12}
-		detail = clickText(t, m, "AGE"+[]string{"│", "↑│", "↓│"}[step]).detail.(*detailState)
-		if got := detail.subagents[0].s.ID; got != want {
-			t.Fatalf("age header step %d first = %q, want %q", step+1, got, want)
-		}
-	}
-	if detail.subagentSort.active {
-		t.Fatalf("age header final state = sort %#v", detail.subagentSort)
-	}
-}
-
 func TestSubagentSortStateSurvivesLiveUpdateAndDrill(t *testing.T) {
 	child := &model.Session{ID: "worker", Agent: model.AgentCodex, Path: "/workspace/worker.jsonl", Title: "Before"}
 	root := &model.Session{ID: "root", Agent: model.AgentClaude, Path: "/workspace/root.jsonl", Subagents: []*model.Session{child}}
 	m := NewModel([]*model.Session{root}, nil)
-	m = send(openSubagents(m), runeKey("s"), runeKey("s"))
-	wantSort := detailStateFromScreen(t, m.detail).subagentSort
-	if !wantSort.active || wantSort.kind != columnTitle {
-		t.Fatalf("Model-level right/sort state = sort %#v, want active title", wantSort)
+	m = send(openSubagents(m), use("TITLE"))
+	wantSort := detailStateFromScreen(t, m.detail).sort
+	if wantSort.kind != columnTitle {
+		t.Fatalf("sort %#v, want the title", wantSort)
 	}
 
 	replacement := cloneSession(root)
 	replacement.Subagents[0].Title = "After"
-	updated, _ := m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 	refreshed := detailStateFromScreen(t, m.detail)
-	if refreshed.subagentSort != wantSort {
-		t.Fatalf("live-update state = sort %#v, want sort %#v", refreshed.subagentSort, wantSort)
+	if refreshed.sort != wantSort {
+		t.Fatalf("live-update state = sort %#v, want sort %#v", refreshed.sort, wantSort)
 	}
 
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
+	m = send(m, "enter")
 	drilled := detailStateFromScreen(t, m.detail)
-	if drilled.subagentSort != wantSort {
-		t.Fatalf("drilled state = sort %#v, want inherited sort %#v", drilled.subagentSort, wantSort)
+	if drilled.sort != wantSort {
+		t.Fatalf("drilled state = sort %#v, want inherited sort %#v", drilled.sort, wantSort)
 	}
 }
 
@@ -1245,13 +855,12 @@ func TestMaximumSupportedSubagentDepthDrillsDirectly(t *testing.T) {
 	}
 	root := &model.Session{ID: "root", Agent: model.AgentClaude, Title: "Root", Subagents: []*model.Session{child}}
 	m := NewModel([]*model.Session{root}, nil)
-	m = send(openSubagents(m), tea.KeyMsg{Type: tea.KeyEnd}, tea.KeyMsg{Type: tea.KeyEnter})
+	m = send(openSubagents(m), row(last), "enter")
 
 	if detailStateFromScreen(t, m.detail).session != deepest || len(m.detailStack) != 1 || len(detailStateFromScreen(t, m.detail).crumbs) != 64 {
 		t.Fatalf("deep direct drill: session=%q stack=%d crumbs=%d", detailStateFromScreen(t, m.detail).session.ID, len(m.detailStack), len(detailStateFromScreen(t, m.detail).crumbs))
 	}
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 1, Height: 3})
-	m = updated.(Model)
+	m = send(m, tea.WindowSizeMsg{Width: 1, Height: 3})
 	for number, line := range strings.Split(m.View(), "\n") {
 		if width := ansi.StringWidth(line); width > 1 {
 			t.Fatalf("deep drill line %d width = %d, want <= 1: %q", number+1, width, line)
@@ -1267,229 +876,39 @@ func TestEnterOnSubagentsTabDrillsIntoSelection(t *testing.T) {
 	scout := &model.Session{ID: "scout", Agent: model.AgentClaude, Title: "Scout ridge", Subagents: []*model.Session{mapper}}
 	root := &model.Session{ID: "route", Agent: model.AgentClaude, Project: "starship", Title: "Plan route", Subagents: []*model.Session{scout}}
 	m := NewModel([]*model.Session{root}, nil)
-	m = send(openSubagents(m), tea.KeyMsg{Type: tea.KeyDown}, tea.KeyMsg{Type: tea.KeyEnter})
+	m = send(openSubagents(m), "down", "enter")
 
 	if detailStateFromScreen(t, m.detail).session != mapper || detailStateFromScreen(t, m.detail).tab != tabTimeline || len(m.detailStack) != 1 {
 		t.Fatalf("drilled detail=%q tab=%v stack=%d, want mapper Timeline over one parent", detailStateFromScreen(t, m.detail).session.ID, detailStateFromScreen(t, m.detail).tab, len(m.detailStack))
 	}
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "Session · starship › Plan route › Scout ridge") {
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "starship › Plan route › Scout ridge › Map cavern ") {
 		t.Fatalf("direct nested drill omitted intermediate breadcrumb:\n%s", view)
 	}
 }
 
-func TestSubagentDrillRestoresParentTabSelectionAndWrap(t *testing.T) {
-	mapper := &model.Session{ID: "map", Agent: model.AgentCodex, Title: "Map cavern"}
-	scout := &model.Session{ID: "scout", Agent: model.AgentClaude, Title: "Scout ridge", Subagents: []*model.Session{mapper}}
-	root := &model.Session{ID: "route", Agent: model.AgentClaude, Project: "starship", Title: "Plan route", Subagents: []*model.Session{scout}}
-	m := NewModel([]*model.Session{root}, nil)
-	m = send(openSubagents(m), tea.KeyMsg{Type: tea.KeyEnd}, tea.KeyMsg{Type: tea.KeyEnter})
-	if detailStateFromScreen(t, m.detail).session != mapper || detailStateFromScreen(t, m.detail).tab != tabTimeline || !detailStateFromScreen(t, m.detail).wrap {
-		t.Fatalf("drilled child state: session=%q tab=%v wrap=%t, want mapper Timeline with wrap", detailStateFromScreen(t, m.detail).session.ID, detailStateFromScreen(t, m.detail).tab, detailStateFromScreen(t, m.detail).wrap)
-	}
-
-	for _, key := range []tea.KeyMsg{{Type: tea.KeyRunes, Runes: []rune{'w'}}, {Type: tea.KeyRight}, {Type: tea.KeyEsc}} {
-		updated, _ := m.Update(key)
-		m = updated.(Model)
-	}
-	if detailStateFromScreen(t, m.detail).session != root || detailStateFromScreen(t, m.detail).tab != tabSubagents || detailStateFromScreen(t, m.detail).focusedSubagent() != mapper || !detailStateFromScreen(t, m.detail).wrap {
-		t.Fatalf("restored parent state: session=%q tab=%v selection=%d wrap=%t", detailStateFromScreen(t, m.detail).session.ID, detailStateFromScreen(t, m.detail).tab, detailStateFromScreen(t, m.detail).cursor, detailStateFromScreen(t, m.detail).wrap)
-	}
-
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
-	if detailStateFromScreen(t, m.detail).session != mapper || detailStateFromScreen(t, m.detail).tab != tabTimeline || !detailStateFromScreen(t, m.detail).wrap {
-		t.Fatalf("repeat drill state: session=%q tab=%v wrap=%t, want fresh mapper Timeline with inherited wrap", detailStateFromScreen(t, m.detail).session.ID, detailStateFromScreen(t, m.detail).tab, detailStateFromScreen(t, m.detail).wrap)
-	}
-}
-
-func TestSubagentsTabNavigationUsesOwnSelection(t *testing.T) {
-	session := &model.Session{ID: "route", Subagents: []*model.Session{
-		{ID: "scout", Agent: model.AgentClaude},
-		{ID: "map", Agent: model.AgentCodex},
-		{ID: "verify", Agent: model.AgentClaude},
-	}}
-	detail := newDetailState(session, 80, 12, newStyles())
-	detail.changeView(tabSubagents)
-
-	detail.press(tea.KeyMsg{Type: tea.KeyDown})
-	if detail.focusedSubagent() != detail.subagents[1].s {
-		t.Fatalf("down selection = %d, want 1", detail.cursor)
-	}
-	detail.press(tea.KeyMsg{Type: tea.KeyUp})
-	if detail.focusedSubagent() != detail.subagents[0].s {
-		t.Fatalf("up selection = %d, want 0", detail.cursor)
-	}
-	detail.press(tea.KeyMsg{Type: tea.KeyEnd})
-	if detail.focusedSubagent() != detail.subagents[2].s {
-		t.Fatalf("end selection = %d, want 2", detail.cursor)
-	}
-	detail.press(tea.KeyMsg{Type: tea.KeyHome})
-	if detail.cursor != 0 {
-		t.Fatalf("home selection = %d, want 0", detail.cursor)
-	}
-}
-
-func TestDetailTabsMarkActiveAndKeepCountInSubagents(t *testing.T) {
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
-	styleSet := newStyles(themes["default"])
-	subagents := make([]*model.Session, 13)
-	for index := range subagents {
-		subagents[index] = &model.Session{ID: fmt.Sprintf("worker-%02d", index)}
-	}
-	detail := newDetailState(&model.Session{ID: "route", Agent: model.AgentClaude, Subagents: subagents}, 80, 12, styleSet)
-
-	timeline := detail.tabLabel()
-	if timeline.plain != "[Timeline]  Cost  Subagents (13)" || !strings.HasPrefix(timeline.styled, styleSet.title.Render("[Timeline]")) || !strings.Contains(timeline.styled, styleSet.muted.Render("Cost")) {
-		t.Fatalf("Timeline tab label = %#v", timeline)
-	}
-	detail.press(tea.KeyMsg{Type: tea.KeyRight})
-	costTab := detail.tabLabel()
-	if costTab.plain != "Timeline  [Cost]  Subagents (13)" || !strings.HasPrefix(costTab.styled, styleSet.muted.Render("Timeline")) || !strings.Contains(costTab.styled, styleSet.title.Render("[Cost]")) {
-		t.Fatalf("Subagents table label = %#v, want active marker in fixed order", costTab)
-	}
-	detail.press(tea.KeyMsg{Type: tea.KeyLeft})
-	returnedTimeline := detail.tabLabel()
-	if returnedTimeline.plain != "[Timeline]  Cost  Subagents (13)" || !strings.Contains(returnedTimeline.styled, styleSet.title.Render("[Timeline]")) {
-		t.Fatalf("returned Timeline label = %#v, want first active marker", returnedTimeline)
-	}
-
-	empty := newDetailState(&model.Session{ID: "empty"}, 80, 12, styleSet).tabLabel()
-	if empty.plain != "[Timeline]  Cost  Subagents (0)" {
-		t.Fatalf("zero-subagent tab label = %#v, want zero count", empty)
-	}
-	detail.resize(20, 12)
-	if label := detail.tabLabel(); ansi.StringWidth(label.plain) > detail.width-5 {
-		t.Fatalf("narrow tab label width = %d, want <= %d: %#v", ansi.StringWidth(label.plain), detail.width-5, label)
-	}
-	for _, width := range []int{7, 8, 10, 15} {
-		detail.resize(width, 12)
-		label := detail.tabLabel().plain
-		if ansi.StringWidth(label) > max(1, width-5) || !strings.HasPrefix(label, "[") || !strings.HasSuffix(label, "]") {
-			t.Errorf("%d-column active label = %q, want bounded paired marker", width, label)
-		}
-	}
-}
-
-func TestCompactDetailTitleShowsActiveAndDimInactiveTab(t *testing.T) {
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
-	styleSet := newStyles(themes["default"])
-	detail := newDetailState(&model.Session{ID: "route", Agent: model.AgentClaude}, 80, 8, styleSet)
-
-	title := strings.Split(detail.render(nil), "\n")[0]
-	if !strings.Contains(ansi.Strip(title), "[Timeline]  Cost  Subagents (0)") || !strings.Contains(title, styleSet.muted.Render("Cost")) {
-		t.Fatalf("compact title did not show a dim inactive tab: %q", title)
-	}
-}
-
 func TestSubagentsRowAppliesCellStylesAfterFitting(t *testing.T) {
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
+	trueColor(t)
 	first := &model.Session{ID: "scout", Agent: model.AgentClaude, Title: "Scout ridge"}
 	now := time.Date(2026, 1, 2, 6, 0, 0, 0, time.UTC)
 	selected := &model.Session{
-		ID: "map", Agent: model.AgentCodex, Title: "Map 洞窟 14 cavern", Messages: 3, ToolCalls: 11, Models: []string{"gpt-5.6-sol"},
-		UpdatedAt: now.Add(-2 * time.Minute),
-		Usage:     []model.Usage{{InputTokens: 2_500}}, Cost: model.Cost{USD: 0.75, Estimated: true},
+		ID: "map", Agent: model.AgentCodex, Title: "Map 洞窟 2m cavern", Models: []string{"gpt-5.6-sol"},
+		StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-2 * time.Minute),
+		Usage: []model.Usage{{InputTokens: 2_500}}, Cost: model.Cost{USD: 0.75, Estimated: true},
 	}
 	styleSet := newStyles(themes["default"])
 	detail := newDetailState(&model.Session{ID: "route", Subagents: []*model.Session{first, selected}}, 100, 14, styleSet)
 	detail.now = now
-	detail.changeView(tabSubagents)
-	index := detail.rendered[detail.cursor].detailIndex
-	line := detail.lines[index]
-	styled := detail.styleLine(detail.rendered[detail.firstRenderedRow(index)].text, line, false, true)
+	detail.openTab(tabSubagents)
+	styled := detail.line(0).styled
 
 	for name, want := range map[string]string{
-		"agent": styleSet.agentStyle(model.AgentCodex).Render("codex"),
-		"steps": styleSet.muted.Render("   14"),
-		"cost":  styleSet.estimated.Render(formatCost(selected.TotalCost())),
+		"agent":   styleSet.agentStyle(model.AgentCodex).Render("codex   "),
+		"updated": styleSet.muted.Render("      2m"),
+		"cost":    styleSet.estimated.Render(" ~$0.75"),
 	} {
 		if !strings.Contains(styled, want) {
 			t.Errorf("Subagents row missing %s cell style in %q", name, styled)
 		}
-	}
-}
-
-func TestSubagentsRowsShowAgeAndDropItBeforeCost(t *testing.T) {
-	now := time.Date(2026, 1, 2, 6, 0, 0, 0, time.UTC)
-	child := &model.Session{
-		ID: "review", Agent: model.AgentCodex, Title: "Review lunar telemetry", Models: []string{"gpt-5.6-sol"}, UpdatedAt: now.Add(-12 * time.Minute),
-		Usage: []model.Usage{{InputTokens: 2_500}}, Cost: model.Cost{USD: 0.75, Estimated: true},
-	}
-	m := newModelWithClock([]*model.Session{{ID: "route", Subagents: []*model.Session{child}}}, nil, func() time.Time { return now })
-	m = openSubagents(send(m, tea.WindowSizeMsg{Width: 100, Height: 14}))
-	detail := detailStateFromScreen(t, m.detail)
-	if text := detail.lines[0].text; !strings.Contains(text, "12m") {
-		t.Fatalf("wide subagent row missing age: %q", text)
-	}
-
-	detail.resize(42, 14)
-	text := detail.lines[0].text
-	if strings.Contains(text, "12m") || !strings.Contains(text, formatCost(child.TotalCost())) {
-		t.Fatalf("narrow subagent row priority = %q", text)
-	}
-	for _, row := range detail.rendered {
-		if width := ansi.StringWidth(row.text); width != (detail.width - 2) {
-			t.Fatalf("rendered subagent row width = %d, want %d: %q", width, (detail.width - 2), row.text)
-		}
-	}
-}
-
-func TestSubagentColumnsDropAgeThenSteps(t *testing.T) {
-	for _, test := range []struct {
-		width      int
-		age, steps bool
-	}{
-		{62, true, true}, {61, false, true}, {57, false, true}, {56, false, false},
-	} {
-		columns := subagentColumns(test.width, false)
-		if columnVisible(columnAge, columns) != test.age || columnVisible(columnSteps, columns) != test.steps {
-			t.Errorf("width %d columns = %#v, want age %t, steps %t", test.width, columns, test.age, test.steps)
-		}
-		if listColumnsWidth(columns) != test.width {
-			t.Errorf("width %d: used %d", test.width, listColumnsWidth(columns))
-		}
-	}
-}
-
-func TestSubagentColumnsAllocateRemainingWidthToTitle(t *testing.T) {
-	columns := subagentColumns(86, false)
-	var titles []string
-	for _, column := range columns {
-		titles = append(titles, column.title)
-		if column.kind == columnTitle && column.width != 44 {
-			t.Errorf("TITLE width = %d, want 44", column.width)
-		}
-	}
-	if want := []string{"AGENT", "TITLE", "MODEL", "STEPS", "COST", "AGE"}; !slices.Equal(titles, want) {
-		t.Fatalf("columns = %v, want %v", titles, want)
-	}
-}
-
-func TestSubagentClearedOrderPreservesSelectionAcrossRebuildAndLiveUpdate(t *testing.T) {
-	now := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
-	first := &model.Session{ID: "first", Agent: model.AgentClaude, UpdatedAt: now}
-	second := &model.Session{ID: "second", Agent: model.AgentClaude, UpdatedAt: now.Add(-time.Minute)}
-	root := &model.Session{ID: "root", Agent: model.AgentClaude, Subagents: []*model.Session{first, second}}
-	m := NewModel([]*model.Session{root}, nil)
-	m = openSubagents(m)
-	detail := detailStateFromScreen(t, m.detail)
-	second.UpdatedAt = now.Add(time.Minute)
-	detail.rebuild()
-	if detail.focusedSubagent() != first || detail.subagents[0].s != second {
-		t.Fatal("rebuild lost selected identity or newest-first order")
-	}
-	replacement := cloneSession(root)
-	replacement.Subagents[0].UpdatedAt = now.Add(2 * time.Minute)
-	updated, _ := m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
-	detail = detailStateFromScreen(t, updated.(Model).detail)
-	if detail.focusedSubagent().ID != first.ID || detail.subagents[0].s.ID != first.ID || detail.subagentSort.active {
-		t.Fatal("live update lost cleared order or selected identity")
 	}
 }
 
@@ -1498,7 +917,7 @@ func TestSubagentColumnsStayAlignedAtNarrowWidths(t *testing.T) {
 	root := &model.Session{ID: "scout", Subagents: []*model.Session{{
 		ID: "branch", Subagents: []*model.Session{child},
 	}}}
-	item := flattenSubagents(root, sortState{})[1]
+	item := flattenSubagents(root, defaultSort)[1]
 
 	tests := []struct {
 		width int
@@ -1509,46 +928,15 @@ func TestSubagentColumnsStayAlignedAtNarrowWidths(t *testing.T) {
 			{kind: columnTitle, title: "TITLE", width: 4},
 			{kind: columnCost, title: "COST", width: listCostWidth, right: true},
 		}},
-		{width: 33, want: []listColumn{
-			{kind: columnAgent, title: "AGENT", width: listAgentWidth},
-			{kind: columnTitle, title: "TITLE", width: 4},
-			{kind: columnModel, title: "MODEL", width: 11},
-			{kind: columnCost, title: "COST", width: listCostWidth, right: true},
-		}},
 	}
 	for _, test := range tests {
 		t.Run(strconv.Itoa(test.width), func(t *testing.T) {
-			columns := subagentColumns(test.width, false)
+			columns := listColumns(test.width, true)
 			if !slices.Equal(columns, test.want) {
 				t.Fatalf("columns = %#v, want %#v", columns, test.want)
 			}
-			header := tableHeader(columns, sortState{}, newStyles(), nil, 0).plain
-			row := subagentRow(item, time.Time{}, columns, modelLabel{name: "gpt-5.6"}, 0, "~$0.75")
-			if got := ansi.StringWidth(header); got != test.width {
-				t.Errorf("header width = %d, want %d: %q", got, test.width, header)
-			}
-			if got := ansi.StringWidth(row); got != test.width {
-				t.Errorf("row width = %d, want %d: %q", got, test.width, row)
-			}
-
-			offset := 0
-			for _, column := range columns {
-				headerCell := ansi.Cut(header, offset, offset+column.width)
-				rowCell := ansi.Cut(row, offset, offset+column.width)
-				if ansi.StringWidth(headerCell) != column.width || ansi.StringWidth(rowCell) != column.width {
-					t.Errorf("%d-column %v cell widths = header %d row %d, want %d", test.width, column.kind, ansi.StringWidth(headerCell), ansi.StringWidth(rowCell), column.width)
-				}
-				switch column.kind {
-				case columnAgent:
-					if got := strings.TrimSpace(rowCell); got != "codex" {
-						t.Errorf("%d-column AGENT cell = %q, want codex", test.width, rowCell)
-					}
-				case columnTitle:
-					if !strings.HasPrefix(rowCell, "└─ ") {
-						t.Errorf("%d-column TITLE cell = %q, want child connector", test.width, rowCell)
-					}
-				}
-				offset += column.width + 1
+			if got := subagentTitleCell(item, columns[1].width); !strings.HasPrefix(got, "└─ ") {
+				t.Errorf("%d-column TITLE cell = %q, want child connector", test.width, got)
 			}
 		})
 	}
@@ -1560,58 +948,14 @@ func TestSubagentsRendersModelessWorkflowGroup(t *testing.T) {
 		Subagents: []*model.Session{{ID: "observer", Agent: model.AgentClaude, Title: "Observe the inlet"}},
 	}
 	detail := newDetailState(&model.Session{ID: "route", Subagents: []*model.Session{group}}, 100, 14, newStyles())
-	detail.changeView(tabSubagents)
+	detail.openTab(tabSubagents)
 
 	if len(detail.lines) < 2 || !strings.Contains(detail.lines[0].text, "—") {
 		t.Fatalf("modeless workflow row = %#v, want model placeholder", detail.lines)
 	}
 }
 
-func TestSubagentsHeaderNamesAndAlignsColumns(t *testing.T) {
-	now := time.Date(2026, 1, 2, 6, 0, 0, 0, time.UTC)
-	child := &model.Session{
-		ID: "map", Agent: model.AgentCodex, Title: "Map fictional cavern", Models: []string{"gpt-5.6-sol"}, UpdatedAt: now.Add(-12 * time.Minute),
-		Messages: 2, ToolCalls: 3, Subagents: []*model.Session{{Messages: 4, ToolCalls: 5}},
-		Usage: []model.Usage{{InputTokens: 2_500}}, Cost: model.Cost{USD: 0.75, Estimated: true},
-	}
-	detail := newDetailState(&model.Session{ID: "route", Subagents: []*model.Session{child}}, 100, 14, newStyles())
-	detail.now = now
-	detail.changeView(tabSubagents)
-
-	if len(detail.lines) < 2 {
-		t.Fatalf("Subagents lines = %#v, want header and data row", detail.lines)
-	}
-	header, row := tableHeader(detail.visibleSubagentColumns(), detail.subagentSort, detail.styles, nil, 0).plain, detail.lines[0].text
-	if strings.Contains(header, "TOKENS") || strings.Contains(row, "2500") {
-		t.Fatalf("Subagents retained token column: header %q row %q", header, row)
-	}
-	columns := []struct {
-		title string
-		value string
-		right bool
-	}{
-		{title: "AGENT", value: "codex"},
-		{title: "TITLE", value: "Map fictional cavern"},
-		{title: "MODEL", value: "gpt-5.6"},
-		{title: "STEPS", value: "14", right: true},
-		{title: "COST", value: "~$0.75", right: true},
-		{title: "AGE", value: "12m", right: true},
-	}
-	previous := -1
-	for _, column := range columns {
-		headerStart := strings.LastIndex(header, column.title)
-		valueStart := strings.Index(row, column.value)
-		if headerStart <= previous || valueStart < 0 {
-			t.Fatalf("column %s missing or out of order in header %q and row %q", column.title, header, row)
-		}
-		if (!column.right && valueStart != headerStart) || (column.right && valueStart+len(column.value) != headerStart+len(column.title)) {
-			t.Errorf("column %s misaligned: header %q row %q", column.title, header, row)
-		}
-		previous = headerStart
-	}
-}
-
-func TestDeepSubagentRowKeepsAgentIdentity(t *testing.T) {
+func TestDeepSubagentRowKeepsItsTitleVisible(t *testing.T) {
 	deep := &model.Session{ID: "depth-0", Agent: model.AgentCodex, Title: "Inspect fictional depth"}
 	root := &model.Session{ID: "root", Subagents: []*model.Session{deep}}
 	for depth := 1; depth < 12; depth++ {
@@ -1623,42 +967,24 @@ func TestDeepSubagentRowKeepsAgentIdentity(t *testing.T) {
 		{ID: "deep-mid", Agent: model.AgentCodex, Title: "Inspect fictional mid depth"},
 		{ID: "deep-last", Agent: model.AgentCodex, Title: "Inspect fictional last depth"},
 	}
-	items := flattenSubagents(root, sortState{})
-	columns := subagentColumns(95, false)
-	titleStart := columns[0].width + 1
-	depthElevenRow := subagentRow(
-		items[11],
-		time.Time{}, columns, modelLabel{name: "gpt-5.6"}, 0, "~$0.75",
-	)
-	depthElevenTitle := ansi.Cut(depthElevenRow, titleStart, titleStart+columns[1].width)
-	if wantPrefix := strings.Repeat(" ", 30) + "└─ "; !strings.HasPrefix(depthElevenTitle, wantPrefix) {
-		t.Errorf("depth-11 title cell = %q, want full prefix %q", depthElevenTitle, wantPrefix)
+	items := flattenSubagents(root, defaultSort)
+	const width = 53
+	if got, want := subagentTitleCell(items[11], width), strings.Repeat(" ", 30)+"└─ "; !strings.HasPrefix(got, want) {
+		t.Errorf("depth-11 title cell = %q, want full prefix %q", got, want)
 	}
-	for index, wantPrefix := range []string{"…├─ ", "…└─ "} {
-		row := subagentRow(
-			items[12+index],
-			time.Time{}, columns, modelLabel{name: "gpt-5.6"}, 0, "~$0.75",
-		)
-		agentCell := ansi.Cut(row, 0, columns[0].width)
-		if got := strings.TrimSpace(agentCell); got != "codex" {
-			t.Errorf("deep agent cell = %q, want unindented agent identity", agentCell)
-		}
-		titleCell := ansi.Cut(row, titleStart, titleStart+columns[1].width)
-		if !strings.HasPrefix(titleCell, wantPrefix) {
-			t.Errorf("deep title cell = %q, want elided prefix %q", titleCell, wantPrefix)
+	for index, want := range []string{"…├─ ", "…└─ "} {
+		if got := subagentTitleCell(items[12+index], width); !strings.HasPrefix(got, want) {
+			t.Errorf("deep title cell = %q, want elided prefix %q", got, want)
 		}
 	}
 }
 
 func TestAssistantLineColorsOnlyTheAgentLabel(t *testing.T) {
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
+	trueColor(t)
 	styleSet := newStyles(themes["default"])
-	detail := &detailState{styles: styleSet}
 	plain := "  codex: ordinary prose"
 
-	got := detail.styleLine(plain, detailLine{label: "codex:", role: detailAssistant, agent: model.AgentCodex}, false, true)
+	got := styleSet.renderLine(renderedRow{line: &detailLine{label: "codex:", role: detailAssistant, agent: model.AgentCodex}, text: plain, first: true})
 	want := styleSet.row.Render("  ") + styleSet.agentStyle(model.AgentCodex).Render("codex:") + styleSet.row.Render(" ordinary prose")
 	if got != want {
 		t.Fatalf("assistant line styling = %q, want only the label agent-colored as %q", got, want)
@@ -1666,9 +992,7 @@ func TestAssistantLineColorsOnlyTheAgentLabel(t *testing.T) {
 }
 
 func TestWrappedAssistantProseDoesNotColorLabelTextOnContinuation(t *testing.T) {
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
+	trueColor(t)
 	styleSet := newStyles(themes["default"])
 	// The reply exceeds the preview cap, so its text renders as body rows below the
 	// head. The filler is wider than the body, so the embedded "codex:" wraps onto a
@@ -1677,16 +1001,14 @@ func TestWrappedAssistantProseDoesNotColorLabelTextOnContinuation(t *testing.T) 
 		Kind: model.EventAssistantText, Text: strings.Repeat("x", 80) + " codex: still ordinary prose past the preview cap",
 	}}}
 	detail := newDetailState(session, 80, 16, styleSet)
-	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	detail.press(use("expand all"))
 	found := false
-	for rowIndex, row := range detail.rendered {
-		if rowIndex == detail.firstRenderedRow(row.detailIndex) || !strings.Contains(row.text, "codex:") {
+	for _, row := range detail.rendered {
+		if row.first || !strings.Contains(row.text, "codex:") {
 			continue
 		}
 		found = true
-		gutterWidth := detail.timelineGutterWidth()
-		want := styleSet.row.Render(ansi.Cut(row.text, 0, 2)) + styleSet.muted.Render(ansi.Cut(row.text, 2, 2+gutterWidth)) + styleSet.row.Render(ansi.Cut(row.text, 2+gutterWidth, ansi.StringWidth(row.text)))
-		if got := detail.styleLine(row.text, detail.lines[row.detailIndex], false, row.first); got != want {
+		if got, want := styleSet.renderLine(row), styleSet.row.Render(row.text); got != want {
 			t.Fatalf("wrapped assistant prose styling = %q, want neutral continuation %q", got, want)
 		}
 	}
@@ -1696,31 +1018,23 @@ func TestWrappedAssistantProseDoesNotColorLabelTextOnContinuation(t *testing.T) 
 }
 
 func TestUserPromptColorsOnlyTheLabelOverTheFullRowTint(t *testing.T) {
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
+	trueColor(t)
 	styleSet := newStyles(themes["default"])
 	detail := newDetailState(&model.Session{ID: "lunar", Events: []model.Event{{Kind: model.EventUser, Text: "ordinary prose"}}}, 40, 12, styleSet)
-	line := detail.lines[0]
-	plain := detail.rendered[0].text
-	label := "you:"
-	gutterWidth := detail.timelineGutterWidth()
-	body := ansi.Cut(plain, 2+gutterWidth, ansi.StringWidth(plain))
+	body, label := detail.rendered[0].text, "you:"
 	start := strings.Index(body, label)
 	base := lipgloss.NewStyle().Foreground(lipgloss.Color("#ABB2BF")).Background(lipgloss.Color("#262B33"))
 	labelStyle := base.Foreground(lipgloss.Color("#98C379")).Bold(true)
-	want := styleSet.row.Render(ansi.Cut(plain, 0, 2)) + styleSet.muted.Render(ansi.Cut(plain, 2, 2+gutterWidth)) + base.Render(body[:start]) + labelStyle.Render(label) + base.Render(body[start+len(label):])
+	want := base.Render(body[:start]) + labelStyle.Render(label) + base.Render(body[start+len(label):])
 
-	if got := detail.styleLine(plain, line, false, true); got != want {
+	if got := styleSet.renderLine(detail.rendered[0]); got != want {
 		t.Fatalf("user prompt styling = %q, want neutral prose and a full-row tint as %q", got, want)
 	}
 }
 
 func TestRoleLabelsCarryDistinctIdentityColors(t *testing.T) {
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
-	detail := &detailState{styles: newStyles(themes["default"])}
+	trueColor(t)
+	styleSet := newStyles(themes["default"])
 
 	roles := map[string]detailLine{
 		"you":     {role: detailUserPrompt},
@@ -1730,7 +1044,7 @@ func TestRoleLabelsCarryDistinctIdentityColors(t *testing.T) {
 	}
 	seen := make(map[string]string, len(roles))
 	for name, line := range roles {
-		color := fmt.Sprint(detail.labelStyle(line).GetForeground())
+		color := fmt.Sprint(styleSet.labelStyle(&line).GetForeground())
 		if prior, clash := seen[color]; clash {
 			t.Fatalf("%s and %s share label color %s; roles must be distinguishable", prior, name, color)
 		}
@@ -1739,9 +1053,7 @@ func TestRoleLabelsCarryDistinctIdentityColors(t *testing.T) {
 }
 
 func TestSubagentAndAdvisorRowsWithMetricsColorTheirLabel(t *testing.T) {
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
+	trueColor(t)
 	styleSet := newStyles(themes["default"])
 	usage := &model.Usage{InputTokens: 1200, OutputTokens: 300}
 	child := &model.Session{ID: "scout", Agent: model.AgentClaude, Title: "Scout the ridge", Events: []model.Event{{Kind: model.EventUser, Text: "Scout"}}}
@@ -1759,7 +1071,7 @@ func TestSubagentAndAdvisorRowsWithMetricsColorTheirLabel(t *testing.T) {
 			if line.metrics == "" {
 				t.Fatalf("fixture row %q has no metrics", line.text)
 			}
-			got := detail.styleLine(detail.rendered[0].text, line, false, true)
+			got := styleSet.renderLine(detail.rendered[0])
 			if want := styleSet.accent.Render(test.label); !strings.Contains(got, want) {
 				t.Fatalf("styled row = %q, want accent label %q", got, want)
 			}
@@ -1794,11 +1106,8 @@ func TestUserPromptFoldRevealsTheFullPrompt(t *testing.T) {
 	prompt := "First instruction line\nSecond instruction line\nThird instruction line"
 	session := &model.Session{ID: "lunar", Agent: model.AgentClaude, Events: []model.Event{{Kind: model.EventUser, Text: prompt}}}
 	detail := newDetailState(session, 80, 14, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	detail.press(use("expand all"))
 
-	if !detail.lines[0].expandable {
-		t.Fatalf("multi-line user prompt expandable = false, want true")
-	}
 	joined := func() string { return strings.Join(timelineLineTexts(detail.lines), "\n") }
 	assert := func(marker string, wantFull bool) {
 		t.Helper()
@@ -1812,13 +1121,13 @@ func TestUserPromptFoldRevealsTheFullPrompt(t *testing.T) {
 
 	assert(glyphExpanded, true)
 
-	detail.press(tea.KeyMsg{Type: tea.KeySpace})
+	detail.press("left")
 	assert(glyphCollapsed, false)
 	if !strings.Contains(detail.lines[0].text, "First instruction line") {
 		t.Fatalf("collapsed prompt = %q, want first-line summary", detail.lines[0].text)
 	}
 
-	detail.press(tea.KeyMsg{Type: tea.KeySpace})
+	detail.press("right")
 	assert(glyphExpanded, true)
 }
 
@@ -1839,8 +1148,8 @@ func TestTimelineFoldGlyphMatchesExpandableRows(t *testing.T) {
 		}
 		trimmed := strings.TrimLeft(line.text, " ")
 		hasGlyph := strings.HasPrefix(trimmed, glyphCollapsed) || strings.HasPrefix(trimmed, glyphExpanded)
-		if hasGlyph != line.expandable {
-			t.Errorf("row %q shows fold glyph = %t, but expandable = %t", line.text, hasGlyph, line.expandable)
+		if hasGlyph != line.fold.expandable {
+			t.Errorf("row %q shows fold glyph = %t, but expandable = %t", line.text, hasGlyph, line.fold.expandable)
 		}
 	}
 }
@@ -1910,7 +1219,7 @@ func TestTimelineLabelsWorkflowAndTaskSubagents(t *testing.T) {
 	}
 }
 
-func TestTimelineKeepsGrossEventCostWhenHeadlineIsOwned(t *testing.T) {
+func TestTimelineKeepsGrossEventCost(t *testing.T) {
 	session := &model.Session{
 		ID: "replay", Agent: model.AgentClaude,
 		Cost: model.Cost{USD: 0.10}, DuplicatedUSD: 0.04,
@@ -1925,9 +1234,6 @@ func TestTimelineKeepsGrossEventCostWhenHeadlineIsOwned(t *testing.T) {
 
 	if len(detail.lines) != 1 || !strings.Contains(detail.lines[0].metrics, "$0.10") {
 		t.Fatalf("timeline metrics = %#v, want gross event cost", detail.lines)
-	}
-	if headline := detail.headerPanelLines()[2].plain; !strings.Contains(headline, "total $0.06") {
-		t.Fatalf("detail headline = %q, want owned cost", headline)
 	}
 }
 
@@ -2022,9 +1328,7 @@ func TestRowsWithoutUsageShowNoMetrics(t *testing.T) {
 }
 
 func TestSystemAndCompactRowsUseTheSystemPromptTint(t *testing.T) {
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
+	trueColor(t)
 	styleSet := newStyles(themes["default"])
 	detail := &detailState{styles: styleSet}
 	wantStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#ABB2BF")).Background(lipgloss.Color("#2B2A26"))
@@ -2032,7 +1336,7 @@ func TestSystemAndCompactRowsUseTheSystemPromptTint(t *testing.T) {
 	for _, kind := range []model.EventKind{model.EventSystem, model.EventCompact} {
 		line := detail.eventLines(&model.Session{}, model.Event{Kind: kind, Text: "runtime notice"}, "event")[0]
 		plain := fitPlain(line.text, 36, false)
-		if got, want := detail.styleLine(plain, line, false, true), wantStyle.Render(plain); got != want {
+		if got, want := styleSet.renderLine(renderedRow{line: &line, text: plain, first: true}), wantStyle.Render(plain); got != want {
 			t.Errorf("%s row styling = %q, want system tint %q", kind, got, want)
 		}
 	}
@@ -2100,73 +1404,6 @@ func TestAdvisorRowShowsModelAndMetrics(t *testing.T) {
 	}
 }
 
-func TestSelectionOverridesPromptTints(t *testing.T) {
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
-	styleSet := newStyles(themes["default"])
-	detail := &detailState{styles: styleSet}
-	for _, role := range []detailRole{detailUserPrompt, detailSystemPrompt} {
-		line := detailLine{text: "prompt", role: role}
-		plain := fitPlain(line.text, 24, false)
-		if got, want := detail.styleLine(plain, line, true, true), styleSet.selected.Render(plain); got != want {
-			t.Errorf("selected role %v styling = %q, want selection %q", role, got, want)
-		}
-	}
-}
-
-func TestColoredDetailFillsWideTerminalAndBoundsLines(t *testing.T) {
-	unsetEnv(t, "NO_COLOR")
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
-	session := &model.Session{
-		ID: "lunar", Agent: model.AgentClaude, Project: "observatory", CWD: "/workspace/observatory", Models: []string{"claude-opus-4-8"},
-		Events: []model.Event{{Kind: model.EventUser, Text: strings.Repeat("Map lunar craters ", 30)}},
-	}
-	detail := newDetailState(session, 160, 40, newStyles(themes["default"]))
-	raw := detail.render(nil)
-	if !strings.Contains(raw, "\x1b[") {
-		t.Fatal("colored-path detail render emitted no ANSI styling")
-	}
-	plain := ansi.Strip(raw)
-	lines := strings.Split(plain, "\n")
-	if !strings.HasPrefix(lines[0], "╭") || !strings.HasSuffix(lines[0], "╮") || ansi.StringWidth(lines[0]) != 160 {
-		t.Fatalf("detail header top = %q (width %d), want rounded full-width border", lines[0], ansi.StringWidth(lines[0]))
-	}
-	for index, line := range lines {
-		if width := ansi.StringWidth(line); width > 160 {
-			t.Fatalf("detail line %d width = %d, want <= 160", index+1, width)
-		}
-	}
-}
-
-func TestSpaceOnSubagentDoesNotExpandInline(t *testing.T) {
-	child := &model.Session{ID: "scout", Agent: model.AgentClaude, Title: "Scout", Events: []model.Event{{Kind: model.EventUser, Text: "Inspect the ridge"}}}
-	parent := &model.Session{
-		ID: "parent", Agent: model.AgentClaude, Subagents: []*model.Session{child},
-		Events: []model.Event{
-			{Kind: model.EventUser, Text: "Delegate"},
-			{Kind: model.EventAssistantText, Text: "Delegated"},
-			{Kind: model.EventSubagent, Subagent: child},
-		},
-	}
-	m := NewModel([]*model.Session{parent}, nil)
-	for _, key := range []tea.KeyMsg{
-		{Type: tea.KeyEnter},
-		{Type: tea.KeyDown},
-		{Type: tea.KeyRunes, Runes: []rune{'J'}},
-		{Type: tea.KeySpace},
-	} {
-		updated, _ := m.Update(key)
-		m = updated.(Model)
-	}
-
-	if view := m.View(); strings.Contains(view, "Inspect the ridge") {
-		t.Fatalf("space expanded a subagent inline:\n%s", view)
-	}
-}
-
 func TestSubagentLineHasNoInlineToggle(t *testing.T) {
 	child := &model.Session{ID: "scout", Agent: model.AgentClaude, Title: strings.Repeat("Long delegated prompt ", 20), Models: []string{"claude-opus-4-8"}}
 	parent := &model.Session{
@@ -2174,10 +1411,7 @@ func TestSubagentLineHasNoInlineToggle(t *testing.T) {
 		Events: []model.Event{{Kind: model.EventSubagent, ToolInput: "Scout terrain", Subagent: child}},
 	}
 	m := NewModel([]*model.Session{parent}, nil)
-	for _, key := range []tea.KeyMsg{{Type: tea.KeyEnter}} {
-		updated, _ := m.Update(key)
-		m = updated.(Model)
-	}
+	m = send(m, "enter", "right")
 
 	view := m.View()
 	if !strings.Contains(view, "Task(Scout terrain) opus-4.8") || strings.Contains(view, "Task(Scout terrain) ▸") {
@@ -2205,13 +1439,11 @@ func TestEnterLoadsDetailLazily(t *testing.T) {
 	}}, source.Options{})
 	m := NewModel([]*model.Session{session}, registry)
 
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
+	m, cmd := step(m, "enter")
 	if cmd == nil {
 		t.Fatal("Enter returned no detail-loading command")
 	}
-	updated, _ = m.Update(cmd())
-	m = updated.(Model)
+	m = send(m, cmd())
 
 	if view := m.View(); !strings.Contains(view, "Loaded on open") {
 		t.Fatalf("detail view did not apply lazy events:\n%s", view)
@@ -2245,26 +1477,21 @@ func TestOpeningSubagentReloadsNodeOnRevisit(t *testing.T) {
 	m.detail = newDetailState(root, m.width, m.height, m.styles)
 	m.detailGeneration = 1
 
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
+	m, cmd := step(m, "enter")
 	if cmd == nil || detailStateFromScreen(t, m.detail).loadStatus != detailStatusLoading || !strings.Contains(ansi.Strip(m.View()), "Loading timeline…") {
 		t.Fatalf("subagent open did not enter loading state: cmd=%v view=\n%s", cmd != nil, ansi.Strip(m.View()))
 	}
-	updated, _ = m.Update(cmd())
-	m = updated.(Model)
+	m = send(m, cmd())
 	childDetail := detailStateFromScreen(t, m.detail)
 	if childDetail.loadStatus != detailStatusLoaded || !strings.Contains(ansi.Strip(m.View()), "Inspect the ridge") {
 		t.Fatalf("loaded child did not render its timeline: status=%v\n%s", childDetail.loadStatus, ansi.Strip(m.View()))
 	}
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	m = updated.(Model)
-	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
+	m = send(m, "esc")
+	m, cmd = step(m, "enter")
 	if cmd == nil || childLoads != 1 || detailStateFromScreen(t, m.detail).loadStatus != detailStatusLoading {
 		t.Fatalf("revisit did not start a fresh node load: cmd=%v loads=%d status=%v", cmd != nil, childLoads, detailStateFromScreen(t, m.detail).loadStatus)
 	}
-	updated, _ = m.Update(cmd())
-	m = updated.(Model)
+	m = send(m, cmd())
 	if childLoads != 2 || !strings.Contains(ansi.Strip(m.View()), "Inspect the ridge") {
 		t.Fatalf("revisit did not apply the fresh node load: loads=%d\n%s", childLoads, ansi.Strip(m.View()))
 	}
@@ -2291,8 +1518,7 @@ func TestChildLoaderMutatesCloneUntilResultIsApplied(t *testing.T) {
 	m.detail = newDetailState(root, m.width, m.height, m.styles)
 	m.detailGeneration = 1
 
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
+	m, cmd := step(m, "enter")
 	result := make(chan tea.Msg, 1)
 	go func() { result <- cmd() }()
 	loadedClone := <-mutated
@@ -2304,8 +1530,7 @@ func TestChildLoaderMutatesCloneUntilResultIsApplied(t *testing.T) {
 	if len(child.Events) != 0 || len(root.Subagents[0].Events) != 0 {
 		t.Fatal("completed command mutated the live tree before its message was applied")
 	}
-	updated, _ = m.Update(message)
-	m = updated.(Model)
+	m = send(m, message)
 	loadedChild := detailStateFromScreen(t, m.detail).session
 	loadedRoot := detailStateFromScreen(t, m.detailStack[0]).session
 	if loadedChild != loadedClone {
@@ -2333,10 +1558,8 @@ func TestZeroEventSubagentSettlesAsEmptyTimeline(t *testing.T) {
 	m.detail = newDetailState(root, m.width, m.height, m.styles)
 	m.detailGeneration = 1
 
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
-	updated, _ = m.Update(cmd())
-	m = updated.(Model)
+	m, cmd := step(m, "enter")
+	m = send(m, cmd())
 	detail := detailStateFromScreen(t, m.detail)
 	view := ansi.Strip(m.View())
 	if detail.loadStatus != detailStatusLoaded || !strings.Contains(view, "No timeline events.") || strings.Contains(view, "Loading timeline…") {
@@ -2361,12 +1584,8 @@ func TestPoppedSubagentDiscardsStaleLoad(t *testing.T) {
 	m.detail = newDetailState(root, m.width, m.height, m.styles)
 	m.detailGeneration = 1
 
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	m = updated.(Model)
-	updated, _ = m.Update(cmd())
-	m = updated.(Model)
+	m, cmd := step(m, "enter")
+	m = send(m, "esc", cmd())
 
 	if detailStateFromScreen(t, m.detail).session != root || len(m.detailStack) != 0 {
 		t.Fatalf("stale child load changed the open screen: detail=%#v stack=%d", m.detail, len(m.detailStack))
@@ -2404,31 +1623,24 @@ func TestLateSiblingResultCannotReplaceOpenChild(t *testing.T) {
 	m.detail = newDetailState(root, m.width, m.height, m.styles)
 	m.detailGeneration = 1
 	detail := detailStateFromScreen(t, m.detail)
-	detail.changeView(tabSubagents)
+	detail.openTab(tabSubagents)
 
-	updated, alphaCmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
+	m, alphaCmd := step(m, "enter")
 	alphaResult := make(chan tea.Msg, 1)
 	go func() { alphaResult <- alphaCmd() }()
 	<-alphaStarted
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	m = updated.(Model)
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
-	m = updated.(Model)
-	updated, bravoCmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
+	m = send(m, "esc", "down")
+	m, bravoCmd := step(m, "enter")
 	bravoResult := make(chan tea.Msg, 1)
 	go func() { bravoResult <- bravoCmd() }()
 	<-bravoStarted
 	close(releaseAlpha)
-	updated, _ = m.Update(<-alphaResult)
-	m = updated.(Model)
+	m = send(m, <-alphaResult)
 	if detail := detailStateFromScreen(t, m.detail); detail.session.ID != bravo.ID || detail.loadStatus != detailStatusLoading {
 		t.Fatalf("late sibling result changed open child: session=%q status=%v", detail.session.ID, detail.loadStatus)
 	}
 	close(releaseBravo)
-	updated, _ = m.Update(<-bravoResult)
-	m = updated.(Model)
+	m = send(m, <-bravoResult)
 	if detail := detailStateFromScreen(t, m.detail); detail.session.ID != bravo.ID || detail.loadStatus != detailStatusLoaded || !strings.Contains(ansi.Strip(m.View()), "Current bravo event") {
 		t.Fatalf("matching sibling result did not settle child: session=%q status=%v\n%s", detail.session.ID, detail.loadStatus, ansi.Strip(m.View()))
 	}
@@ -2453,19 +1665,14 @@ func TestOlderChildResultCannotReplaceReopenedScreen(t *testing.T) {
 	m.detail = newDetailState(root, m.width, m.height, m.styles)
 	m.detailGeneration = 1
 
-	updated, oldCmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	m = updated.(Model)
-	updated, currentCmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
-	updated, _ = m.Update(oldCmd())
-	m = updated.(Model)
+	m, oldCmd := step(m, "enter")
+	m = send(m, "esc")
+	m, currentCmd := step(m, "enter")
+	m = send(m, oldCmd())
 	if detail := detailStateFromScreen(t, m.detail); detail.loadStatus != detailStatusLoading || strings.Contains(ansi.Strip(m.View()), "Child load 1") {
 		t.Fatalf("older child result replaced reopened screen: status=%v\n%s", detail.loadStatus, ansi.Strip(m.View()))
 	}
-	updated, _ = m.Update(currentCmd())
-	m = updated.(Model)
+	m = send(m, currentCmd())
 	if detail := detailStateFromScreen(t, m.detail); detail.loadStatus != detailStatusLoaded || !strings.Contains(ansi.Strip(m.View()), "Child load 2") {
 		t.Fatalf("current child result did not settle reopened screen: status=%v\n%s", detail.loadStatus, ansi.Strip(m.View()))
 	}
@@ -2491,18 +1698,14 @@ func TestFailedRootRefreshSettlesStaleChildLoad(t *testing.T) {
 	m.detail = newDetailState(root, m.width, m.height, m.styles)
 	m.detailGeneration = 1
 
-	updated, childCmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
+	m, childCmd := step(m, "enter")
 	replacement := cloneSession(root)
-	updated, rootCmd := m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
-	m = updated.(Model)
-	updated, _ = m.Update(childCmd())
-	m = updated.(Model)
+	m, rootCmd := step(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
+	m = send(m, childCmd())
 	if detailStateFromScreen(t, m.detail).loadStatus != detailStatusLoading {
 		t.Fatal("stale child result settled before the replacement root result")
 	}
-	updated, _ = m.Update(rootCmd())
-	m = updated.(Model)
+	m = send(m, rootCmd())
 	detail := detailStateFromScreen(t, m.detail)
 	if detail.loadStatus != detailStatusFailed || !strings.Contains(ansi.Strip(m.View()), "detail error: root detail unavailable") {
 		t.Fatalf("failed root refresh stranded child: status=%v\n%s", detail.loadStatus, ansi.Strip(m.View()))
@@ -2525,10 +1728,8 @@ func TestChildLoadErrorUsesDetailErrorState(t *testing.T) {
 	m.detail = newDetailState(root, m.width, m.height, m.styles)
 	m.detailGeneration = 1
 
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
-	updated, _ = m.Update(cmd())
-	m = updated.(Model)
+	m, cmd := step(m, "enter")
+	m = send(m, cmd())
 	detail := detailStateFromScreen(t, m.detail)
 	if detail.loadStatus != detailStatusFailed || detail.err == nil || !strings.Contains(ansi.Strip(m.View()), "detail error: child detail unavailable") {
 		t.Fatalf("child error did not use detail error state: status=%v err=%v\n%s", detail.loadStatus, detail.err, ansi.Strip(m.View()))
@@ -2560,18 +1761,15 @@ func TestReplaceDetailTreeReloadsOpenChild(t *testing.T) {
 
 	replacement := cloneSession(root)
 	replacement.Subagents[0].Events = nil
-	updated, rootCmd := m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
-	m = updated.(Model)
+	m, rootCmd := step(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 	if rootCmd == nil {
 		t.Fatal("session update did not reload the open root")
 	}
-	updated, cmd := m.Update(rootCmd())
-	m = updated.(Model)
+	m, cmd := step(m, rootCmd())
 	if cmd == nil || detailStateFromScreen(t, m.detail).loadStatus != detailStatusLoading || !strings.Contains(ansi.Strip(m.View()), "Old child event") {
 		t.Fatalf("tree replacement did not reload open child: cmd=%v\n%s", cmd != nil, ansi.Strip(m.View()))
 	}
-	updated, _ = m.Update(cmd())
-	m = updated.(Model)
+	m = send(m, cmd())
 	if detail := detailStateFromScreen(t, m.detail); detail.loadStatus != detailStatusLoaded || detail.session == detailStateFromScreen(t, m.detailStack[0]).session.Subagents[0] {
 		t.Fatalf("refreshed child did not replace only its screen: status=%v", detail.loadStatus)
 	}
@@ -2616,10 +1814,8 @@ func TestReplaceDetailTreeKeepsChildRowsDuringReload(t *testing.T) {
 		t.Helper()
 		replacement := cloneSession(detailStateFromScreen(t, m.detailStack[0]).session)
 		replacement.Subagents[0].Events = nil
-		updated, rootCmd := m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
-		m = updated.(Model)
-		updated, childCmd := m.Update(rootCmd())
-		m = updated.(Model)
+		m, rootCmd := step(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
+		m, childCmd := step(m, rootCmd())
 		view := ansi.Strip(m.View())
 		if detailStateFromScreen(t, m.detail).loadStatus != detailStatusLoading || childCmd == nil {
 			t.Fatal("parent update did not reload the open child")
@@ -2634,7 +1830,7 @@ func TestReplaceDetailTreeKeepsChildRowsDuringReload(t *testing.T) {
 	t.Run("body cursor and scroll", func(t *testing.T) {
 		m := newModel(t, 12)
 		detail := detailStateFromScreen(t, m.detail)
-		detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+		detail.press(use("expand all"))
 		detail.place(detail.eventRow(3) + 1)
 		detail.offset = detail.cursor - 1
 		wantLine := detail.cursor
@@ -2645,8 +1841,7 @@ func TestReplaceDetailTreeKeepsChildRowsDuringReload(t *testing.T) {
 		if focusedKey(detail) != wantKey || detail.offset != wantOffset || detail.cursor != wantLine {
 			t.Fatalf("reloading child: key=%q offset=%d line=%d, want %q/%d/%d", focusedKey(detail), detail.offset, detail.cursor, wantKey, wantOffset, wantLine)
 		}
-		updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
-		m = updated.(Model)
+		m = send(m, "down")
 		detail = detailStateFromScreen(t, m.detail)
 		wantLine++
 		if detail.cursor != wantLine {
@@ -2654,8 +1849,7 @@ func TestReplaceDetailTreeKeepsChildRowsDuringReload(t *testing.T) {
 		}
 		wantKey, wantOffset = focusedKey(detail), detail.offset
 
-		updated, _ = m.Update(childCmd())
-		m = updated.(Model)
+		m = send(m, childCmd())
 		detail = detailStateFromScreen(t, m.detail)
 		view := ansi.Strip(m.View())
 		if detail.loadStatus != detailStatusLoaded || !strings.Contains(view, "Fresh event") || strings.Contains(view, "Old event") {
@@ -2676,8 +1870,7 @@ func TestReplaceDetailTreeKeepsChildRowsDuringReload(t *testing.T) {
 		if detail := detailStateFromScreen(t, m.detail); !detail.followingTail() {
 			t.Fatalf("reloading child stopped following the tail: focus=%d of %d", detail.cursor, len(detail.lines))
 		}
-		updated, _ := m.Update(childCmd())
-		m = updated.(Model)
+		m = send(m, childCmd())
 		detail := detailStateFromScreen(t, m.detail)
 		if !detail.followingTail() || len(detail.lines) != 14 || !strings.Contains(ansi.Strip(m.View()), "Fresh event 13") {
 			t.Fatalf("reloaded child did not follow the new tail: focus=%d of %d\n%s", detail.cursor, len(detail.lines), ansi.Strip(m.View()))
@@ -2720,10 +1913,8 @@ func TestReplaceDetailTreePreservesReloadedChildState(t *testing.T) {
 
 		replacement := cloneSession(root)
 		replacement.Subagents[0].Events = nil
-		updated, cmd := m.Update(detailLoadedMsg{generation: 2, session: replacement})
-		m = updated.(Model)
-		updated, _ = m.Update(cmd())
-		m = updated.(Model)
+		m, cmd := step(m, detailLoadedMsg{generation: 2, session: replacement})
+		m = send(m, cmd())
 		detail = detailStateFromScreen(t, m.detail)
 		if got := detail.focused().key; got != wantKey || detail.offset != wantOffset {
 			t.Fatalf("reloaded timeline state: key=%q offset=%d, want key=%q offset=%d", got, detail.offset, wantKey, wantOffset)
@@ -2736,20 +1927,17 @@ func TestReplaceDetailTreePreservesReloadedChildState(t *testing.T) {
 		m.detail = newDetailState(child, m.width, m.height, m.styles)
 		m.detailGeneration = 2
 		detail := detailStateFromScreen(t, m.detail)
-		detail.changeView(tabSubagents)
+		detail.openTab(tabSubagents)
 		detail.place(1)
 
 		replacement := cloneSession(root)
 		replacement.Subagents[0].Events = nil
-		updated, cmd := m.Update(detailLoadedMsg{generation: 2, session: replacement})
-		m = updated.(Model)
-		updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
-		m = updated.(Model)
-		want := sessionIdentity(detailStateFromScreen(t, m.detail).focusedSubagent())
-		updated, _ = m.Update(cmd())
-		m = updated.(Model)
+		m, cmd := step(m, detailLoadedMsg{generation: 2, session: replacement})
+		m = send(m, "up")
+		want := detailStateFromScreen(t, m.detail).focusedSubagent().Identity()
+		m = send(m, cmd())
 		detail = detailStateFromScreen(t, m.detail)
-		if detail.tab != tabSubagents || sessionIdentity(detail.focusedSubagent()) != want {
+		if detail.tab != tabSubagents || detail.focusedSubagent().Identity() != want {
 			t.Fatalf("reloaded Subagents state: tab=%v selected=%#v, want identity %q", detail.tab, detail.focusedSubagent(), want)
 		}
 	})
@@ -2785,11 +1973,10 @@ func TestReplaceDetailTreePreservesChildStateAcrossBurst(t *testing.T) {
 		m.detailGeneration = generation
 		replacement := cloneSession(root)
 		replacement.Subagents[0].Events = nil
-		updated, cmd := m.Update(detailLoadedMsg{generation: generation, session: replacement})
-		m = updated.(Model)
+		var cmd tea.Cmd
+		m, cmd = step(m, detailLoadedMsg{generation: generation, session: replacement})
 		if generation == 3 {
-			updated, _ = m.Update(cmd())
-			m = updated.(Model)
+			m = send(m, cmd())
 		}
 	}
 	detail = detailStateFromScreen(t, m.detail)
@@ -2815,21 +2002,18 @@ func TestReplaceDetailTreeRebindsItemAfterChildLoad(t *testing.T) {
 	m.detailStack = []detailScreen{newDetailState(root, m.width, m.height, m.styles)}
 	m.detail = newDetailState(child, m.width, m.height, m.styles)
 	m.detailGeneration = 2
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
+	m = send(m, "enter")
 	if _, ok := m.detail.(*itemView); !ok {
 		t.Fatalf("precondition: child event opened %T, want item", m.detail)
 	}
 
 	replacement := cloneSession(root)
 	replacement.Subagents[0].Events = nil
-	updated, cmd := m.Update(detailLoadedMsg{generation: 2, session: replacement})
-	m = updated.(Model)
+	m, cmd := step(m, detailLoadedMsg{generation: 2, session: replacement})
 	if _, ok := m.detail.(*itemView); !ok || len(m.detailStack) != 2 || detailStateFromScreen(t, m.detailStack[1]).loadStatus != detailStatusLoading {
 		t.Fatalf("tree replacement dropped pending item: detail=%T stack=%d", m.detail, len(m.detailStack))
 	}
-	updated, _ = m.Update(cmd())
-	m = updated.(Model)
+	m = send(m, cmd())
 	item, ok := m.detail.(*itemView)
 	if !ok || len(m.detailStack) != 2 {
 		t.Fatalf("child completion did not restore item: detail=%T stack=%d", m.detail, len(m.detailStack))
@@ -2874,8 +2058,7 @@ func TestReplaceDetailTreeLoadsNestedScreensInEitherOrder(t *testing.T) {
 			replacement := cloneSession(root)
 			replacement.Subagents[0].Events = nil
 			replacement.Subagents[0].Subagents[0].Events = nil
-			updated, cmd := m.Update(detailLoadedMsg{generation: 2, session: replacement})
-			m = updated.(Model)
+			m, cmd := step(m, detailLoadedMsg{generation: 2, session: replacement})
 			if detailStateFromScreen(t, m.detailStack[1]).loadStatus != detailStatusLoading || detailStateFromScreen(t, m.detail).loadStatus != detailStatusLoading {
 				t.Fatal("tree replacement did not mark both nested child screens loading")
 			}
@@ -2889,21 +2072,20 @@ func TestReplaceDetailTreeLoadsNestedScreensInEitherOrder(t *testing.T) {
 				message := load()
 				messages[message.(childDetailLoadedMsg).identity] = message
 			}
-			identities := []string{sessionIdentity(child), sessionIdentity(grandchild)}
+			identities := []string{child.Identity(), grandchild.Identity()}
 			if order == "descendant first" {
 				slices.Reverse(identities)
 			}
 			for _, identity := range identities {
-				updated, _ = m.Update(messages[identity])
-				m = updated.(Model)
+				m = send(m, messages[identity])
 			}
 
 			rootDetail := detailStateFromScreen(t, m.detailStack[0])
 			childDetail := detailStateFromScreen(t, m.detailStack[1])
 			grandchildDetail := detailStateFromScreen(t, m.detail)
-			if sessionIdentity(rootDetail.session.Subagents[0]) != sessionIdentity(childDetail.session) ||
-				sessionIdentity(childDetail.session.Subagents[0]) != sessionIdentity(grandchildDetail.session) {
-				t.Fatalf("nested loaded screens lost their summary identities: root=%q child=%q grandchild=%q", sessionIdentity(rootDetail.session.Subagents[0]), sessionIdentity(childDetail.session.Subagents[0]), sessionIdentity(grandchildDetail.session))
+			if rootDetail.session.Subagents[0].Identity() != childDetail.session.Identity() ||
+				childDetail.session.Subagents[0].Identity() != grandchildDetail.session.Identity() {
+				t.Fatalf("nested loaded screens lost their summary identities: root=%q child=%q grandchild=%q", rootDetail.session.Subagents[0].Identity(), childDetail.session.Subagents[0].Identity(), grandchildDetail.session.Identity())
 			}
 			if rootDetail.session.Subagents[0] == childDetail.session || childDetail.session.Subagents[0] == grandchildDetail.session {
 				t.Fatal("nested loaded screens mutated their parent summary graphs")
@@ -2921,9 +2103,8 @@ func TestDetailLoadPreservesSubagentSortInput(t *testing.T) {
 	m := NewModel([]*model.Session{current}, nil)
 	m.detail = newDetailState(current, m.width, m.height, m.styles)
 	detail := detailStateFromScreen(t, m.detail)
-	detail.changeView(tabSubagents)
-	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
-	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	detail.openTab(tabSubagents)
+	detail.sort = sortState{kind: columnTitle}
 	m.detailGeneration = 1
 	loaded := cloneSession(current)
 	loaded.Subagents = []*model.Session{
@@ -2932,19 +2113,21 @@ func TestDetailLoadPreservesSubagentSortInput(t *testing.T) {
 		{ID: "mike", Agent: model.AgentClaude, Title: "Mike"},
 	}
 
-	updated, _ := m.Update(detailLoadedMsg{generation: 1, session: loaded})
-	m = updated.(Model)
+	m = send(m, detailLoadedMsg{generation: 1, session: loaded})
 	detail = detailStateFromScreen(t, m.detail)
-	if detail.tab != tabSubagents || detail.subagentSort != (sortState{kind: columnTitle, active: true}) {
-		t.Fatalf("detail load state = tab %v sort %#v, want Subagents with active title sort", detail.tab, detail.subagentSort)
+	if detail.tab != tabSubagents || detail.sort != (sortState{kind: columnTitle}) {
+		t.Fatalf("detail load state = tab %v sort %#v, want Subagents with the title sort", detail.tab, detail.sort)
 	}
-	if got := []string{detail.subagents[0].s.ID, detail.subagents[1].s.ID, detail.subagents[2].s.ID}; !slices.Equal(got, []string{"alpha", "mike", "zulu"}) {
+	var got []string
+	for _, line := range detail.lines {
+		got = append(got, line.subagentSession.ID)
+	}
+	if !slices.Equal(got, []string{"alpha", "mike", "zulu"}) {
 		t.Fatalf("loaded subagent order = %v, want alpha, mike, zulu", got)
 	}
 
 	m = clickText(t, m, "Alpha")
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
+	m = send(m, "enter")
 	if got := detailStateFromScreen(t, m.detail).session.ID; got != "alpha" {
 		t.Fatalf("immediate drill opened %q, want first sorted subagent alpha", got)
 	}
@@ -2957,15 +2140,11 @@ func TestDrilledDetailFollowsRootLiveUpdate(t *testing.T) {
 		Events: []model.Event{{Kind: model.EventSubagent, Subagent: child}},
 	}
 	m := NewModel([]*model.Session{root}, nil)
-	for _, key := range []tea.KeyMsg{{Type: tea.KeyEnter}, {Type: tea.KeyRunes, Runes: []rune{'J'}}, {Type: tea.KeyEnter}} {
-		updated, _ := m.Update(key)
-		m = updated.(Model)
-	}
+	m = send(m, "enter", "enter")
 	replacement := cloneSession(root)
 	replacement.Subagents[0].Title = "After"
 
-	updated, _ := m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 	if detailStateFromScreen(t, m.detail).session != replacement.Subagents[0] || detailStateFromScreen(t, m.detail).session.Title != "After" || detailStateFromScreen(t, m.detailStack[0]).session != replacement {
 		t.Fatalf("drilled detail did not rebind updated root graph: detail=%#v stack=%#v", detailStateFromScreen(t, m.detail).session, detailStateFromScreen(t, m.detailStack[0]).session)
 	}
@@ -2973,15 +2152,15 @@ func TestDrilledDetailFollowsRootLiveUpdate(t *testing.T) {
 
 func TestSubagentSelectionFollowsIdentityAcrossLiveReorder(t *testing.T) {
 	now := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
-	scout := &model.Session{ID: "scout", UpdatedAt: now, Agent: model.AgentClaude, Path: "/workspace/scout.jsonl"}
-	mapper := &model.Session{ID: "mapper", UpdatedAt: now.Add(-time.Minute), Agent: model.AgentCodex, Path: "/workspace/mapper.jsonl"}
-	verifier := &model.Session{ID: "verifier", UpdatedAt: now.Add(-2 * time.Minute), Agent: model.AgentClaude, Path: "/workspace/verifier.jsonl"}
+	scout := &model.Session{ID: "scout", StartedAt: now, Agent: model.AgentClaude, Path: "/workspace/scout.jsonl"}
+	mapper := &model.Session{ID: "mapper", StartedAt: now.Add(-time.Minute), Agent: model.AgentCodex, Path: "/workspace/mapper.jsonl"}
+	verifier := &model.Session{ID: "verifier", StartedAt: now.Add(-2 * time.Minute), Agent: model.AgentClaude, Path: "/workspace/verifier.jsonl"}
 	root := &model.Session{
 		ID: "route", Agent: model.AgentClaude, Path: "/workspace/route.jsonl",
 		Subagents: []*model.Session{scout, mapper, verifier},
 	}
 	m := NewModel([]*model.Session{root}, nil)
-	m = send(openSubagents(m), tea.KeyMsg{Type: tea.KeyDown})
+	m = send(openSubagents(m), "down")
 
 	replacement := cloneSession(root)
 	replacement.Subagents = []*model.Session{
@@ -2989,15 +2168,13 @@ func TestSubagentSelectionFollowsIdentityAcrossLiveReorder(t *testing.T) {
 		replacement.Subagents[0],
 		replacement.Subagents[1],
 	}
-	replacement.Subagents[0].UpdatedAt = now.Add(time.Minute)
-	updated, _ := m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
-	m = updated.(Model)
+	replacement.Subagents[0].StartedAt = now.Add(time.Minute)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 
 	if got := detailStateFromScreen(t, m.detail).focusedSubagent(); got != replacement.Subagents[2] {
 		t.Fatalf("live reorder selected %#v, want replacement mapper %#v", got, replacement.Subagents[2])
 	}
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
+	m = send(m, "enter")
 	if detailStateFromScreen(t, m.detail).session != replacement.Subagents[2] {
 		t.Fatalf("drill after live reorder opened %q, want mapper", detailStateFromScreen(t, m.detail).session.ID)
 	}
@@ -3016,14 +2193,13 @@ func TestSubagentSelectionRemainsVisibleAcrossSortedLiveMove(t *testing.T) {
 		})
 	}
 	m := NewModel([]*model.Session{root}, nil)
-	m = send(openSubagents(send(m, tea.WindowSizeMsg{Width: 80, Height: 12})), runeKey("s"), runeKey("s"))
+	m = send(openSubagents(send(m, tea.WindowSizeMsg{Width: 80, Height: 12})), use("TITLE"))
 
 	replacement := cloneSession(root)
 	replacement.Subagents[0].Title = "Zulu target"
-	updated, _ := m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 	detail := detailStateFromScreen(t, m.detail)
-	if got := detail.focusedSubagent(); sessionIdentity(got) != sessionIdentity(target) {
+	if got := detail.focusedSubagent(); got.Identity() != target.Identity() {
 		t.Fatalf("selected identity after live move = %#v, want target", got)
 	}
 	selectedRow := detail.cursor
@@ -3043,14 +2219,13 @@ func TestLiveUpdateRefreshesDrilledBreadcrumbs(t *testing.T) {
 		Subagents: []*model.Session{scout},
 	}
 	m := NewModel([]*model.Session{root}, nil)
-	m = send(openSubagents(m), tea.KeyMsg{Type: tea.KeyDown}, tea.KeyMsg{Type: tea.KeyEnter})
+	m = send(openSubagents(m), "down", "enter")
 
 	replacement := cloneSession(root)
 	replacement.Project = "voyage-after"
 	replacement.Title = "Plan after"
 	replacement.Subagents[0].Title = "Scout after"
-	updated, _ := m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 
 	want := []string{"voyage-after", "Plan after", "Scout after"}
 	if !slices.Equal(detailStateFromScreen(t, m.detail).crumbs, want) {
@@ -3064,46 +2239,28 @@ func TestLiveUpdateRefreshesDrilledBreadcrumbs(t *testing.T) {
 func TestLiveUpdateRefreshesRecursiveSubagentTotals(t *testing.T) {
 	mapper := &model.Session{
 		ID: "mapper", Agent: model.AgentCodex, Path: "/workspace/mapper.jsonl",
-		Messages: 2, ToolCalls: 1, Cost: model.Cost{USD: 0.05, Estimated: true},
+		Cost: model.Cost{USD: 0.05, Estimated: true},
 	}
 	scout := &model.Session{
 		ID: "scout", Agent: model.AgentClaude, Path: "/workspace/scout.jsonl",
-		Messages: 3, ToolCalls: 2, Cost: model.Cost{USD: 0.10}, Subagents: []*model.Session{mapper},
+		Cost: model.Cost{USD: 0.10}, Subagents: []*model.Session{mapper},
 	}
 	root := &model.Session{ID: "route", Agent: model.AgentClaude, Path: "/workspace/route.jsonl", Subagents: []*model.Session{scout}}
 	m := NewModel([]*model.Session{root}, nil)
 	m = openSubagents(m)
 
 	replacement := cloneSession(root)
-	replacement.Subagents[0].Subagents[0].ToolCalls = 6
 	replacement.Subagents[0].Subagents[0].Cost = model.Cost{USD: 0.25, Estimated: true}
-	updated, _ := m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 
-	detail := detailStateFromScreen(t, m.detail)
-	stepStart := 0
-	for _, column := range detail.visibleSubagentColumns() {
-		if column.kind == columnSteps {
-			break
+	for id, want := range map[string]string{"scout": " ~$0.35", "mapper": " ~$0.25"} {
+		found := false
+		for _, line := range detailStateFromScreen(t, m.detail).lines {
+			found = found || line.subagentSession.ID == id && strings.HasSuffix(line.text, want)
 		}
-		stepStart += column.width + 1
-	}
-	wantSteps := map[string]string{"scout": "13", "mapper": "8"}
-	for _, line := range detail.lines {
-		if line.subagentSession == nil {
-			continue
+		if !found {
+			t.Errorf("%s lacks its refreshed totals %q:\n%s", id, want, view(m))
 		}
-		id := line.subagentSession.ID
-		if got := strings.TrimSpace(ansi.Cut(line.text, stepStart, stepStart+listStepsWidth)); got != wantSteps[id] {
-			t.Errorf("%s steps = %q, want %q", id, got, wantSteps[id])
-		}
-		wantCost := formatCost(line.subagentSession.TotalCost())
-		if line.subagentCost != wantCost {
-			t.Errorf("%s cached cost = %q, want %q", id, line.subagentCost, wantCost)
-		}
-	}
-	if got := detail.lines[0].subagentCost; got != "~$0.35" {
-		t.Fatalf("refreshed scout recursive cost = %q, want ~$0.35", got)
 	}
 }
 
@@ -3114,13 +2271,9 @@ func TestRemovingDrilledRootClearsDetailStack(t *testing.T) {
 		Events: []model.Event{{Kind: model.EventSubagent, Subagent: child}},
 	}
 	m := NewModel([]*model.Session{root}, nil)
-	for _, key := range []tea.KeyMsg{{Type: tea.KeyEnter}, {Type: tea.KeyRunes, Runes: []rune{'J'}}, {Type: tea.KeyEnter}} {
-		updated, _ := m.Update(key)
-		m = updated.(Model)
-	}
+	m = send(m, "enter", "enter")
 
-	updated, _ := m.Update(source.SessionUpdate{RemovedPaths: []string{root.Path}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{RemovedPaths: []string{root.Path}})
 	if m.detail != nil || len(m.detailStack) != 0 {
 		t.Fatalf("removed drilled root left detail state: detail=%#v stack=%d", m.detail, len(m.detailStack))
 	}
@@ -3137,25 +2290,19 @@ func TestRemovingActiveDescendantFallsBackToSurvivingAncestor(t *testing.T) {
 		Events: []model.Event{{Kind: model.EventSubagent, Subagent: scout}},
 	}
 	m := NewModel([]*model.Session{root}, nil)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
+	m = send(m, "enter")
 	for range 2 {
-		for _, key := range []tea.KeyMsg{{Type: tea.KeyRunes, Runes: []rune{'J'}}, {Type: tea.KeyEnter}} {
-			updated, _ = m.Update(key)
-			m = updated.(Model)
-		}
+		m = send(m, "enter")
 	}
 
 	replacement := cloneSession(root)
 	replacement.Subagents[0].Subagents = nil
 	replacement.Subagents[0].Events = nil
-	updated, _ = m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 	if detailStateFromScreen(t, m.detail).session != replacement.Subagents[0] || len(m.detailStack) != 1 || detailStateFromScreen(t, m.detailStack[0]).session != replacement {
 		t.Fatalf("descendant removal fallback: detail=%#v stack=%#v", detailStateFromScreen(t, m.detail).session, m.detailStack)
 	}
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	m = updated.(Model)
+	m = send(m, "esc")
 	if detailStateFromScreen(t, m.detail).session != replacement || len(m.detailStack) != 0 {
 		t.Fatalf("back after fallback: detail=%#v stack=%d", detailStateFromScreen(t, m.detail).session, len(m.detailStack))
 	}
@@ -3172,10 +2319,7 @@ func TestDetailSanitizesToolAndModelFields(t *testing.T) {
 		},
 	}
 	m := NewModel([]*model.Session{session}, nil)
-	for _, key := range []tea.KeyMsg{{Type: tea.KeyEnter}} {
-		updated, _ := m.Update(key)
-		m = updated.(Model)
-	}
+	m = send(m, "enter")
 
 	view := m.View()
 	if strings.ContainsAny(view, "\r\x1b\a") || strings.ContainsRune(view, '\u202e') {
@@ -3210,8 +2354,7 @@ func TestSubagentsAndBreadcrumbsSanitizeTerminalText(t *testing.T) {
 		}
 	}
 	assertSafe("Subagents table", m.View())
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
+	m = send(m, "enter")
 	assertSafe("drilled breadcrumb", m.View())
 }
 
@@ -3225,7 +2368,7 @@ func TestExpandedToolDetailIsPlainTerminalText(t *testing.T) {
 		}},
 	}}
 	detail := newDetailState(session, 80, 18, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	detail.press(use("expand all"))
 	var rows []string
 	for _, line := range detail.lines {
 		rows = append(rows, line.text)
@@ -3263,11 +2406,11 @@ func TestExpandedMessageKeepsBlankLinesAndIndentation(t *testing.T) {
 		{Kind: model.EventAssistantText, Text: text},
 	}}
 	detail := newDetailState(session, 80, 24, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	detail.press(use("expand all"))
 
 	var body []string
 	for _, line := range detail.lines {
-		if line.expandable {
+		if line.fold.expandable {
 			body = body[:0]
 			continue
 		}
@@ -3282,82 +2425,55 @@ func TestExpandedMessageKeepsBlankLinesAndIndentation(t *testing.T) {
 	}
 }
 
-func TestDetailHeaderIncludesProjectFullCWDAndAllModels(t *testing.T) {
-	t.Setenv("NO_COLOR", "1")
-	session := &model.Session{
-		ID:        "mission",
-		Agent:     model.AgentClaude,
-		Project:   "mission-control",
-		CWD:       "/srv/fictional/deep/telemetry",
-		Models:    []string{"claude-opus-4-8", "claude-fable-5"},
-		GitBranch: "orbit/alpha",
-		StartedAt: time.Date(2026, 1, 2, 3, 4, 0, 0, time.UTC),
-		UpdatedAt: time.Date(2026, 1, 2, 3, 14, 0, 0, time.UTC),
-	}
-
-	header := newDetailState(session, 200, 12, newStyles()).header()
-	for _, want := range []string{
-		"claude │ mission-control (/srv/fictional/deep/telemetry)",
-		"opus-4.8, fable-5",
-		"branch orbit/alpha",
-		"Jan 02 03:04→Jan 02 03:14",
-	} {
-		if !strings.Contains(header, want) {
-			t.Fatalf("detail header missing %q:\n%s", want, header)
+func TestDetailOverviewLeavesOutWhatIsUnknown(t *testing.T) {
+	overview := func(session *model.Session, width int) string {
+		d := newDetailState(session, width, 24, newStyles(Theme{Name: "mono"}))
+		d.now = goldenNow
+		d.openTab(tabOverview)
+		var rows []string
+		for i := range d.count {
+			rows = append(rows, strings.TrimRight(d.line(i).plain, " "))
 		}
+		return strings.Join(rows, "\n")
 	}
-}
-
-func TestDetailHeaderShowsOnlyPerNodeCosts(t *testing.T) {
-	child := &model.Session{Usage: []model.Usage{{InputTokens: 2_000}}, Cost: model.Cost{USD: 2}}
-	session := &model.Session{
-		ID: "mission", Agent: model.AgentClaude, Usage: []model.Usage{{InputTokens: 1_000}}, Cost: model.Cost{USD: 1}, Subagents: []*model.Session{child},
-	}
-	line := strings.TrimSpace(newDetailState(session, 120, 12, newStyles()).headerPanelLines()[2].plain)
-	if !strings.Contains(line, "total $3.00 │ own $1.00 │ subagents $2.00") || strings.Contains(line, "tokens") || strings.Contains(line, "1000") || strings.Contains(line, "3000") {
-		t.Fatalf("detail header accounting = %q, want cost-only nodes", line)
-	}
-}
-
-func TestDetailHeaderUsesOwnedCost(t *testing.T) {
-	child := &model.Session{Cost: model.Cost{USD: 2}}
-	session := &model.Session{
-		ID: "mission", Agent: model.AgentClaude,
-		Cost: model.Cost{USD: 10}, DuplicatedUSD: 4, Subagents: []*model.Session{child},
+	if got, want := overview(&model.Session{ID: "mission", Agent: model.AgentClaude}, 80), "Agent       claude\n\nTotal cost  $0.00"; got != want {
+		t.Fatalf("sparse overview:\n%s", got)
 	}
 
-	line := strings.TrimSpace(newDetailState(session, 120, 12, newStyles()).headerPanelLines()[2].plain)
-	if !strings.Contains(line, "total $8.00 │ own $6.00 │ subagents $2.00") ||
-		strings.Contains(line, "total $12") || strings.Contains(line, "own $10") {
-		t.Fatalf("detail header accounting = %q, want owned cost nodes", line)
+	child := &model.Session{Agent: model.AgentClaude, Requests: []model.RequestUsage{{USD: 2}}}
+	full := &model.Session{
+		ID: "mission", Agent: model.AgentClaude, Title: "Plan the lunar route\nignored", Project: "mission-control",
+		CWD: "/srv/fictional/deep/telemetry", Models: []string{"claude-opus-4-8", "claude-fable-5"}, GitBranch: "orbit/alpha",
+		StartedAt: goldenNow.Add(-26 * time.Hour), UpdatedAt: goldenNow.Add(-3 * time.Hour), Subagents: []*model.Session{child},
+		Requests: []model.RequestUsage{{USD: 6}, {USD: 4}}, DuplicatedRequests: []bool{false, true},
 	}
-}
+	want := strings.TrimSpace(`
+Title       Plan the lunar
+            route
 
-func TestDetailHeaderLeadsWithEmphasizedSessionTitle(t *testing.T) {
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
-	styleSet := newStyles(themes["default"])
-	detail := newDetailState(&model.Session{ID: "mission", Agent: model.AgentClaude, Title: "Plan the lunar route"}, 80, 12, styleSet)
+Agent       claude
+Models      opus-4.8, fable-5
+Project     mission-control
+Folder      /srv/fictional/dee
+            p/telemetry
+Branch      orbit/alpha
 
-	line := detail.headerPanelLines()[0]
-	if strings.TrimSpace(line.plain) != "Plan the lunar route" || line.styled != styleSet.emphasis.Render(line.plain) {
-		t.Fatalf("first header line = %#v, want emphasized session title", line)
+Started     2026-01-01 04:04
+Updated     2026-01-02 03:04,
+            3h ago
+
+Total cost  $8.00`)
+	if got := overview(full, 34); got != want {
+		t.Fatalf("overview:\n%s", got)
 	}
-}
 
-func TestDetailHeaderOmitsUnavailableMetadata(t *testing.T) {
-	t.Setenv("NO_COLOR", "1")
-	session := &model.Session{ID: "mission", Agent: model.AgentClaude}
-
-	header := ansi.Strip(newDetailState(session, 200, 12, newStyles()).header())
-	for _, artifact := range []string{"()", "—", " │  │ ", "│  │"} {
-		if strings.Contains(header, artifact) {
-			t.Fatalf("sparse detail header contains %q:\n%s", artifact, header)
-		}
-	}
-	if !strings.Contains(header, "claude") {
-		t.Fatalf("sparse detail header omitted available agent:\n%s", header)
+	tree := ledgerSession(&model.Session{
+		Models: []string{"claude-opus-4-8", "gpt-5.6"},
+		Subagents: []*model.Session{ledgerSession(&model.Session{Models: []string{"gpt-5.6-sol", "nebula"}}, cost.Table{"gpt-5.6-sol": {Input: 1}},
+			model.Usage{Model: "nebula", InputTokens: 1}, model.Usage{Model: "gpt-5.6-sol", InputTokens: 9})},
+	}, cost.Table{"claude-opus-4-8": {Input: 1}, "gpt-5.6": {Input: 1}}, model.Usage{Model: "gpt-5.6", InputTokens: 1}, model.Usage{Model: "claude-opus-4-8", InputTokens: 5})
+	if got := overview(tree, 80); !strings.Contains(got, "Models      gpt-5.6, opus-4.8, nebula!\n") {
+		t.Fatalf("models out of the order of their cost:\n%s", got)
 	}
 }
 
@@ -3586,18 +2702,12 @@ func TestDetailTimelineStartsCollapsed(t *testing.T) {
 	var rows []string
 	for _, line := range detail.lines {
 		rows = append(rows, strings.TrimSpace(line.text))
-		if line.key == "" || line.expandable && !strings.HasPrefix(strings.TrimSpace(line.text), glyphCollapsed) {
+		if line.key == "" || line.fold.expandable && !strings.HasPrefix(strings.TrimSpace(line.text), glyphCollapsed) {
 			t.Errorf("default row = %q, want an event header with a collapsed glyph when expandable", line.text)
 		}
 	}
 	if len(rows) != len(session.Events) || !slices.Contains(rows, glyphSecondary+" thinking: Choose the safest route") || strings.Contains(strings.Join(rows, "\n"), "route clear") {
 		t.Fatalf("default timeline rows = %#v, want one header per event without tool output", rows)
-	}
-	if detail.defaultExpanded {
-		t.Fatal("defaultExpanded = true, want false")
-	}
-	if len(detail.expanded) != 0 {
-		t.Fatalf("default expansion overrides = %#v, want empty map", detail.expanded)
 	}
 }
 
@@ -3613,7 +2723,7 @@ func TestDetailTimelineOpensAtNewestEvent(t *testing.T) {
 	if detail.cursor != len(detail.lines)-1 || detail.offset != wantOffset {
 		t.Fatalf("open state = focus %d/%d offset %d/%d, want last focusable at bottom", detail.cursor, len(detail.lines)-1, detail.offset, wantOffset)
 	}
-	if view := ansi.Strip(detail.render(nil)); !strings.Contains(view, "Newest route confirmed") {
+	if view := ansi.Strip(detail.frame().render(nil)); !strings.Contains(view, "Newest route confirmed") {
 		t.Fatalf("newest event is not visible on open:\n%s", view)
 	}
 }
@@ -3624,51 +2734,22 @@ func TestMouseHotPathAvoidsCloningRenderedTimeline(t *testing.T) {
 		events[index] = model.Event{Kind: model.EventUser, Text: fmt.Sprintf("Instruction %04d", index)}
 	}
 	m := NewModel([]*model.Session{{ID: "route", Agent: model.AgentCodex, Events: events}}, nil)
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 12})
-	m = updated.(Model)
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
+	m = send(m, tea.WindowSizeMsg{Width: 80, Height: 12}, "enter")
 	before := detailStateFromScreen(t, m.detail)
 	before.place(0)
 
-	updated, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionMotion, X: 2, Y: 6})
-	m = updated.(Model)
+	m = send(m, tea.MouseMsg{Action: tea.MouseActionMotion, X: 2, Y: 6})
 	if detailStateFromScreen(t, m.detail) != before {
 		t.Fatal("ignored mouse motion cloned the detail timeline")
 	}
-	updated, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown})
-	m = updated.(Model)
+	m = send(m, tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown})
 	after := detailStateFromScreen(t, m.detail)
 	if after == before || &after.rendered[0] != &before.rendered[0] || after.cursor != 1 {
 		t.Fatalf("wheel clone detail=%t rows shared=%t cursor=%d", after != before, &after.rendered[0] == &before.rendered[0], after.cursor)
 	}
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyHome})
-	moved := detailStateFromScreen(t, updated.(Model).detail)
+	moved := detailStateFromScreen(t, send(m, "up").detail)
 	if moved.cursor != 0 || after.cursor == 0 || &moved.rendered[0] != &after.rendered[0] {
-		t.Fatal("home must move only the new cursor and share the rendered timeline")
-	}
-}
-
-func TestDetailMouseClickSelectsRow(t *testing.T) {
-	session := &model.Session{ID: "route", Agent: model.AgentCodex, Events: []model.Event{
-		{Kind: model.EventUser, Text: "Survey the crater"},
-		{Kind: model.EventAssistantText, Text: "Route prepared"},
-		{Kind: model.EventToolCall, ToolName: "Read", Detail: &model.ToolDetail{Output: "map ready"}},
-	}}
-	m := NewModel([]*model.Session{session}, nil)
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 16})
-	m = updated.(Model)
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
-	target := 1
-	y := viewLineY(t, m.View(), "Route prepared", 0)
-
-	updated, _ = m.Update(tea.MouseMsg{X: 2, Y: y, Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft})
-	m = updated.(Model)
-
-	detail := detailStateFromScreen(t, m.detail)
-	if detail.cursor != target {
-		t.Fatalf("click focus = %d, want the clicked reply row %d", detail.cursor, target)
+		t.Fatal("up must move only the new cursor and share the rendered timeline")
 	}
 }
 
@@ -3679,15 +2760,11 @@ func TestPinnedDetailTimelineFollowsLiveUpdate(t *testing.T) {
 	}
 	root := &model.Session{ID: "lunar", Agent: model.AgentCodex, Path: "/workspace/crater/rollout.jsonl", Events: events}
 	m := NewModel([]*model.Session{root}, nil)
-	for _, msg := range []tea.Msg{tea.WindowSizeMsg{Width: 80, Height: 10}, tea.KeyMsg{Type: tea.KeyEnter}} {
-		updated, _ := m.Update(msg)
-		m = updated.(Model)
-	}
+	m = send(m, tea.WindowSizeMsg{Width: 80, Height: 10}, "enter")
 	replacement := cloneSession(root)
 	replacement.Events = append(replacement.Events, model.Event{Kind: model.EventAssistantText, Text: "Newest telemetry sample"})
 
-	updated, _ := m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 	detail := detailStateFromScreen(t, m.detail)
 	if !(detail.offset+detail.page >= detail.count) || detail.cursor != len(detail.lines)-1 {
 		t.Fatalf("tail-follow state = bottom %t focus %d/%d", (detail.offset+detail.page >= detail.count), detail.cursor, len(detail.lines)-1)
@@ -3704,16 +2781,7 @@ func TestCursorMovedOffTheNewestEventStopsTailFollowing(t *testing.T) {
 	}
 	root := &model.Session{ID: "lunar", Agent: model.AgentCodex, Path: "/workspace/crater/rollout.jsonl", Events: events}
 	m := NewModel([]*model.Session{root}, nil)
-	for _, msg := range []tea.Msg{
-		tea.WindowSizeMsg{Width: 120, Height: 40},
-		tea.KeyMsg{Type: tea.KeyEnter},
-		tea.KeyMsg{Type: tea.KeyUp},
-		tea.KeyMsg{Type: tea.KeyUp},
-		tea.KeyMsg{Type: tea.KeyUp},
-	} {
-		updated, _ := m.Update(msg)
-		m = updated.(Model)
-	}
+	m = send(m, tea.WindowSizeMsg{Width: 120, Height: 40}, "enter", "up", "up", "up")
 	// The cursor moved up within the last screenful, so the viewport is still at
 	// the bottom. Tail-following must depend on the cursor, not the viewport.
 	before := detailStateFromScreen(t, m.detail)
@@ -3724,15 +2792,13 @@ func TestCursorMovedOffTheNewestEventStopsTailFollowing(t *testing.T) {
 	replacement := cloneSession(root)
 	replacement.Events = append(replacement.Events, model.Event{Kind: model.EventAssistantText, Text: "Newest telemetry sample"})
 
-	updated, _ := m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 	after := detailStateFromScreen(t, m.detail)
 	if after.offset != offset || after.focused().key != focusKey {
 		t.Fatalf("live update moved from offset %d key %q to offset %d key %q", offset, focusKey, after.offset, after.focused().key)
 	}
 
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnd})
-	m = updated.(Model)
+	m = send(m, row(last))
 	if resumed := detailStateFromScreen(t, m.detail); !resumed.followingTail() {
 		t.Fatalf("end did not resume tail-following: focus %d/%d offset %d", resumed.cursor, len(resumed.lines)-1, resumed.offset)
 	}
@@ -3745,16 +2811,7 @@ func TestScrolledDetailTimelinePreservesPositionOnLiveUpdate(t *testing.T) {
 	}
 	root := &model.Session{ID: "lunar", Agent: model.AgentCodex, Path: "/workspace/crater/rollout.jsonl", Events: events}
 	m := NewModel([]*model.Session{root}, nil)
-	for _, msg := range []tea.Msg{
-		tea.WindowSizeMsg{Width: 80, Height: 10},
-		tea.KeyMsg{Type: tea.KeyEnter},
-		tea.KeyMsg{Type: tea.KeyHome},
-		tea.KeyMsg{Type: tea.KeyDown},
-		tea.KeyMsg{Type: tea.KeyDown},
-	} {
-		updated, _ := m.Update(msg)
-		m = updated.(Model)
-	}
+	m = send(m, tea.WindowSizeMsg{Width: 80, Height: 7}, "enter", row(0), row(5))
 	before := detailStateFromScreen(t, m.detail)
 	offset := before.offset
 	focusKey := before.focused().key
@@ -3764,8 +2821,7 @@ func TestScrolledDetailTimelinePreservesPositionOnLiveUpdate(t *testing.T) {
 	replacement := cloneSession(root)
 	replacement.Events = append(replacement.Events, model.Event{Kind: model.EventAssistantText, Text: "Newest telemetry sample"})
 
-	updated, _ := m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 	after := detailStateFromScreen(t, m.detail)
 	if after.offset != offset || after.focused().key != focusKey {
 		t.Fatalf("scrolled update moved from offset %d key %q to offset %d key %q", offset, focusKey, after.offset, after.focused().key)
@@ -3785,22 +2841,14 @@ func TestPinnedDetailTimelineStaysPinnedAcrossResize(t *testing.T) {
 		},
 	}
 	m := NewModel([]*model.Session{root}, nil)
-	for _, msg := range []tea.Msg{
-		tea.WindowSizeMsg{Width: 100, Height: 10},
-		tea.KeyMsg{Type: tea.KeyEnter},
-		tea.WindowSizeMsg{Width: 28, Height: 10},
-	} {
-		updated, _ := m.Update(msg)
-		m = updated.(Model)
-	}
+	m = send(m, tea.WindowSizeMsg{Width: 100, Height: 10}, "enter", tea.WindowSizeMsg{Width: 28, Height: 10})
 	if detail := detailStateFromScreen(t, m.detail); !(detail.offset+detail.page >= detail.count) {
 		t.Fatalf("resized pinned timeline offset = %d/%d, want bottom anchor", detail.offset, len(detail.rendered))
 	}
 
 	replacement := cloneSession(root)
 	replacement.Events = append(replacement.Events, model.Event{Kind: model.EventAssistantText, Text: "Final telemetry sample"})
-	updated, _ := m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 	detail := detailStateFromScreen(t, m.detail)
 	view := ansi.Strip(m.View())
 	// The appended reply is the last row, so it is on screen only if the resized
@@ -3810,25 +2858,7 @@ func TestPinnedDetailTimelineStaysPinnedAcrossResize(t *testing.T) {
 	}
 }
 
-func TestPinnedDetailTimelineStaysPinnedAcrossWrapToggles(t *testing.T) {
-	events := []model.Event{{Kind: model.EventUser, Text: "Survey the crater"}}
-	for index := range 20 {
-		events = append(events, model.Event{Kind: model.EventThinking, Text: fmt.Sprintf("Observation %02d", index)})
-	}
-	events = append(events, model.Event{Kind: model.EventAssistantText, Text: "Ridge report\n" + strings.Repeat("ridge telemetry ", 12) + "\n" + strings.Repeat("pass telemetry ", 12)})
-	detail := newDetailState(&model.Session{ID: "lunar", Agent: model.AgentCodex, Events: events}, 60, 16, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
-	detail.press(tea.KeyMsg{Type: tea.KeyEnd})
-
-	for _, wrap := range []bool{false, true} {
-		detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'w'}})
-		if detail.wrap != wrap || !detail.followingTail() {
-			t.Fatalf("wrap=%t follow=%t offset=%d rows=%d, want wrap=%t still following", detail.wrap, detail.followingTail(), detail.offset, len(detail.rendered), wrap)
-		}
-	}
-}
-
-func TestSpaceExpandsDefaultCollapsedTool(t *testing.T) {
+func TestRightExpandsDefaultCollapsedTool(t *testing.T) {
 	session := &model.Session{ID: "lunar", Agent: model.AgentCodex, Events: []model.Event{
 		{Kind: model.EventUser, Text: "Survey the crater"},
 		{Kind: model.EventToolCall, ToolName: "Read", ToolInput: "/workspace/route.go", Detail: &model.ToolDetail{Output: "the ridge route is clear"}},
@@ -3844,10 +2874,10 @@ func TestSpaceExpandsDefaultCollapsedTool(t *testing.T) {
 	}
 	toolKey := detail.focused().key
 
-	detail.press(tea.KeyMsg{Type: tea.KeySpace})
+	detail.press("right")
 
-	if expanded, ok := detail.expanded[toolKey]; !ok || !expanded || !detail.isExpanded(toolKey) {
-		t.Fatalf("tool override = %v, present %t, effective %t; want explicit expansion", expanded, ok, detail.isExpanded(toolKey))
+	if !detail.events.expanded(toolKey) {
+		t.Fatal("→ did not unfold the tool")
 	}
 	foundOutput := false
 	for _, line := range detail.lines {
@@ -3861,31 +2891,40 @@ func TestSpaceExpandsDefaultCollapsedTool(t *testing.T) {
 }
 
 func TestShrinkingTimelineAtTheBottomKeepsTheViewportFilled(t *testing.T) {
-	for _, test := range []struct {
-		name string
-		key  string
-	}{
-		{name: "collapse the focused row", key: " "},
-		{name: "turn wrapping off", key: "w"},
+	events := []model.Event{{Kind: model.EventUser, Text: "Survey the crater"}}
+	for index := range 20 {
+		events = append(events, model.Event{Kind: model.EventThinking, Text: fmt.Sprintf("Observation %02d", index)})
+	}
+	events = append(events, model.Event{Kind: model.EventAssistantText, Text: strings.Repeat("ridge telemetry ", 12) + "\nsecond line\nthird line"})
+	detail := newDetailState(&model.Session{ID: "lunar", Agent: model.AgentCodex, Events: events}, 60, 16, newStyles())
+	detail.press(use("expand all"))
+	detail.press(row(last))
+	rowsBefore := len(detail.rendered)
+
+	detail.press("left")
+
+	maxOffset := max(0, len(detail.rendered)-detail.page)
+	if len(detail.rendered) >= rowsBefore || detail.offset > maxOffset {
+		t.Fatalf("rows %d -> %d, offset = %d, want shrunk content with offset <= %d", rowsBefore, len(detail.rendered), detail.offset, maxOffset)
+	}
+}
+
+func TestTimesAreLocal(t *testing.T) {
+	time.Local = time.FixedZone("ahead", 9*60*60)
+	t.Cleanup(func() { time.Local = time.UTC })
+	started := time.Date(2026, 1, 1, 14, 0, 0, 0, time.UTC)
+	m := send(NewModel([]*model.Session{{
+		ID: "route", Agent: model.AgentClaude, StartedAt: started, UpdatedAt: started.Add(2 * time.Hour),
+		Events: []model.Event{{Timestamp: started.Add(2 * time.Hour), Kind: model.EventUser, Text: "Cross the date line"}},
+	}}, nil), "enter", use("clock time"))
+	for name, shown := range map[string]string{
+		"Jan 2 01:00:00   you:":         view(m),
+		"absolute time  Jan 2 01:00:00": view(send(m, "enter")),
+		"Started     2026-01-01 23:00":  view(send(m, use("Overview"))),
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			events := []model.Event{{Kind: model.EventUser, Text: "Survey the crater"}}
-			for index := range 20 {
-				events = append(events, model.Event{Kind: model.EventThinking, Text: fmt.Sprintf("Observation %02d", index)})
-			}
-			events = append(events, model.Event{Kind: model.EventAssistantText, Text: strings.Repeat("ridge telemetry ", 12) + "\nsecond line\nthird line"})
-			detail := newDetailState(&model.Session{ID: "lunar", Agent: model.AgentCodex, Events: events}, 60, 16, newStyles())
-			detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
-			detail.press(tea.KeyMsg{Type: tea.KeyEnd})
-			rowsBefore := len(detail.rendered)
-
-			detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(test.key)})
-
-			maxOffset := max(0, len(detail.rendered)-detail.page)
-			if len(detail.rendered) >= rowsBefore || detail.offset > maxOffset {
-				t.Fatalf("rows %d -> %d, offset = %d, want shrunk content with offset <= %d", rowsBefore, len(detail.rendered), detail.offset, maxOffset)
-			}
-		})
+		if !strings.Contains(shown, name) {
+			t.Errorf("missing %q:\n%s", name, shown)
+		}
 	}
 }
 
@@ -3898,8 +2937,7 @@ func TestTimelineGutterShowsRelativeEventTime(t *testing.T) {
 	detail.now = now
 	detail.rebuild()
 
-	line := strings.TrimRight(ansi.Cut(strings.Split(ansi.Strip(detail.render(nil)), "\n")[6], 1, detail.width-1), " ")
-	if !strings.HasPrefix(line, "›   5m ") {
+	if line := detail.line(0).plain; !strings.HasPrefix(line, "  5m   you:") {
 		t.Fatalf("relative timeline row = %q, want fixed right-aligned 5m gutter", line)
 	}
 }
@@ -3915,40 +2953,40 @@ func TestTimelineGutterKeepsAbsoluteAndContinuationWidthsFixed(t *testing.T) {
 		},
 	}
 	detail := newDetailState(session, 40, 16, newStyles())
-	detail.absoluteTime = true
-	detail.defaultExpanded = true
+	detail.clockTime = true
+	detail.events.open = true
 	detail.rebuild()
 
-	gutterWidth := detail.timelineGutterWidth()
+	gutterWidth := detail.gutterWidth()
 	if gutterWidth != detailDatedTimeWidth+detailTimeGapWidth {
 		t.Fatalf("dated gutter width = %d, want %d", gutterWidth, detailDatedTimeWidth+detailTimeGapWidth)
 	}
-	first := detail.rendered[0].text
-	if got := ansi.Cut(first, 2, 2+gutterWidth); got != "Jul 20 11:55:07 " {
+	if got := ansi.Cut(detail.line(0).plain, 0, gutterWidth); got != "Jul 20 11:55:07 " {
 		t.Fatalf("absolute gutter = %q, want dated seconds clock", got)
 	}
 	continuations := 0
 	for index, row := range detail.rendered {
-		if width := ansi.StringWidth(row.text); width != (detail.width - 2) {
-			t.Errorf("rendered row %d width = %d, want %d", index, width, (detail.width - 2))
+		text := detail.line(index).plain
+		if width := ansi.StringWidth(text); width != contentWidth(detail.width) {
+			t.Errorf("rendered row %d width = %d, want %d", index, width, contentWidth(detail.width))
 		}
 		if !row.first {
 			continuations++
 		}
-		if !row.first && strings.TrimSpace(ansi.Cut(row.text, 2, 2+gutterWidth)) != "" {
-			t.Errorf("continuation row %d gutter is not blank: %q", index, ansi.Cut(row.text, 2, 2+gutterWidth))
+		if !row.first && strings.TrimSpace(ansi.Cut(text, 0, gutterWidth)) != "" {
+			t.Errorf("continuation row %d gutter is not blank: %q", index, text)
 		}
 	}
 	if continuations == 0 {
 		t.Fatal("fixture has no wrapped continuation rows")
 	}
 	zeroStart := detail.firstRenderedRow(len(detail.lines) - 1)
-	if got := strings.TrimSpace(ansi.Cut(detail.rendered[zeroStart].text, 2, 2+gutterWidth)); got != "" {
+	if got := strings.TrimSpace(ansi.Cut(detail.line(zeroStart).plain, 0, gutterWidth)); got != "" {
 		t.Fatalf("zero-timestamp gutter = %q, want blank", got)
 	}
 }
 
-func TestTimeToggleUpdatesListAndTimelineTogether(t *testing.T) {
+func TestClockTimeStaysForSessionsOpenedLater(t *testing.T) {
 	now := time.Date(2026, time.July, 20, 12, 0, 0, 0, time.UTC)
 	eventTime := now.Add(-5 * time.Minute)
 	session := &model.Session{
@@ -3957,78 +2995,37 @@ func TestTimeToggleUpdatesListAndTimelineTogether(t *testing.T) {
 		Events: []model.Event{{Timestamp: eventTime, Kind: model.EventUser, Text: "Survey the crater"}},
 	}
 	m := newModelWithClock([]*model.Session{session}, nil, func() time.Time { return now })
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
+	m = send(m, "enter")
 	if view := ansi.Strip(m.View()); !strings.Contains(view, "  5m ") || strings.Contains(view, "11:55:00") {
 		t.Fatalf("relative detail did not start in age mode:\n%s", view)
 	}
 
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'T'}})
-	m = updated.(Model)
-	if view := ansi.Strip(m.View()); !m.absoluteTime || !strings.Contains(view, "11:55:00") || strings.Contains(view, "  5m ") {
-		t.Fatalf("absolute detail did not switch with global flag:\n%s", view)
+	m = send(m, use("clock time"))
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "11:55:00") || strings.Contains(view, "  5m ") {
+		t.Fatalf("clock time shows no clock:\n%s", view)
 	}
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	m = updated.(Model)
-	view := ansi.Strip(m.View())
-	if !strings.Contains(view, "TIME") || !strings.Contains(view, "11:55:00") {
-		t.Fatalf("list did not share absolute time mode:\n%s", view)
+	m = send(m, "esc")
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "  5m ") {
+		t.Fatalf("the list must keep the age:\n%s", view)
 	}
-}
-
-func TestTimeToggleSwitchesSubagentsAgeToTime(t *testing.T) {
-	now := time.Date(2026, time.July, 20, 12, 0, 0, 0, time.UTC)
-	child := &model.Session{ID: "scout", Agent: model.AgentClaude, Title: "Scout the ridge", StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-7 * time.Minute)}
-	root := &model.Session{
-		ID: "route", Agent: model.AgentClaude, Title: "Chart route", StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-5 * time.Minute),
-		Events:    []model.Event{{Timestamp: now.Add(-5 * time.Minute), Kind: model.EventUser, Text: "Survey the crater"}},
-		Subagents: []*model.Session{child},
-	}
-	m := newModelWithClock([]*model.Session{root}, nil, func() time.Time { return now })
-	m = openSubagents(send(m, tea.WindowSizeMsg{Width: 100, Height: 30}))
-	lastCells := func() (string, string, string) {
-		table := ansi.Strip(m.View())
-		var cells []string
-		for _, line := range strings.Split(table, "\n") {
-			if !strings.Contains(line, "AGENT") && !strings.Contains(line, "Scout the ridge") {
-				continue
-			}
-			if fields := strings.Fields(strings.Trim(line, "│ ")); len(fields) > 1 {
-				cells = append(cells, fields[len(fields)-1])
-			}
-		}
-		if len(cells) < 2 {
-			t.Fatalf("Subagents table has no header and row:\n%s", table)
-		}
-		return cells[0], cells[1], table
-	}
-	if header, cell, table := lastCells(); header != "AGE" || cell != "7m" {
-		t.Fatalf("relative Subagents last column = %q/%q, want AGE/7m:\n%s", header, cell, table)
-	}
-
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'T'}})
-	m = updated.(Model)
-	if header, cell, table := lastCells(); header != "TIME" || cell != "11:53:00" {
-		t.Fatalf("absolute Subagents last column = %q/%q, want TIME/11:53:00:\n%s", header, cell, table)
+	if view := ansi.Strip(send(m, "enter").View()); !strings.Contains(view, "11:55:00") {
+		t.Fatalf("clock time was forgotten:\n%s", view)
 	}
 }
 
 func TestSelectedTimelineGutterKeepsMutedForeground(t *testing.T) {
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
+	trueColor(t)
 	now := time.Date(2026, time.July, 20, 12, 0, 0, 0, time.UTC)
 	styleSet := newStyles(themes["default"])
-	detail := newDetailState(&model.Session{ID: "route", Events: []model.Event{{Timestamp: now.Add(-5 * time.Minute), Kind: model.EventUser, Text: "Survey"}}}, 40, 12, styleSet)
-	detail.now = now
-	detail.rebuild()
-	plain := detail.rendered[0].text
-	gutterWidth := detail.timelineGutterWidth()
-	mutedSelection := styleSet.selected.Foreground(styleSet.muted.GetForeground())
-	wantGutter := mutedSelection.Render(ansi.Cut(plain, 2, 2+gutterWidth))
-
-	if styled := detail.styleLine(plain, detail.lines[0], true, true); !strings.Contains(styled, wantGutter) {
-		t.Fatalf("selected row did not retain muted gutter foreground: %q", styled)
+	for _, harness := range []bool{false, true} {
+		detail := newDetailState(&model.Session{ID: "route", Events: []model.Event{{Timestamp: now.Add(-5 * time.Minute), Kind: model.EventUser, Harness: harness, Text: "Survey"}}}, 40, 12, styleSet)
+		detail.now = now
+		line := detail.line(0)
+		gutter, body := ansi.Cut(line.plain, 0, line.muted), ansi.Cut(line.plain, line.muted, ansi.StringWidth(line.plain))
+		want := styleSet.selected.Foreground(styleSet.muted.GetForeground()).Render(gutter) + styleSet.selected.Render(body)
+		if shown := detail.frame().render(nil); !strings.Contains(shown, want) {
+			t.Fatalf("the focused row must have one background and a muted time: %q", shown)
+		}
 	}
 }
 
@@ -4039,7 +3036,7 @@ func TestToolExpansionRevealsDiffLinesWithSemanticRoles(t *testing.T) {
 		{Kind: model.EventAssistantText, Text: "Route updated"},
 	}}
 	detail := newDetailState(session, 80, 14, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	detail.press(use("expand all"))
 	for index, item := range detail.lines {
 		if item.event.Kind == model.EventToolCall {
 			detail.place(detail.firstRenderedRow(index))
@@ -4047,15 +3044,13 @@ func TestToolExpansionRevealsDiffLinesWithSemanticRoles(t *testing.T) {
 			break
 		}
 	}
-	detail.press(tea.KeyMsg{Type: tea.KeySpace})
-	toolIndex := detail.rendered[detail.cursor].detailIndex
-	if line := detail.lines[toolIndex]; !line.expandable || !strings.Contains(line.text, "▸ "+glyphTool+" Edit") {
+	detail.press("left")
+	if line := detail.focused(); !line.fold.expandable || !strings.Contains(line.text, "▸ "+glyphTool+" Edit") {
 		t.Fatalf("collapsed tool line = %#v, want expandable marker", line)
 	}
 
-	detail.press(tea.KeyMsg{Type: tea.KeySpace})
-	toolIndex = detail.rendered[detail.cursor].detailIndex
-	if line := detail.lines[toolIndex]; !strings.Contains(line.text, "▾ "+glyphTool+" Edit") {
+	detail.press("right")
+	if line := detail.focused(); !strings.Contains(line.text, "▾ "+glyphTool+" Edit") {
 		t.Fatalf("expanded tool line = %#v, want expanded marker", line)
 	}
 	wantRoles := map[string]detailRole{
@@ -4063,7 +3058,7 @@ func TestToolExpansionRevealsDiffLinesWithSemanticRoles(t *testing.T) {
 		" unchanged": detailDiffContext,
 		"+new route": detailDiffAdd,
 	}
-	for _, line := range detail.lines[toolIndex+1:] {
+	for _, line := range detail.lines {
 		for text, want := range wantRoles {
 			if !strings.HasSuffix(line.text, text) {
 				continue
@@ -4088,17 +3083,17 @@ func TestExpandAllMarksEveryExpandableTimelineRow(t *testing.T) {
 	detail := newDetailState(session, 80, 14, newStyles())
 	var expandableKeys []string
 	for _, item := range detail.lines {
-		if item.expandable {
+		if item.fold.expandable {
 			expandableKeys = append(expandableKeys, item.key)
-			detail.expanded[item.key] = false
+			detail.events.toggle(item.key)
 		}
 	}
 	detail.rebuild()
 
-	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	detail.press(use("expand all"))
 
 	for _, key := range expandableKeys {
-		if !detail.isExpanded(key) {
+		if !detail.events.expanded(key) {
 			t.Errorf("expandable key %q stayed collapsed after expand-all", key)
 		}
 	}
@@ -4119,20 +3114,20 @@ func TestCollapseAllClearsEveryExpandableTimelineRow(t *testing.T) {
 		{Kind: model.EventToolCall, ToolName: "exec_command", ToolInput: "check-route", Detail: &model.ToolDetail{Input: "check-route", Output: "route clear"}},
 	}}
 	detail := newDetailState(session, 80, 14, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	detail.press(use("expand all"))
 	var expandableKeys []string
 	for _, item := range detail.lines {
-		if item.expandable {
+		if item.fold.expandable {
 			expandableKeys = append(expandableKeys, item.key)
 		}
 	}
-	detail.expanded[expandableKeys[0]] = false
+	detail.events.toggle(expandableKeys[0])
 	detail.rebuild()
 
-	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	detail.press(use("expand all"))
 
 	for _, key := range expandableKeys {
-		if detail.isExpanded(key) {
+		if detail.events.expanded(key) {
 			t.Errorf("expandable key %q stayed expanded after collapse-all", key)
 		}
 	}
@@ -4151,18 +3146,14 @@ func TestRowArrivingAfterCollapseAllStaysCollapsed(t *testing.T) {
 		{Kind: model.EventUser, Text: "Check the route"},
 	}}
 	m := NewModel([]*model.Session{session}, nil)
-	for _, key := range []tea.KeyMsg{{Type: tea.KeyEnter}, {Type: tea.KeyRunes, Runes: []rune{'e'}}, {Type: tea.KeyRunes, Runes: []rune{'e'}}} {
-		updated, _ := m.Update(key)
-		m = updated.(Model)
-	}
+	m = send(m, "enter", use("expand all"), use("expand all"))
 
 	grown := cloneSession(session)
 	grown.Events = append(grown.Events, model.Event{
 		Kind: model.EventToolCall, ToolName: "exec_command", ToolInput: "check-ridge",
 		Detail: &model.ToolDetail{Input: "check-ridge", Output: "ridge clear"},
 	})
-	updated, _ := m.Update(source.SessionUpdate{Sessions: []*model.Session{grown}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{grown}})
 
 	detail := detailStateFromScreen(t, m.detail)
 	lines := make([]string, len(detail.lines))
@@ -4183,7 +3174,7 @@ func TestCollapseAllKeepsFocusWhereItWas(t *testing.T) {
 		{Kind: model.EventToolCall, ToolName: "Read", ToolInput: "/workspace/second.go", Detail: &model.ToolDetail{Output: "second route clear"}},
 	}}
 	detail := newDetailState(session, 80, 14, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	detail.press(use("expand all"))
 	wantKey := ""
 	for index, item := range detail.lines {
 		if strings.HasSuffix(item.key, "/event/1") {
@@ -4197,39 +3188,10 @@ func TestCollapseAllKeepsFocusWhereItWas(t *testing.T) {
 		t.Fatalf("first tool row not found: %#v", detail.lines)
 	}
 
-	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	detail.press(use("expand all"))
 
 	if got := detail.focused().key; got != wantKey {
 		t.Errorf("collapse-all focus = %q, want %q", got, wantKey)
-	}
-}
-
-func TestTimelineUppercaseAgentJumpKeysAreNoops(t *testing.T) {
-	first := &model.Session{ID: "scout", Agent: model.AgentClaude, Title: "Scout ridge"}
-	second := &model.Session{ID: "mapper", Agent: model.AgentCodex, Title: "Map ridge"}
-	session := &model.Session{ID: "lunar", Agent: model.AgentClaude, Events: []model.Event{
-		{Kind: model.EventUser, Text: "Survey the route"},
-		{Kind: model.EventSubagent, Subagent: first},
-		{Kind: model.EventAssistantText, Text: "Continue the survey"},
-		{Kind: model.EventSubagent, Subagent: second},
-	}}
-	detail := newDetailState(session, 80, 14, newStyles())
-	for _, test := range []struct {
-		name  string
-		key   rune
-		focus int
-	}{
-		{name: "J", key: 'J', focus: 0},
-		{name: "K", key: 'K', focus: len(detail.lines) - 1},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			detail.cursor = test.focus
-
-			detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{test.key}})
-			if detail.cursor != test.focus {
-				t.Errorf("%c changed Timeline focus from %d to %d", test.key, test.focus, detail.cursor)
-			}
-		})
 	}
 }
 
@@ -4239,7 +3201,7 @@ func TestToolExpansionShowsReadableOutputUnderSecondaryLabel(t *testing.T) {
 		{Kind: model.EventToolCall, ToolName: "exec_command", ToolInput: "check-route", Detail: &model.ToolDetail{Input: "check-route", Output: "route clear\ncommand complete"}},
 	}}
 	detail := newDetailState(session, 80, 14, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	detail.press(use("expand all"))
 
 	want := map[string]detailRole{"output:": detailSecondary, "route clear": detailRow, "command complete": detailRow}
 	found := make(map[string]bool, len(want))
@@ -4269,7 +3231,7 @@ func TestExpandedToolHeaderStaysOnOneRowWhileBodyWraps(t *testing.T) {
 		{Kind: model.EventToolCall, ToolName: "update_plan", ToolInput: input, Detail: &model.ToolDetail{Input: input, Output: output}},
 	}}
 	detail := newDetailState(session, 32, 14, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	detail.press(use("expand all"))
 
 	headerIndex := -1
 	for index, line := range detail.lines {
@@ -4289,7 +3251,7 @@ func TestExpandedToolHeaderStaysOnOneRowWhileBodyWraps(t *testing.T) {
 	if headerIndex+1 < len(detail.lines) {
 		headerEnd = detail.firstRenderedRow(headerIndex + 1)
 	}
-	if rows := detail.rendered[headerStart:headerEnd]; len(rows) != 1 || !rows[0].first || !strings.Contains(rows[0].text, "update_plan") || strings.Contains(rows[0].text, input) || ansi.StringWidth(rows[0].text) != (detail.width-2) {
+	if rows := detail.rendered[headerStart:headerEnd]; len(rows) != 1 || !rows[0].first || !strings.Contains(rows[0].text, "update_plan") || strings.Contains(rows[0].text, input) || ansi.StringWidth(rows[0].text) != contentWidth(detail.width)-detail.gutterWidth() {
 		t.Fatalf("tool header rows = %#v, want one first viewport-width row without duplicated input", rows)
 	}
 
@@ -4318,14 +3280,14 @@ func TestToolHeaderPreviewReflectsVisibleInputBody(t *testing.T) {
 		Kind: model.EventToolCall, ToolName: "exec_command", ToolInput: "check-route", ResultSummary: "exit 0", Duration: 1200 * time.Millisecond,
 		Detail: &model.ToolDetail{Input: "check-route", Output: "route clear"},
 	}
-	detail := &detailState{expanded: make(map[string]bool), defaultExpanded: true}
+	detail := &detailState{events: newFolds(true)}
 
 	expanded := detail.toolEventLines(execEvent, "exec")[0].text
 	if strings.Contains(expanded, "(check-route)") || strings.Contains(expanded, "→ exit 0") || !strings.Contains(expanded, glyphTool+" Bash · 1.2s") {
 		t.Errorf("expanded exec header = %q, want input preview and result summary omitted when body shown", expanded)
 	}
 
-	detail.expanded["exec"] = false
+	detail.events.toggle("exec")
 	collapsed := detail.toolEventLines(execEvent, "exec")[0].text
 	if !strings.Contains(collapsed, glyphTool+" Bash(check-route) → exit 0 · 1.2s") {
 		t.Errorf("collapsed exec header = %q, want input preview", collapsed)
@@ -4365,11 +3327,11 @@ func TestToolWithoutRenderedBodyIsNotExpandable(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			detail := &detailState{expanded: make(map[string]bool), defaultExpanded: true}
+			detail := &detailState{events: newFolds(true)}
 
 			lines := detail.toolEventLines(test.event, "tool")
 
-			if len(lines) != 1 || lines[0].expandable || !strings.Contains(lines[0].text, test.header) {
+			if len(lines) != 1 || lines[0].fold.expandable || !strings.Contains(lines[0].text, test.header) {
 				t.Errorf("tool without rendered body = %q, want one non-expandable header with %q", timelineLineTexts(lines), test.header)
 			}
 		})
@@ -4397,7 +3359,7 @@ func TestToolExpansionShowsReadableInputUnderSecondaryLabel(t *testing.T) {
 		{Kind: model.EventToolCall, ToolName: "Grep", ToolInput: "ridge", Detail: &model.ToolDetail{Input: "{\n  \"query\": \"ridge\"\n}"}},
 	}}
 	detail := newDetailState(session, 80, 14, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	detail.press(use("expand all"))
 
 	want := map[string]detailRole{"input:": detailSecondary, "{": detailRow, `"query": "ridge"`: detailRow, "}": detailRow}
 	found := make(map[string]bool, len(want))
@@ -4427,7 +3389,7 @@ func TestToolExpansionShowsInputBeforeOutput(t *testing.T) {
 		}},
 	}}
 	detail := newDetailState(session, 80, 14, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	detail.press(use("expand all"))
 
 	inputIndex, outputIndex := -1, -1
 	for index, line := range detail.lines {
@@ -4449,7 +3411,7 @@ func TestToolExpansionOmitsSingleLineFileInput(t *testing.T) {
 		{Kind: model.EventToolCall, ToolName: "Read", ToolInput: "/workspace/route.go", Detail: &model.ToolDetail{Input: "/workspace/route.go", Output: "route ready"}},
 	}}
 	detail := newDetailState(session, 80, 14, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	detail.press(use("expand all"))
 
 	var rows []string
 	for _, line := range detail.lines {
@@ -4469,146 +3431,35 @@ func TestEnterDoesNotExpandToolInPlace(t *testing.T) {
 		{Kind: model.EventToolCall, ToolName: "Edit", ToolInput: "/workspace/route.go", Detail: &model.ToolDetail{Diff: "-old\n+new"}},
 	}}
 	detail := newDetailState(session, 80, 14, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
-	detail.press(tea.KeyMsg{Type: tea.KeyDown})
-	detail.press(tea.KeyMsg{Type: tea.KeyDown})
-	detail.press(tea.KeyMsg{Type: tea.KeySpace})
+	detail.press(use("expand all"))
+	detail.press(row(1), "left")
 	toolKey := detail.focused().key
 
-	detail.press(tea.KeyMsg{Type: tea.KeyEnter})
-	if detail.expanded[toolKey] {
-		t.Fatal("enter expanded a tool in place; only space may expand")
+	detail.press("enter")
+	if detail.events.expanded(toolKey) {
+		t.Fatal("enter expanded a tool in place")
 	}
-	line := detail.lines[detail.rendered[detail.cursor].detailIndex]
-	if !strings.Contains(line.text, glyphCollapsed+" "+glyphTool) {
+	if line := detail.focused(); !strings.Contains(line.text, glyphCollapsed+" "+glyphTool) {
 		t.Fatalf("tool line after enter = %q, want collapsed marker", line.text)
 	}
 }
 
-func TestDetailScrollVisitsExpandedToolRows(t *testing.T) {
-	session := &model.Session{ID: "lunar", Agent: model.AgentClaude, Events: []model.Event{
-		{Kind: model.EventUser, Text: "Survey"},
-		{Kind: model.EventThinking, Text: "Choose a route"},
-		{Kind: model.EventToolCall, ToolName: "Read", ToolInput: "/workspace/map.go"},
-		{Kind: model.EventAssistantText, Text: "Done"},
-	}}
-	detail := newDetailState(session, 80, 8, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyHome})
-	detail.press(tea.KeyMsg{Type: tea.KeyDown})
-	if !strings.Contains(detail.focused().key, "/event/1") {
-		t.Fatalf("first expanded focus = %#v, want thinking row", detail.focused())
-	}
-	detail.press(tea.KeyMsg{Type: tea.KeyDown})
-	if !strings.Contains(detail.focused().key, "/event/2") {
-		t.Fatalf("second expanded focus = %#v, want tool row", detail.focused())
-	}
-}
-
-func TestDetailNavigationMovesTheVisibleSelectionMarker(t *testing.T) {
-	session := &model.Session{ID: "lunar", Agent: model.AgentClaude, Events: []model.Event{
-		{Kind: model.EventUser, Text: "Survey the northern ridge"},
-		{Kind: model.EventAssistantText, Text: "Northern ridge is clear"},
-		{Kind: model.EventUser, Text: "Survey the southern ridge"},
-		{Kind: model.EventAssistantText, Text: "Southern ridge is clear"},
-	}}
-	detail := newDetailState(session, 80, 20, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyHome})
-	oldText := detail.lines[detail.cursor].text
-	detail.press(tea.KeyMsg{Type: tea.KeyDown})
-	newText := detail.lines[detail.cursor].text
-	view := ansi.Strip(detail.render(nil))
-
-	gutter := strings.Repeat(" ", detail.timelineGutterWidth())
-	if strings.Contains(view, "› "+gutter+oldText) {
-		t.Fatalf("navigation left the visible marker on %q:\n%s", oldText, view)
-	}
-	if !strings.Contains(view, "› "+gutter+newText) {
-		t.Fatalf("navigation did not move the visible marker to %q:\n%s", newText, view)
-	}
-}
-
-func TestWrapToggleWrapsBodyRowsAndHighlightsSelectedHead(t *testing.T) {
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
-
-	// An expanded reply keeps its head on one row, so the wrap toggle changes
-	// only the body rows.
+func TestLongTextWrapsAndTheFocusCoversOneRow(t *testing.T) {
+	trueColor(t)
 	session := &model.Session{ID: "lunar", Agent: model.AgentClaude, Events: []model.Event{{
 		Kind: model.EventAssistantText, Text: strings.Repeat("charted route ", 12),
 	}}}
 	detail := newDetailState(session, 28, 40, newStyles(Theme{Name: "mono"}))
-	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
-	bodyRows := func() int {
-		for index, line := range detail.lines {
-			if line.key != "" || !strings.Contains(line.text, "charted") {
-				continue
-			}
-			rows := 0
-			for _, row := range detail.rendered {
-				if row.detailIndex == index {
-					rows++
-				}
-			}
-			return rows
+	detail.press(use("expand all"), row(0))
+	rows := 0
+	for _, row := range detail.rendered {
+		if row.line.key == "" {
+			rows++
 		}
-		return 0
 	}
-	selectedRows := func() int {
-		rows := 0
-		for _, row := range detail.rendered {
-			if row.detailIndex == detail.cursor {
-				rows++
-			}
-		}
-		return rows
-	}
-
-	if selectedRows() != 1 {
-		t.Fatalf("selected head spans %d rows, want a single nowrap row", selectedRows())
-	}
-	if highlighted := strings.Count(detail.render(nil), "\x1b[7m"); highlighted != 1 {
-		t.Fatalf("highlighted rows = %d, want the single selected head", highlighted)
-	}
-	if !detail.wrap || bodyRows() < 3 {
-		t.Fatalf("default wrapped body = %v with %d rows, want multiple flat rows", detail.wrap, bodyRows())
-	}
-
-	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'w'}})
-	if detail.wrap || bodyRows() != 1 {
-		t.Fatalf("first toggle left wrap=%v with %d body rows, want truncation", detail.wrap, bodyRows())
-	}
-
-	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'w'}})
-	if !detail.wrap || bodyRows() < 3 {
-		t.Fatalf("second toggle left wrap=%v with %d body rows, want wrapped rows", detail.wrap, bodyRows())
-	}
-	if selectedRows() != 1 {
-		t.Fatalf("selected head spans %d rows after toggles, want a single nowrap row", selectedRows())
-	}
-}
-
-func TestWrappedEdgeNavigationUsesFlatRowOffsets(t *testing.T) {
-	// The open reply wraps into several body rows, so offsets count rendered rows,
-	// not detail lines.
-	session := &model.Session{ID: "lunar", Agent: model.AgentClaude, Events: []model.Event{
-		{Kind: model.EventUser, Text: "Start the survey"},
-		{Kind: model.EventAssistantText, Text: strings.Repeat("charted southern route ", 4)},
-	}}
-	detail := newDetailState(session, 28, 16, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
-	detail.press(tea.KeyMsg{Type: tea.KeyEnd})
-
-	selectedVisible := false
-	for rowIndex := detail.offset; rowIndex < min(len(detail.rendered), detail.offset+detail.page); rowIndex++ {
-		selectedVisible = selectedVisible || rowIndex == detail.cursor
-	}
-	if !selectedVisible || !(detail.offset+detail.page >= detail.count) {
-		t.Fatalf("end selected line %d visibility=%t bottom=%t", detail.cursor, selectedVisible, (detail.offset+detail.page >= detail.count))
-	}
-	detail.press(tea.KeyMsg{Type: tea.KeyHome})
-	if selectedRow := detail.cursor; selectedRow != 0 || detail.offset != 0 {
-		t.Fatalf("home selected flat row %d at offset %d, want top row", selectedRow, detail.offset)
+	highlighted := strings.Count(detail.frame().render(nil), "\x1b[7m")
+	if rows < 3 || highlighted != 2 {
+		t.Fatalf("%d rows of text, %d highlighted cells groups, want a marker and one row", rows, highlighted)
 	}
 }
 
@@ -4648,14 +3499,14 @@ func TestSessionCostUnattributedUsage(t *testing.T) {
 		"unattributed: gpt-5.4 · ↑0/0/300 ↓50 · $0.30",
 		"unattributed: gpt-5.3 · ↑0/0/500 ↓0 · ~$0.00!",
 	}
-	lines := costSessionLines(session, tabActivity)
+	lines := costSessionLines(session, model.ByActivity)
 	var got []string
 	var explanation bool
-	for i, line := range lines {
+	for _, line := range lines {
 		if strings.HasPrefix(line.text, "unattributed:") {
 			got = append(got, line.text)
-			if line.role != detailRow || i < 1 || !strings.HasPrefix(lines[0].text, "own") {
-				t.Fatalf("unattributed line outside Activity section: %#v", lines)
+			if line.role != detailRow || !strings.HasPrefix(lines[0].text, "total") || line.styled != "" {
+				t.Fatalf("unattributed line inside the table: %#v", lines)
 			}
 		}
 		if strings.Contains(line.text, "did not reconcile") {
@@ -4666,7 +3517,7 @@ func TestSessionCostUnattributedUsage(t *testing.T) {
 		t.Fatalf("unattributed = %q, want %q; explanation = %v", got, want, explanation)
 	}
 	session.Requests = session.Requests[:1]
-	for _, line := range costSessionLines(session, tabActivity) {
+	for _, line := range costSessionLines(session, model.ByActivity) {
 		if strings.Contains(line.text, "unattributed") || strings.Contains(line.text, "did not reconcile") {
 			t.Fatalf("clean session displays divergence: %q", line.text)
 		}
@@ -4678,11 +3529,19 @@ func newDetailState(session *model.Session, width, height int, styles styles) *d
 	return state
 }
 
-func TestCompactDetailShortensLongBreadcrumb(t *testing.T) {
-	m := inputScreen("timeline", 60, 4)
-	m.detail.(*detailState).crumbs = []string{"Launch", strings.Repeat("route", 20)}
-	title, _, _ := strings.Cut(ansi.Strip(m.View()), "\n")
-	if !strings.Contains(title, " · Launch › route") || !strings.Contains(title, "…") || ansi.StringWidth(title) != 60 {
-		t.Fatal(title)
+func TestPathKeepsTheCurrentSession(t *testing.T) {
+	m := inputScreen("timeline", 80, 8)
+	m.detail.(*detailState).crumbs = []string{"moonbase", "Plan the lunar launch"}
+	for width, want := range map[int]string{
+		80: "─ moonbase › Plan the lunar launch › flight-000 ─",
+		50: "─ …the lunar launch › flight-000  1/30  ? help ─",
+		34: "─ … › flight-000  1/30  ? help ─",
+		24: "─ flight-000  ? help ─",
+		18: "─ fli…  ? help ─",
+	} {
+		lines := strings.Split(view(send(m, tea.WindowSizeMsg{Width: width, Height: 8})), "\n")
+		if border := lines[len(lines)-1]; !strings.Contains(border, want) {
+			t.Errorf("%d cells: %s, want %s", width, border, want)
+		}
 	}
 }

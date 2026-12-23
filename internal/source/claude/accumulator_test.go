@@ -83,16 +83,16 @@ func TestFileAccumulatorFinishRebuildsAfterAppend(t *testing.T) {
 		want model.RequestUsage
 	}{
 		{
-			line: `{"type":"assistant","isSidechain":true,"message":{"id":"message-survey","model":"claude-fable-5","usage":{"input_tokens":100}}}`,
-			want: model.RequestUsage{MessageID: "message-survey", Usage: model.Usage{Model: "claude-fable-5", InputTokens: 100}},
+			line: `{"type":"assistant","timestamp":"2026-01-02T23:59:58Z","isSidechain":true,"message":{"id":"message-survey","model":"claude-fable-5","usage":{"input_tokens":100}}}`,
+			want: model.RequestUsage{MessageID: "message-survey", Usage: model.Usage{Model: "claude-fable-5", InputTokens: 100}, Unix: 1767398398},
 		},
 		{
-			line: `{"type":"assistant","requestId":"request-survey","message":{"id":"message-survey","model":"claude-opus-4-8","usage":{"input_tokens":2}}}`,
-			want: model.RequestUsage{MessageID: "message-survey", RequestID: "request-survey", Usage: model.Usage{Model: "claude-opus-4-8", InputTokens: 2}},
+			line: `{"type":"assistant","timestamp":"2026-01-02T23:59:59Z","requestId":"request-survey","message":{"id":"message-survey","model":"claude-opus-4-8","usage":{"input_tokens":2}}}`,
+			want: model.RequestUsage{MessageID: "message-survey", RequestID: "request-survey", Usage: model.Usage{Model: "claude-opus-4-8", InputTokens: 2}, Unix: 1767398399},
 		},
 		{
-			line: `{"type":"assistant","requestId":"request-survey","message":{"id":"message-survey","model":"claude-opus-4-8","usage":{"input_tokens":2,"output_tokens":3,"speed":"fast"}}}`,
-			want: model.RequestUsage{MessageID: "message-survey", RequestID: "request-survey", Usage: model.Usage{Model: "claude-opus-4-8", InputTokens: 2, OutputTokens: 3, Speed: "fast"}},
+			line: `{"type":"assistant","timestamp":"2026-01-03T00:00:00Z","requestId":"request-survey","message":{"id":"message-survey","model":"claude-opus-4-8","usage":{"input_tokens":2,"output_tokens":3,"speed":"fast"}}}`,
+			want: model.RequestUsage{MessageID: "message-survey", RequestID: "request-survey", Usage: model.Usage{Model: "claude-opus-4-8", InputTokens: 2, OutputTokens: 3, Speed: "fast"}, Unix: 1767398400},
 		},
 	}
 	var results []*model.Session

@@ -12,467 +12,542 @@ import (
 	"github.com/motoki317/agtlog/internal/source"
 )
 
-func send(m Model, msgs ...tea.Msg) Model {
-	for _, msg := range msgs {
-		next, _ := m.Update(msg)
-		m = next.(Model)
+var screens = []string{"overview", "sessions", "cost", "detail overview", "timeline", "subagents", "detail cost", "item", "help"}
+
+// openScreen shows a screen of a model with 30 sessions. Its clock moves a second
+// per reading, so that no two presses of esc are a burst, and stands far enough
+// after the sessions that their ages stay the same.
+func openScreen(screen string, width, height int) Model {
+	m, now := inputModel(30), goldenNow.Add(1000*time.Hour)
+	m.now = func() time.Time { now = now.Add(time.Second); return now }
+	for _, s := range m.sessions {
+		ledgerSession(s, nil, model.Usage{Model: "atlas", InputTokens: 10}, model.Usage{Model: "orbit", InputTokens: 20})
 	}
-	return m
+	m = send(m, map[string][]tea.Msg{
+		"overview":        {use("Overview")},
+		"cost":            {use("Cost"), use("model")},
+		"detail overview": {"enter", use("Overview")},
+		"timeline":        {"enter", row(0)},
+		"subagents":       {"enter", "tab"},
+		"detail cost":     {"enter", use("Cost")},
+		"item":            {"enter", row(0), "enter"},
+		"help":            {"?"},
+	}[screen]...)
+	return send(m, tea.WindowSizeMsg{Width: width, Height: height})
 }
 
-func inputModel(n int) Model {
-	sessions := make([]*model.Session, n)
-	for i := range sessions {
-		name := fmt.Sprintf("flight-%03d", i)
-		sessions[i] = &model.Session{ID: name, Title: name, Path: name, UpdatedAt: goldenNow.Add(-time.Duration(i) * time.Minute)}
+// where names the screen, one ‹ per step back, and the focus: @control or a row.
+func where(m Model) string {
+	f := m.frame()
+	at := fmt.Sprint(f.view.cursor)
+	if f.view.onControl {
+		at = "@" + f.view.control
 	}
-	for _, s := range sessions {
-		sessions[0].Events = append(sessions[0].Events, model.Event{Kind: model.EventUser, Text: s.Title + "\n" + strings.Repeat("route\n", 30)})
+	depth := len(m.detailStack)
+	if m.detail != nil {
+		depth++
 	}
-	sessions[0].Subagents = sessions[1:]
-	return send(NewModel(sessions, nil), tea.WindowSizeMsg{Width: 80, Height: 12})
+	if m.helpOpen {
+		depth++
+	}
+	tab, _, _ := strings.Cut(strings.Trim(f.tabs[f.view.tab].text, "[]"), " (")
+	return strings.Repeat("‹", depth) + tab + " " + at
 }
 
-func clickText(t testing.TB, m Model, text string) Model {
-	t.Helper()
-	for y, line := range strings.Split(ansi.Strip(m.View()), "\n") {
-		if x := strings.Index(line, text); x >= 0 {
-			return send(m, tea.MouseMsg{X: ansi.StringWidth(line[:x]), Y: y, Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft})
+func quits(m Model, input tea.Msg) bool {
+	_, cmd := step(m, input)
+	if cmd == nil {
+		return false
+	}
+	_, quit := cmd().(tea.QuitMsg)
+	return quit
+}
+
+func TestKeysPerScreen(t *testing.T) {
+	order := []string{"up", "down", "left", "right", "tab", "shift+tab", "enter", "esc", "?"}
+	for _, test := range []struct {
+		screen string
+		start  tea.Msg
+		want   string // By key, in order.
+	}{
+		{"overview", nil, "Overview @filter,Overview 0,Overview @filter,Overview 0,Sessions 0,Cost 0,Overview 0,quit,‹Help 0"},
+		{"sessions", row(3), "Sessions 2,Sessions 4,Sessions @filter,Sessions 3,Cost 0,Overview 0,‹Timeline 0,quit,‹Help 0"},
+		{"sessions", row(29), "Sessions 28,Sessions 29,Sessions @↑ latest,Sessions 29,Cost 0,Overview 0,‹Timeline 0,quit,‹Help 0"},
+		{"sessions", "up", "Sessions @filter,Sessions 0,Sessions @AGENT,Sessions @PROJECT,Cost 0,Overview 0,Sessions @AGENT,Sessions 0,‹Help 0"},
+		{"cost", row(1), "Cost 0,Cost 2,Cost 1,Cost 1,Overview 0,Sessions 0,Cost 1,quit,‹Help 0"},
+		{"cost", row(2), "Cost 1,Cost 3,Cost @filter,Cost 2,Overview 0,Sessions 0,Cost 2,quit,‹Help 0"},
+		{"detail overview", nil, "‹Overview @help,‹Overview 0,‹Overview 0,‹Overview 0,‹Timeline 29,‹Cost 0,‹Overview 0,Sessions 0,‹‹Help 0"},
+		{"timeline", row(1), "‹Timeline 0,‹Timeline 2,‹Timeline @↓ latest,‹Timeline 1,‹Subagents 0,‹Overview 0,‹‹User 0,Sessions 0,‹‹Help 0"},
+		{"subagents", row(1), "‹Subagents 0,‹Subagents 2,‹Subagents @AGENT,‹Subagents 1,‹Cost 0,‹Timeline 29,‹‹Timeline 0,Sessions 0,‹‹Help 0"},
+		{"detail cost", row(1), "‹Cost 0,‹Cost 2,‹Cost @month,‹Cost 1,‹Overview 0,‹Subagents 0,‹Cost 1,Sessions 0,‹‹Help 0"},
+		{"item", nil, "‹‹User @help,‹‹User 1,‹‹User 0,‹‹User 0,‹‹User 0,‹‹User 0,‹‹User 0,‹Timeline 0,‹‹‹Help 0"},
+		{"help", nil, "‹Help @help,‹Help 1,‹Help 0,‹Help 0,‹Help 0,‹Help 0,‹Help 0,Sessions 0,Sessions 0"},
+	} {
+		wants := strings.Split(test.want, ",")
+		for i, key := range order {
+			m := openScreen(test.screen, 100, 12)
+			if test.start != nil {
+				m = send(m, test.start)
+			}
+			got := where(send(m, key))
+			if quits(m, key) {
+				got = "quit"
+			}
+			if got != wants[i] {
+				t.Errorf("%s at %v: %s goes to %q, want %q", test.screen, test.start, key, got, wants[i])
+			}
+			if !quits(m, "ctrl+c") {
+				t.Errorf("%s: ctrl+c must quit", test.screen)
+			}
 		}
 	}
-	t.Fatalf("missing %q:\n%s", text, m.View())
+}
+
+func TestOtherKeysDoNothing(t *testing.T) {
+	var others []tea.Msg
+	for r := '!'; r <= '~'; r++ {
+		if r != '?' {
+			others = append(others, string(r))
+		}
+	}
+	for _, key := range []tea.KeyType{
+		tea.KeySpace, tea.KeyBackspace, tea.KeyDelete, tea.KeyInsert, tea.KeyHome, tea.KeyEnd, tea.KeyPgUp, tea.KeyPgDown,
+		tea.KeyShiftUp, tea.KeyShiftDown, tea.KeyCtrlUp, tea.KeyCtrlDown, tea.KeyF1, tea.KeyCtrlD, tea.KeyCtrlU,
+	} {
+		others = append(others, tea.KeyMsg{Type: key})
+	}
+	others = append(others, tea.KeyMsg{Type: tea.KeyDown, Alt: true}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("?"), Paste: true})
+	for _, screen := range screens {
+		m := openScreen(screen, 80, 12)
+		starts := []Model{send(m, "down")}
+		if rows := m.frame().focusable(); len(rows) > 0 {
+			controls := rows[len(rows)-1]
+			starts = append(starts, reach(t, m, controls[len(controls)-1].name))
+		}
+		for _, m := range starts {
+			for _, key := range others {
+				if after, cmd := step(m, key); cmd != nil || view(after) != view(m) || where(after) != where(m) {
+					t.Errorf("%s: %v moved to %s", where(m), key, where(after))
+				}
+			}
+		}
+	}
+}
+
+// reach walks to a control with the arrows only.
+func reach(t *testing.T, m Model, name string) Model {
+	t.Helper()
+	for m = send(m, "left"); !m.frame().view.onControl; {
+		m = send(m, "up")
+	}
+	m = send(m, "up", "up", "up", "up")
+	for m.frame().view.onControl {
+		for range 12 {
+			if m.frame().view.focuses(name) {
+				return m
+			}
+			m = send(m, "right")
+		}
+		m = send(m, "down")
+	}
+	t.Fatalf("the arrows do not reach %q:\n%s", name, view(m))
 	return m
 }
 
-func TestJumpButtonsResumeFollowing(t *testing.T) {
-	m := inputModel(20)
-	m = send(m, tea.KeyMsg{Type: tea.KeyEnd})
-	if !strings.Contains(m.View(), "↑ latest · home") {
-		t.Fatal(m.View())
+func TestEveryControlRunsByEnterAndByClick(t *testing.T) {
+	for _, screen := range screens {
+		for _, start := range []tea.Msg{row(0), last} {
+			m := openScreen(screen, 120, 12)
+			if !m.frame().back {
+				m = send(m, use(filterField), "flight", "enter")
+			}
+			m = send(m, start)
+			for _, controls := range m.frame().focusable() {
+				for _, c := range controls {
+					before := where(m)
+					entered := send(reach(t, m, c.name), "enter")
+					clicked := clickText(t, m, c.text)
+					if view(entered) != view(clicked) {
+						t.Errorf("%s: enter and a click on %q differ:\n%s\n%s", before, c.name, view(entered), view(clicked))
+					}
+					if c.name == filterField {
+						if !clicked.focuses(filterField) {
+							t.Errorf("%s: a click on the filter must focus it", before)
+						}
+					} else if inert := c.name == "all" || c.name == "↻ refresh"; view(clicked) == view(m) && !inert || clicked.frame().view.onControl {
+						t.Errorf("%s: a click on %q did nothing or took the focus", before, c.name)
+					}
+				}
+			}
+		}
 	}
-	m = clickText(t, m, "↑ latest")
-	if m.cursor != 0 {
-		t.Fatal(m.View())
+}
+
+func TestWalkWithThePointer(t *testing.T) {
+	m := openScreen("sessions", 100, 14)
+	for _, do := range []struct{ click, want string }{
+		{"Overview", "Overview 0"}, {"Cost", "Cost 0"}, {"[ ] model", "Cost 0"}, {"Sessions", "Sessions 0"},
+		{"flight-002", "Sessions 2"}, {"flight-000", "Sessions 0"}, {"flight-000", "‹Timeline 29"},
+		{"Overview", "‹Overview 0"}, {"Cost", "‹Cost 0"}, {"Timeline", "‹Timeline 29"}, {"↑ first", "‹Timeline 0"},
+		{"▸", "‹Timeline 0"}, {"route", "‹Timeline 2"}, {"route", "‹‹User 0"}, {"? help", "‹‹‹Help 0"},
+		{"‹ back", "‹‹User 0"}, {"‹ back", "‹Timeline 2"}, {"▾", "‹Timeline 0"},
+		{"Subagents (29)", "‹Subagents 0"}, {"flight-002", "‹Subagents 1"}, {"flight-002", "‹‹Timeline 0"},
+		{"‹ back", "‹Subagents 1"}, {"‹ back", "Sessions 0"},
+	} {
+		if m = clickText(t, m, do.click); where(m) != do.want {
+			t.Fatalf("a click on %q leads to %q, want %q:\n%s", do.click, where(m), do.want, view(m))
+		}
 	}
-	m = send(m, tea.KeyMsg{Type: tea.KeyEnter}, tea.KeyMsg{Type: tea.KeyHome})
+	if !quits(m, "esc") {
+		t.Fatal("esc must quit")
+	}
+}
+
+func TestPointerReachesEveryTabOfANarrowTerminal(t *testing.T) {
+	m := openScreen("timeline", 40, 12)
+	for _, want := range []string{"Subagents", "Cost", "Overview", "Timeline"} {
+		if m = clickText(t, m, "›"); !strings.Contains(where(m), want) {
+			t.Fatalf("› leads to %q, want %s:\n%s", where(m), want, view(m))
+		}
+	}
+}
+
+func TestASecondClickAtOnePlaceHitsNothingElse(t *testing.T) {
+	m := openScreen("timeline", 80, 12)
+	for _, test := range []struct {
+		at   Model
+		text string
+	}{
+		{m, "‹ back"}, {send(m, last), "↑ first"}, {m, "↓ latest"}, {openScreen("timeline", 44, 12), "‹ back"},
+	} {
+		click := clickOn(t, test.at, test.text)
+		once := send(test.at, click)
+		if twice := send(once, click); where(twice) != where(once) {
+			t.Errorf("a second click on the place of %q goes from %q to %q", test.text, where(once), where(twice))
+		}
+	}
+}
+
+func TestWalkWithTheArrows(t *testing.T) {
+	m := openScreen("sessions", 100, 14)
+	for _, do := range []struct{ keys, want string }{
+		{"shift+tab", "Overview 0"}, {"shift+tab", "Cost 0"}, {"tab tab", "Sessions 0"},
+		{"up", "Sessions @AGENT"}, {"right right enter", "Sessions @TITLE"}, {"up", "Sessions @filter"},
+		{"up", "Sessions @help"}, {"enter", "‹Help 0"}, {"up", "‹Help @help"}, {"enter", "Sessions @help"}, {"down down", "Sessions @AGENT"}, {"down", "Sessions 0"},
+		{"enter", "‹Timeline 29"}, {"left", "‹Timeline @↑ first"}, {"enter", "‹Timeline 0"},
+		{"right", "‹Timeline 0"}, {"down enter", "‹‹User 0"}, {"?", "‹‹‹Help 0"}, {"?", "‹‹User 0"}, {"esc", "‹Timeline 1"},
+		{"left up", "‹Timeline @expand all"}, {"right enter", "‹Timeline @clock time"}, {"esc", "‹Timeline 0"},
+		{"tab", "‹Subagents 0"}, {"down enter", "‹‹Timeline 0"}, {"esc", "‹Subagents 1"},
+		{"tab", "‹Cost 0"}, {"tab", "‹Overview 0"}, {"esc", "Sessions 0"},
+	} {
+		for _, key := range strings.Fields(do.keys) {
+			m = send(m, key)
+		}
+		if where(m) != do.want {
+			t.Fatalf("%q leads to %q, want %q:\n%s", do.keys, where(m), do.want, view(m))
+		}
+	}
+	if !quits(m, "esc") {
+		t.Fatal("esc must quit")
+	}
+}
+
+func TestEnterDoesNothingOnARowWithoutAFold(t *testing.T) {
+	m := send(openScreen("detail cost", 120, 6), row(1))
+	if view(send(m, "enter")) != view(m) {
+		t.Errorf("enter on a model moves the screen:\n%s", view(send(m, "enter")))
+	}
+}
+
+func TestEscapeUndoesOneThing(t *testing.T) {
+	m := send(openScreen("sessions", 100, 14), use(filterField), "flight-10", "enter", "enter", "left")
+	for _, want := range []string{"‹Timeline 0", "Sessions 0", "Sessions 10"} {
+		if quits(m, "esc") {
+			t.Fatalf("esc quits instead of going to %q", want)
+		}
+		if m = send(m, "esc"); where(m) != want {
+			t.Fatalf("esc leads to %q, want %q", where(m), want)
+		}
+	}
+	if m.filter != "" || !quits(m, "esc") {
+		t.Fatal("esc must clear the filter, then quit")
+	}
+}
+
+func TestOnlyLeavingAScreenHoldsUpTheNextEscape(t *testing.T) {
+	m := inputModel(3)
+	m.now = func() time.Time { return goldenNow }
+	if m = send(m, use(filterField), "flight", "esc", "esc"); m.filter != "" || !quits(m, "esc") {
+		t.Fatalf("esc stops at %s with the filter %q", where(m), m.filter)
+	}
+}
+
+func TestQuitGuards(t *testing.T) {
+	now := goldenNow
+	m := inputModel(3)
+	m.now = func() time.Time { return now }
+
+	if m = send(m, use(filterField), "flight", "enter", "enter", "esc"); where(m) != "Sessions 0" {
+		t.Fatalf("esc leads to %q", where(m))
+	}
+	// A held key repeats fast, but only after a delay.
+	for held := escapeBurst - 1; held < 4*escapeBurst; held += 30 * time.Millisecond {
+		now = goldenNow.Add(held)
+		if m = send(m, "esc"); m.filter == "" || quits(m, "esc") {
+			t.Fatalf("esc held for %v must stop at the first screen", held)
+		}
+	}
+	now = now.Add(escapeBurst)
+	m = send(m, "esc")
+	now = now.Add(escapeBurst)
+	if !quits(m, "esc") {
+		t.Fatal("esc must quit")
+	}
+	if two := (tea.KeyMsg{Type: tea.KeyEsc, Alt: true}); where(send(m, "enter", two)) != "Sessions 0" {
+		t.Fatal("two presses read as one must go back")
+	}
+}
+
+func TestFilterField(t *testing.T) {
+	const long = "0123456789abcdefghijklmnopqrstuvwxyz"
+	for _, test := range []struct {
+		name   string
+		inputs []tea.Msg
+		filter string
+		shown  string
+		where  string
+	}{
+		{"empty", nil, "", "agent, project, or title", "Sessions @filter"},
+		{"letters with a meaning elsewhere", []tea.Msg{"q", "?", "space", "x"}, "q? x", "q? x", "Sessions @filter"},
+		{"one read", []tea.Msg{"flight"}, "flight", "flight", "Sessions @filter"},
+		{"a paste", []tea.Msg{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("fli\n\u202eght"), Paste: true}}, "fli  ght", "fli  ght", "Sessions @filter"},
+		{"backspace", []tea.Msg{"月面", "backspace"}, "月", "月", "Sessions @filter"},
+		{"backspace of an old terminal", []tea.Msg{"月面", "ctrl+h"}, "月", "月", "Sessions @filter"},
+		{"the end of a long text", []tea.Msg{long}, long, "…" + long[14:] + " ", "Sessions @filter"},
+		{"a limit", []tea.Msg{strings.Repeat("x", 200)}, strings.Repeat("x", filterRunes), "…xxx", "Sessions @filter"},
+		{"enter", []tea.Msg{"flight", "enter"}, "flight", "flight", "Sessions 0"},
+		{"down", []tea.Msg{"flight", "down"}, "flight", "flight", "Sessions @AGENT"},
+		{"esc", []tea.Msg{"flight", "esc"}, "flight", "flight", "Sessions 0"},
+		{"right", []tea.Msg{"flight", "right"}, "flight", "flight", "Sessions @×"},
+		{"clear", []tea.Msg{"flight", "right", "enter"}, "", "agent, project, or title", "Sessions 0"},
+	} {
+		m := send(send(inputModel(3), use(filterField)), test.inputs...)
+		if m.filter != test.filter || where(m) != test.where || !strings.Contains(view(m), "filter "+test.shown) {
+			t.Errorf("%s: filter %q at %q:\n%s", test.name, m.filter, where(m), view(m))
+		}
+	}
+}
+
+func TestFilterRowActsOnEveryTopTab(t *testing.T) {
+	m := send(openScreen("sessions", 120, 14), use(filterField), "flight-00", use("codex"))
+	for tab, want := range map[use]string{"Overview": "Sessions 5", "Sessions": "1/5", "Cost": "total ~$0.00! — 5"} {
+		if shown := strings.Join(strings.Fields(view(send(m, tab))), " "); !strings.Contains(shown, want) || !strings.Contains(shown, "agent all claude [codex]") {
+			t.Errorf("%s misses %q:\n%s", tab, want, shown)
+		}
+	}
+	// The chosen agent stays in the list when its last session goes.
+	m = send(m, refreshedMsg{sessions: m.sessions[:1]})
+	if shown := view(m); !strings.Contains(shown, "all  claude  [codex]") || !strings.Contains(shown, "No sessions match.") {
+		t.Fatal(shown)
+	}
+	if shown := view(send(m, use("all"))); strings.Contains(shown, "agent  ") {
+		t.Fatalf("one agent needs no choice:\n%s", shown)
+	}
+}
+
+func TestWheelMovesLikeTheArrowsAndStopsAtTheEnds(t *testing.T) {
+	for _, screen := range screens {
+		keys := openScreen(screen, 80, 10)
+		wheel := keys
+		for _, direction := range []struct {
+			key    string
+			button tea.MouseButton
+			atEnd  bool
+		}{{"down", tea.MouseButtonWheelDown, true}, {"up", tea.MouseButtonWheelUp, false}} {
+			for range 40 {
+				s := keys.frame().view.scroll
+				if direction.key == "down" || s.cursor > 0 {
+					keys = send(keys, direction.key)
+				}
+				wheel = send(wheel, tea.MouseMsg{Action: tea.MouseActionPress, Button: direction.button, Shift: true})
+				if view(wheel) != view(keys) || wheel.frame().view.onControl {
+					t.Fatalf("%s: wheel at %s, arrow at %s", screen, where(wheel), where(keys))
+				}
+				if s = wheel.frame().view.scroll; s.count > 0 && (s.cursor < s.offset || s.cursor >= s.offset+s.page) {
+					t.Fatalf("%s: focus out of view: %+v", screen, s)
+				}
+			}
+			if s := wheel.frame().view.scroll; direction.atEnd != (s.offset > 0) && s.count > s.page {
+				t.Errorf("%s: %s ends at %+v", screen, direction.key, s)
+			}
+		}
+	}
+}
+
+func TestUpdateKeepsTheScreensOfTheOldModel(t *testing.T) {
+	m := openScreen("item", 100, 20)
+	want := view(send(m, "esc"))
+	send(m, tea.WindowSizeMsg{Width: 60, Height: 10})
+	if got := view(send(m, "esc")); got != want {
+		t.Fatalf("a resize of the new model changes the old one:\n%s", got)
+	}
+}
+
+func TestFocusReturns(t *testing.T) {
+	m := send(openScreen("timeline", 80, 14), row(7), use("Subagents (29)"), row(9), use("Cost"), row(2), use("Subagents (29)"))
+	if where(m) != "‹Subagents 9" {
+		t.Fatal(where(m))
+	}
+	m = send(m, "enter")
+	// The rows and the size change while a child covers the list.
+	root := cloneSession(m.sessions[0])
+	root.Subagents = append(root.Subagents, &model.Session{ID: "new", Title: "new", StartedAt: goldenNow.Add(time.Hour)})
+	root.Events = append(root.Events, model.Event{Kind: model.EventUser, Text: "landing"})
+	m = send(m, tea.WindowSizeMsg{Width: 70, Height: 16}, source.SessionUpdate{Sessions: []*model.Session{root}}, "esc")
+	for _, want := range []string{"‹Subagents 10", "‹Timeline 7"} {
+		if where(m) != want {
+			t.Fatalf("focus at %q, want %q:\n%s", where(m), want, view(m))
+		}
+		m = send(m, use("Timeline"))
+	}
+
+	// A screen remembers its last control, and the rows their focus.
+	m = send(m, "left", "down", "right", "esc")
+	if where(m) != "‹Timeline 7" || where(send(m, "left")) != "‹Timeline @clock time" {
+		t.Fatal(where(m), where(send(m, "left")))
+	}
+}
+
+func TestJumps(t *testing.T) {
+	m := inputModel(30) // A page shows 8 sessions or 9 events.
+	for _, test := range []struct {
+		at   []tea.Msg
+		want string
+	}{
+		{[]tea.Msg{row(14)}, ""},
+		{[]tea.Msg{row(15)}, "↑ latest"},
+		{[]tea.Msg{use("AGENT"), row(15)}, "↑ top"},
+		{[]tea.Msg{"enter", row(0)}, "↓ latest"},
+		{[]tea.Msg{"enter", row(0), row(17)}, "↑ first  ↓ latest"},
+		{[]tea.Msg{"enter", last}, "↑ first"},
+	} {
+		at := send(m, test.at...)
+		border, _, _ := strings.Cut(view(at), "\n")
+		if _, jumps, _ := strings.Cut(border, "─ ↑"); test.want == "" && strings.ContainsAny(border, "↑↓") || !strings.Contains(border, test.want) {
+			t.Errorf("%s: %q shows jumps %q, want %q", where(at), border, jumps, test.want)
+		}
+	}
+	m = send(m, "enter", row(0))
 	m = clickText(t, m, "↓ latest")
 	root := cloneSession(m.sessions[0])
 	root.Events = append(root.Events, model.Event{Kind: model.EventUser, Text: "landing"})
-	m = send(m, source.SessionUpdate{Sessions: []*model.Session{root}})
-	if !strings.Contains(m.View(), "landing") {
-		t.Fatal(m.View())
+	if m = send(m, source.SessionUpdate{Sessions: []*model.Session{root}}); !strings.Contains(view(m), "landing") {
+		t.Fatalf("a jump to the latest event must follow new ones:\n%s", view(m))
 	}
 }
 
-func (d *detailState) press(key tea.KeyMsg) {
-	m := Model{now: time.Now, detail: d, styles: d.styles, width: d.width, height: d.height}
-	m.updateKey(key)
-}
+func TestANewSessionKeepsTheFocusAndTheScreen(t *testing.T) {
+	for _, start := range []row{0, 12} {
+		for _, open := range [][]tea.Msg{nil, {"enter", use("Subagents (19)")}} {
+			m := send(send(inputModel(20), open...), start)
+			f := m.frame()
+			focus, offset, count := f.view.cursor, f.view.offset, f.view.count
+			line := f.line(focus).plain
 
-func (i *itemView) press(key tea.KeyMsg) {
-	m := Model{now: time.Now, detail: i, styles: i.styles, width: i.width, height: i.height}
-	m.updateKey(key)
-}
-
-func (d *detailState) firstRenderedRow(line int) int {
-	for i, r := range d.rendered {
-		if r.detailIndex == line {
-			return i
-		}
-	}
-	return -1
-}
-
-func (d *detailState) eventRow(index int) int {
-	for i, r := range d.rendered {
-		if i == r.owner {
-			if index == 0 {
-				return i
+			root := cloneSession(m.sessions[0])
+			var newer []*model.Session
+			for i := range 3 {
+				name := fmt.Sprintf("new-%d", i)
+				newer = append(newer, &model.Session{ID: name, Path: name, Title: name, StartedAt: goldenNow.Add(time.Minute)})
 			}
-			index--
+			if open != nil {
+				root.Subagents, newer = append(root.Subagents, newer...), nil
+			}
+			m = send(m, source.SessionUpdate{Sessions: append(newer, root)})
+
+			if offset > 0 {
+				offset += 3
+			}
+			f = m.frame()
+			if f.view.count != count+3 || f.view.cursor != focus+3 || f.line(focus+3).plain != line || f.view.offset != offset {
+				t.Errorf("row %d of %d at offset %d, want the same session and offset %d:\n%s", f.view.cursor, f.view.count, f.view.offset, offset, view(m))
+			}
 		}
 	}
-	return -1
 }
 
-func (d *detailState) tabLabel() panelLabel {
-	return (panelNav{views: d.views(), active: d.tab}).labels(nil, 0, 0, d.width-5, false, d.styles)
-}
-
-func runeKey(value string) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(value)} }
-
-func openSubagents(m Model) Model {
-	right := tea.KeyMsg{Type: tea.KeyRight}
-	return send(m, tea.KeyMsg{Type: tea.KeyEnter}, right, right, right)
-}
-
-func inputScreen(screen string, width, height int) Model {
-	m := send(inputModel(30), tea.WindowSizeMsg{Width: width, Height: height})
-	enter := tea.KeyMsg{Type: tea.KeyEnter}
-	switch screen {
-	case "filter":
-		return send(m, runeKey("/"))
-	case "timeline":
-		return send(m, enter, tea.KeyMsg{Type: tea.KeyHome})
-	case "subagents":
-		return openSubagents(m)
-	case "item":
-		return send(m, enter, enter)
-	case "help":
-		return send(m, runeKey("?"))
-	}
-	return m
-}
-
-func TestWheelMatchesArrowsAtEveryEdge(t *testing.T) {
-	for _, screen := range []string{"list", "filter", "timeline", "subagents", "item", "help"} {
-		t.Run(screen, func(t *testing.T) {
-			keys := inputScreen(screen, 80, 12)
-			wheel := inputScreen(screen, 80, 12)
-			first := keys.View()
-			for _, step := range []struct {
-				key    tea.KeyType
-				button tea.MouseButton
-			}{{tea.KeyDown, tea.MouseButtonWheelDown}, {tea.KeyUp, tea.MouseButtonWheelUp}} {
-				for i := 0; i < 50; i++ {
-					keys = send(keys, tea.KeyMsg{Type: step.key})
-					wheel = send(wheel, tea.MouseMsg{Action: tea.MouseActionPress, Button: step.button, Shift: true})
-					if wheel.View() != keys.View() {
-						t.Fatalf("step %d wheel and arrow differ", i)
+func TestFrameHoldsAtEverySize(t *testing.T) {
+	for _, screen := range screens {
+		for _, width := range []int{1, 2, 3, 4, 5, 8, 12, 20, 24, 40, 60, 80, 120, 200} {
+			for height := 1; height <= 14; height++ {
+				m := openScreen(screen, width, height)
+				for _, m := range []Model{m, send(m, last)} {
+					shown := view(m)
+					lines := strings.Split(shown, "\n")
+					if len(lines) != height {
+						t.Fatalf("%s at %dx%d has %d lines:\n%s", screen, width, height, len(lines), shown)
 					}
-					if i == 0 && step.key == tea.KeyDown && keys.View() == first {
-						t.Fatal("no movement")
+					for _, line := range lines {
+						if ansi.StringWidth(line) != width {
+							t.Fatalf("%s at %dx%d has a line of %d cells:\n%s", screen, width, height, ansi.StringWidth(line), shown)
+						}
 					}
-					if screen == "item" || screen == "help" {
+					f := m.frame()
+					if height < 3 {
 						continue
 					}
-					s := wheel.currentScroll()
-					if s.cursor < s.offset || s.cursor >= s.offset+s.page {
-						t.Fatalf("invisible cursor %+v", s)
+					if width >= 8 && (!strings.Contains(shown, "?") || !f.view.passive && !strings.Contains(shown, "│›")) {
+						t.Fatalf("%s at %dx%d hides help or the focused row:\n%s", screen, width, height, shown)
 					}
-					if step.key == tea.KeyDown && (s.cursor != min(i+1, s.count-1) || s.offset != max(0, s.cursor+1-s.page)) {
-						t.Fatalf("step %d: %+v", i, s)
-					}
-				}
-			}
-		})
-	}
-}
-
-func TestRemovedKeysLeaveViewsAlone(t *testing.T) {
-	for _, screen := range []string{"list", "timeline", "subagents", "item", "help"} {
-		m := send(inputScreen(screen, 80, 14), tea.KeyMsg{Type: tea.KeyDown})
-		before := m.View()
-		keys := []tea.KeyMsg{{Type: tea.KeyTab}, {Type: tea.KeyShiftTab}}
-		for _, r := range "jkhlgGOANEC" {
-			keys = append(keys, runeKey(string(r)))
-		}
-		for _, key := range keys {
-			next, cmd := m.Update(key)
-			if cmd != nil || next.View() != before {
-				t.Fatalf("%s reacted to %q", screen, key.String())
-			}
-		}
-	}
-}
-
-func TestFilterRowClicksAndButtons(t *testing.T) {
-	m := send(inputModel(16), tea.KeyMsg{Type: tea.KeyDown})
-	selected := m.selectedIdentity()
-	m = clickText(t, m, "/ filter")
-	m = send(m, runeKey("flght"), tea.KeyMsg{Type: tea.KeyLeft}, tea.KeyMsg{Type: tea.KeyLeft}, tea.KeyMsg{Type: tea.KeyLeft}, runeKey("i"))
-	if m.filter.Value() != "flight" {
-		t.Fatal(m.View())
-	}
-	for range 2 {
-		m = clickText(t, m, "flight-003")
-	}
-	if !m.filtering || m.cursor != 3 || m.detail != nil {
-		t.Fatal(m.View())
-	}
-	m = clickText(t, m, "esc cancel")
-	if m.filtering || m.selectedIdentity() != selected {
-		t.Fatal(m.View())
-	}
-	m = send(m, runeKey("/flight"), tea.KeyMsg{Type: tea.KeyDown})
-	m = clickText(t, m, "enter accept")
-	if m.filtering || m.cursor != 2 || m.filter.Value() != "flight" {
-		t.Fatal(m.View())
-	}
-}
-
-func TestTimelineFoldClickAndSecondClick(t *testing.T) {
-	for _, width := range []int{80, 120, 200} {
-		m := inputScreen("timeline", width, 18)
-		m = send(m, runeKey("T"), tea.KeyMsg{Type: tea.KeyDown})
-		m = clickText(t, m, "▸")
-		d := m.detail.(*detailState)
-		if d.cursor != 0 || !d.isExpanded(d.focusKey()) {
-			t.Fatal(m.View())
-		}
-		m = clickText(t, m, "▾")
-		if m.detail.(*detailState).count != 30 {
-			t.Fatal(m.View())
-		}
-		m = clickText(t, m, "flight-001")
-		if m.detail.(*detailState).cursor != 1 {
-			t.Fatal(m.View())
-		}
-		m = clickText(t, m, "flight-001")
-		if !strings.HasPrefix(m.detail.(*itemView).event.Text, "flight-001") {
-			t.Fatal(m.View())
-		}
-		m = clickText(t, m, "esc back")
-		m = clickText(t, m, "Subagents (")
-		m = clickText(t, m, "flight-002")
-		m = clickText(t, m, "flight-002")
-		if m.detail.(*detailState).session.Title != "flight-002" {
-			t.Fatal(m.View())
-		}
-	}
-}
-
-func TestHeaderClicksAndSortWalk(t *testing.T) {
-	for _, width := range []int{80, 120, 200} {
-		for _, screen := range []string{"list", "subagents"} {
-			m := inputScreen(screen, width, 18)
-			state := func(m Model) sortState {
-				if screen == "list" {
-					return m.sortState
-				}
-				return m.detail.(*detailState).subagentSort
-			}
-			titles := []string{"AGENT", "PROJECT", "TITLE", "MODEL", "AGE", "STEPS", "SUBS", "COST"}
-			if screen == "subagents" {
-				titles = []string{"AGENT", "TITLE", "MODEL", "STEPS", "COST", "AGE"}
-			}
-			for _, title := range titles {
-				clicked := inputScreen(screen, width, 18)
-				if !strings.Contains(clicked.View(), title) {
-					t.Fatalf("%s: %s", title, clicked.View())
-				}
-				for i := range 3 {
-					target := title
-					if title == "AGE" {
-						target += []string{" ", "↑", "↓"}[i]
-						if screen == "subagents" && i == 0 {
-							target = "AGE│"
-						}
-					}
-					if i > 0 && title != "AGE" {
-						target = title[:3]
-					}
-					clicked = clickText(t, clicked, target)
-					got := state(clicked)
-					if i == 0 {
-						m = send(m, runeKey("s"))
-						if state(m) != got || !got.active || strings.ToUpper(sortColumnLabel(got.kind)) != title {
-							t.Fatalf("%s %s %d: s=%+v click=%+v", screen, title, width, state(m), got)
-						}
-					}
-					if i == 1 {
-						reversed := send(m, runeKey("S"))
-						if state(reversed) != got || got.desc == state(m).desc {
-							t.Fatalf("reverse %s: %+v", title, got)
-						}
-					}
-					if i == 2 && got.active {
-						t.Fatalf("third click did not clear %s", title)
+					if width >= 24 && (!strings.Contains(shown, "? help") || f.back && !strings.Contains(shown, "‹ back") || width >= 40 && !strings.Contains(shown, f.tabs[f.view.tab].text)) {
+						t.Fatalf("%s at %dx%d hides help, back, or the active tab:\n%s", screen, width, height, shown)
 					}
 				}
 			}
-			if state(send(m, runeKey("s"))).active {
-				t.Fatal("s did not clear")
-			}
 		}
 	}
 }
 
-func TestCommandClicks(t *testing.T) {
-	special := map[string]tea.KeyType{"esc": tea.KeyEsc, "enter": tea.KeyEnter, "space": tea.KeySpace, "↑": tea.KeyUp, "↓": tea.KeyDown, "←": tea.KeyLeft, "→": tea.KeyRight, "home": tea.KeyHome, "end": tea.KeyEnd, "pgup": tea.KeyPgUp, "pgdn": tea.KeyPgDown, "ctrl+c": tea.KeyCtrlC}
-	for _, width := range []int{80, 120, 200} {
-		for _, screen := range []string{"list", "timeline", "subagents", "item", "filter"} {
-			t.Run(fmt.Sprintf("%d/%s", width, screen), func(t *testing.T) {
-				newScreen := func() Model {
-					m := inputScreen(screen, width, 32)
-					m.registry = source.NewRegistry(nil, source.Options{})
-					return m
+func TestOverviewKeepsItsFirstValueInALowTerminal(t *testing.T) {
+	for height := 3; height <= 6; height++ {
+		if m := openScreen("overview", 80, height); !strings.Contains(view(m), "│  Sessions ") {
+			t.Errorf("height %d:\n%s", height, view(m))
+		}
+	}
+}
+
+func TestNoControlIsMuted(t *testing.T) {
+	trueColor(t)
+	for _, screen := range screens {
+		m := openScreen(screen, 120, 14)
+		m.styles = newStyles(themes["default"])
+		f := m.frame()
+		for _, controls := range append(f.focusable(), f.tabs) {
+			for _, c := range controls {
+				if c.run != nil && c.styled == m.styles.muted.Render(c.text) {
+					t.Errorf("%s: %q looks like a label", screen, c.name)
 				}
-				for _, help := range []bool{false, true} {
-					if help && screen == "filter" {
-						continue
-					}
-					m := newScreen()
-					if help {
-						m = send(m, runeKey("?"))
-					}
-					lines := strings.Split(ansi.Strip(m.View()), "\n")
-					seen := map[string]bool{}
-					for y, line := range lines {
-						if !help && y != len(lines)-1 || help && (y == 0 || y == len(lines)-1) {
-							continue
-						}
-						text := strings.Trim(line, "│ ")
-						if text == "Mouse" {
-							break
-						}
-						if text == "" || text == "Move" || text == "Commands" {
-							continue
-						}
-						hints := strings.Split(text, "   ")
-						if help {
-							hints = []string{text}
-						}
-						for _, hint := range hints {
-							key, _, _ := strings.Cut(hint, " ")
-							if key == "q," {
-								key = "q"
-								seen["ctrl+c"] = strings.Contains(hint, "ctrl+c")
-							}
-							if key == "←→" {
-								key = "←"
-							}
-							seen[key] = true
-							msg := runeKey(key)
-							if k, ok := special[key]; ok {
-								msg = tea.KeyMsg{Type: k}
-							}
-							expected, keyCmd := newScreen().Update(msg)
-							if help && key == "?" {
-								expected = newScreen()
-							}
-							x := ansi.StringWidth(line[:strings.Index(line, hint)]) + ansi.StringWidth(hint) - 1
-							got, mouseCmd := m.Update(tea.MouseMsg{Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft, X: x, Y: y})
-							if got.View() != expected.View() || (mouseCmd == nil) != (keyCmd == nil) {
-								t.Fatalf("help=%v hint=%q at %d,%d: click differs from key\n%s", help, hint, x, y, got.View())
-							}
-						}
-					}
-					if help {
-						required := "↑ ↓ home end pgup pgdn q ctrl+c ?"
-						switch screen {
-						case "list":
-							required += " ← → / a s S enter r T"
-						case "timeline":
-							required += " T ← → enter space e esc w"
-						case "subagents":
-							required += " T ← → enter s S esc w"
-						case "item":
-							required += " esc w"
-						}
-						for _, key := range strings.Fields(required) {
-							if !seen[key] {
-								t.Errorf("missing %s", key)
-							}
-						}
-					}
-				}
-			})
-		}
-	}
-}
-
-func TestHelpUsesDisplayedSlice(t *testing.T) {
-	m := send(inputScreen("timeline", 40, 6), runeKey("?"))
-	for !strings.Contains(m.View(), "next view") {
-		before := m.View()
-		m = send(m, tea.MouseMsg{Button: tea.MouseButtonWheelDown})
-		if before == m.View() {
-			t.Fatal(before)
-		}
-	}
-	m = clickText(t, m, "next view")
-	if m.helpOpen || m.detail.(*detailState).tab != tabModelCosts {
-		t.Fatal(m.View())
-	}
-	m = send(m, runeKey("?"), tea.KeyMsg{Type: tea.KeyEnd})
-	for _, hint := range []string{"shift+drag", "option+drag", "esc close"} {
-		if !strings.Contains(m.View(), hint) {
-			t.Fatal(m.View())
-		}
-	}
-	m = clickText(t, m, "esc close")
-	if m.helpOpen {
-		t.Fatal(m.View())
-	}
-}
-
-func TestJumpAppearsOnLiveThreshold(t *testing.T) {
-	m := inputModel(9)
-	m = send(m, tea.KeyMsg{Type: tea.KeyEnd})
-	if strings.Contains(m.View(), "↑ latest") {
-		t.Fatal(m.View())
-	}
-	m = send(m, source.SessionUpdate{Sessions: []*model.Session{{ID: "newest", Path: "newest", UpdatedAt: goldenNow.Add(time.Minute)}}})
-	if !strings.Contains(m.View(), "↑ latest") {
-		t.Fatal(m.View())
-	}
-	m = send(m, runeKey("s"), tea.KeyMsg{Type: tea.KeyEnd})
-	if !strings.Contains(m.View(), "↑ top") {
-		t.Fatal(m.View())
-	}
-	m = inputModel(7)
-	m = send(m, tea.KeyMsg{Type: tea.KeyEnter}, tea.KeyMsg{Type: tea.KeyHome})
-	if strings.Contains(m.View(), "↓ latest") {
-		t.Fatal(m.View())
-	}
-	root := cloneSession(m.sessions[0])
-	root.Events = append(root.Events, model.Event{Kind: model.EventUser, Text: "landing"})
-	m = send(m, source.SessionUpdate{Sessions: []*model.Session{root}})
-	if !strings.Contains(m.View(), "↓ latest") {
-		t.Fatal(m.View())
-	}
-	m = send(m, tea.KeyMsg{Type: tea.KeyPgDown})
-	if strings.Contains(m.View(), "↓ latest") {
-		t.Fatal(m.View())
-	}
-}
-
-func TestCompactControlsLeaveOneClickableRow(t *testing.T) {
-	for _, height := range []int{3, 4, 5, 6, 7, 8, 9, 10} {
-		for _, screen := range []string{"list", "timeline", "subagents", "item"} {
-			m := inputScreen(screen, 24, height)
-			view := ansi.Strip(m.View())
-			if !strings.Contains(view, "? help") || screen != "list" && !strings.Contains(view, "esc back") {
-				t.Errorf("height %d %s missing buttons:\n%s", height, screen, view)
-				continue
-			}
-			if !clickText(t, m, "? help").helpOpen {
-				t.Fatal(view)
-			}
-			if screen == "item" {
-				continue
-			}
-			if !strings.Contains(view, "│›") {
-				t.Fatalf("hidden focus:\n%s", view)
-			}
-			m = clickText(t, m, "›")
-			if screen == "list" && m.detail == nil || screen != "list" && len(m.detailStack) != 1 {
-				t.Fatalf("row not clickable:\n%s", view)
 			}
 		}
 	}
 }
 
-func TestInactiveAndStackedViewsKeepTheirRows(t *testing.T) {
-	m := inputScreen("timeline", 80, 14)
-	m = send(m, tea.KeyMsg{Type: tea.KeyPgDown}, tea.KeyMsg{Type: tea.KeyUp})
-	timeline := m.detail.(*detailState).position()
-	m = clickText(t, m, "Subagents (")
-	m = send(m, tea.KeyMsg{Type: tea.KeyPgDown}, tea.KeyMsg{Type: tea.KeyUp})
-	subagents := m.detail.(*detailState).position()
-	m = clickText(t, m, "[Subagents (")
-	m = send(m, tea.KeyMsg{Type: tea.KeyEnter})
-	root := cloneSession(m.sessions[0])
-	root.Subagents = append(root.Subagents, &model.Session{ID: "new", Title: "new", UpdatedAt: goldenNow})
-	root.Events = append(root.Events, model.Event{Kind: model.EventUser, Text: "landing"})
-	m = send(m, tea.WindowSizeMsg{Width: 70, Height: 16}, source.SessionUpdate{Sessions: []*model.Session{root}}, tea.KeyMsg{Type: tea.KeyEsc})
-	for _, want := range []anchor{subagents, timeline} {
-		got := m.detail.(*detailState).position()
-		if got.key != want.key || got.screenRow != want.screenRow || got.within != want.within {
-			t.Fatalf("got %+v want %+v", got, want)
+func TestClicksHitInATerminalOfTwoRows(t *testing.T) {
+	if m := clickText(t, openScreen("sessions", 80, 2), "? help"); !m.helpOpen {
+		t.Fatalf("a click on ? help leads to %q:\n%s", where(m), view(m))
+	}
+}
+
+func TestColorsChangeNoText(t *testing.T) {
+	trueColor(t)
+	for _, screen := range screens {
+		colored := openScreen(screen, 100, 14)
+		colored.styles = newStyles(themes["default"])
+		mono := openScreen(screen, 100, 14)
+		mono.styles = newStyles(Theme{Name: "mono"})
+		if colored.View() == view(colored) || view(colored) != view(mono) {
+			t.Errorf("%s differs:\n%s\n%s", screen, view(colored), view(mono))
 		}
-		m = clickText(t, m, "Timeline")
 	}
 }
 
@@ -481,107 +556,9 @@ func BenchmarkTimelineWheel(b *testing.B) {
 	for i := range root.Events {
 		root.Events[i] = model.Event{Kind: model.EventUser, Text: "Flight report"}
 	}
-	m := send(NewModel([]*model.Session{root}, nil), tea.KeyMsg{Type: tea.KeyEnter})
+	m := send(NewModel([]*model.Session{root}, nil), "enter")
 	b.ReportAllocs()
 	for b.Loop() {
-		next, _ := m.Update(tea.MouseMsg{Button: tea.MouseButtonWheelUp})
-		m = next.(Model)
-	}
-}
-
-func TestNarrowFilterKeepsAcceptAndCancel(t *testing.T) {
-	for _, height := range []int{3, 4, 12} {
-		m := inputScreen("filter", 24, height)
-		for _, label := range []string{"esc", "enter"} {
-			if clickText(t, m, label).filtering {
-				t.Fatal(m.View())
-			}
-		}
-	}
-}
-
-func TestViewLabelsAndPinnedPriority(t *testing.T) {
-	n := panelNav{views: []viewSpec{{title: "Summary"}, {title: "Group", dimension: "first"}, {title: "Group", dimension: "second"}}, active: 2}
-	for _, test := range []struct {
-		available int
-		want      pins
-	}{{3, pins{true, true}}, {2, pins{header: true}}, {1, pins{}}} {
-		if got := pinned(test.available, n.views[n.active], true); got != test.want {
-			t.Fatalf("%d rows: %+v", test.available, got)
-		}
-	}
-	for _, test := range []struct {
-		active        int
-		dimensions    bool
-		label, target string
-		index         int
-	}{{0, false, "[Summary]  Group", "Group", 1}, {2, false, "Summary  [Group]", "Group", 2}, {2, true, "by  first  [second]", "first", 1}} {
-		n.active = test.active
-		h := hit{x: strings.Index(test.label, test.target)}
-		label := n.labels(&h, 0, 0, 80, test.dimensions, newStyles())
-		if label.plain != test.label || h.key != "view" || h.index != test.index {
-			t.Fatalf("%s: hit %s/%d", label.plain, h.key, h.index)
-		}
-	}
-}
-
-func TestSecondClickDrillsTimelineChild(t *testing.T) {
-	child := &model.Session{ID: "probe", Title: "Survey crater"}
-	root := &model.Session{ID: "launch", Events: []model.Event{{Kind: model.EventSubagent, Subagent: child}, {Kind: model.EventUser, Text: "Check landing"}}, Subagents: []*model.Session{child}}
-	m := send(NewModel([]*model.Session{root}, nil), tea.KeyMsg{Type: tea.KeyEnter})
-	m = clickText(t, m, "Survey crater")
-	if m.detail.(*detailState).session != root {
-		t.Fatal("first click drilled")
-	}
-	m = clickText(t, m, "Survey crater")
-	if m.detail.(*detailState).session != child {
-		t.Fatal(m.View())
-	}
-}
-
-func TestKeyBarViewArrows(t *testing.T) {
-	for _, width := range []int{80, 120, 200} {
-		m := inputScreen("timeline", width, 18)
-		bar := func(m Model) string { return strings.TrimSpace(strings.Split(ansi.Strip(m.View()), "\n")[m.height-1]) }
-		if !strings.HasPrefix(bar(m), "esc back   enter open   space fold   ←→ view") || strings.ContainsAny(bar(m), "↑↓") || width == 200 && !strings.HasSuffix(bar(m), "? help   q quit") {
-			t.Fatal(bar(m))
-		}
-		m = clickText(t, m, "→ view")
-		if m.detail.(*detailState).tab != tabModelCosts || strings.Contains(bar(m), "T time") {
-			t.Fatal(m.View())
-		}
-		m = clickText(t, m, "←→ view")
-		if m.detail.(*detailState).tab != tabTimeline {
-			t.Fatal(m.View())
-		}
-	}
-}
-
-func TestLiveInsertKeepsTopOrScrolledPosition(t *testing.T) {
-	for _, key := range []tea.KeyType{tea.KeyHome, tea.KeyPgDown} {
-		m := send(inputModel(20), tea.KeyMsg{Type: key})
-		before := m.listPosition()
-		wantOffset := m.offset
-		if wantOffset > 0 {
-			wantOffset += 3
-		}
-		var newer []*model.Session
-		for i := range 3 {
-			name := fmt.Sprintf("new-%d", i)
-			newer = append(newer, &model.Session{ID: name, Path: name, Title: name, UpdatedAt: goldenNow.Add(time.Minute)})
-		}
-		m = send(m, source.SessionUpdate{Sessions: newer})
-		if m.selectedIdentity() != before.key || m.offset != wantOffset {
-			t.Errorf("focus %q offset %d, want %q offset %d:\n%s", m.selectedIdentity(), m.offset, before.key, wantOffset, m.View())
-		}
-	}
-}
-
-func TestJumpButtonPaddingIsClickable(t *testing.T) {
-	m := send(inputModel(20), tea.KeyMsg{Type: tea.KeyEnd})
-	for _, text := range []string{" ↑ latest", " ╮"} {
-		if got := clickText(t, m, text); got.cursor != 0 {
-			t.Errorf("click on %q missed:\n%s", text, got.View())
-		}
+		m = send(m, tea.MouseMsg{Button: tea.MouseButtonWheelUp})
 	}
 }

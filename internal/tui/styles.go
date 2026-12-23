@@ -115,20 +115,6 @@ var promptFallbacks = map[string]promptFallback{
 	"dracula": {userANSI256: "23", systemANSI256: "236", userANSI: "6", systemANSI: "5"},
 }
 
-var colorThemeOrder = []string{"default", "nord", "dracula"}
-
-func cycleTheme(current Theme) Theme {
-	if current.Name == "mono" {
-		return current
-	}
-	for index, name := range colorThemeOrder {
-		if current.Name == name {
-			return themes[colorThemeOrder[(index+1)%len(colorThemeOrder)]]
-		}
-	}
-	return themes["default"]
-}
-
 func ResolveTheme(selected string) (Theme, error) {
 	// The no-color.org convention ignores a NO_COLOR that is present but empty.
 	if os.Getenv("NO_COLOR") != "" {

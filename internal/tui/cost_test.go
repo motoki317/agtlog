@@ -1,265 +1,354 @@
 package tui
 
 import (
+	"cmp"
 	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
 )
 
-func TestCostAlwaysShowsFullModelBlocks(t *testing.T) {
-	root := &model.Session{Usage: []model.Usage{{Model: "claude-opus-4-8", InputTokens: 100}}, ModelCosts: map[string]float64{"claude-opus-4-8": 1}, ModelCostBreakdowns: map[string]model.CostBreakdown{"claude-opus-4-8": {Input: model.CostBuckets{{Tokens: 100, RatePerToken: 0.01}}}}, Subagents: []*model.Session{{ID: "child"}}}
-	detail := newDetailState(root, 100, 30, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyRight})
-	if detail.focusedSubagent() != nil || detail.focused().expandable {
-		t.Fatal("Cost must not focus a subagent")
+// ledgerSession gives session one request per usage and prices them as its adapter
+// does. Only the Claude and FreeHand adapters take a CostUSD over the rates in table.
+func ledgerSession(session *model.Session, table cost.Table, usages ...model.Usage) *model.Session {
+	session.Usage, session.Requests = usages, nil
+	for _, usage := range usages {
+		session.Requests = append(session.Requests, model.RequestUsage{Usage: usage})
 	}
-	text := strings.Join(timelineLineTexts(detail.lines), "\n")
-	for _, want := range []string{"claude-opus-4-8", "100 × $10000", "$1.00"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("full model block missing %q: %s", want, text)
-		}
+	// Pricing visits subagents too, but they keep the prices of their own table.
+	subagents := session.Subagents
+	session.Subagents = nil
+	defer func() { session.Subagents = subagents }()
+	calculator := cost.NewCalculator(table)
+	switch session.Agent {
+	case model.AgentCodex:
+		calculator.ApplySessionCodex(session, "gpt-5")
+	case model.AgentAgy:
+		calculator.ApplySessionAgy(session)
+	default:
+		calculator.ApplySession(session)
 	}
-	for _, msg := range []tea.KeyMsg{{Type: tea.KeyUp}, {Type: tea.KeySpace}, {Type: tea.KeyEnter}} {
-		detail.press(msg)
-		if detail.focusedSubagent() != nil || strings.Join(timelineLineTexts(detail.lines), "\n") != text || len(detail.expanded) != 0 {
-			t.Fatal("Cost keys changed plain model blocks or activated a subagent above the table")
-		}
-	}
-	detail.resize(100, 11)
-	detail.press(tea.KeyMsg{Type: tea.KeyHome})
-	detail.press(tea.KeyMsg{Type: tea.KeyPgDown})
-	if detail.offset == 0 || detail.cursor != detail.page {
-		t.Fatal("page scrolling must expose model blocks with the cursor")
-	}
-	detail.press(tea.KeyMsg{Type: tea.KeyPgUp})
-	if detail.offset != 0 || detail.cursor != 0 {
-		t.Fatal("page scrolling did not restore top without changing selection")
-	}
+	return session
 }
 
-func costSessionLines(session *model.Session, tab int) []detailLine {
+func costSessionLines(session *model.Session, by model.Dimensions) []detailLine {
 	detail := newDetailState(session, 120, 80, newStyles())
-	detail.changeView(tab)
+	detail.by = by
+	detail.openTab(tabCost)
 	return detail.lines
 }
 
-func TestCostFullModelBlocksRefreshWithoutSubagents(t *testing.T) {
-	root := &model.Session{ID: "root", Agent: model.AgentClaude, Path: "/workspace/root.jsonl", Usage: []model.Usage{{Model: "model-a", InputTokens: 100}}}
-	m := NewModel([]*model.Session{root}, nil)
-	for _, msg := range []tea.Msg{tea.WindowSizeMsg{Width: 100, Height: 30}, tea.KeyMsg{Type: tea.KeyEnter}, tea.KeyMsg{Type: tea.KeyRight}} {
-		updated, _ := m.Update(msg)
-		m = updated.(Model)
-	}
-	replacement := cloneSession(root)
-	replacement.Usage = []model.Usage{{Model: "new-model", InputTokens: 20}, {Model: "model-a", InputTokens: 200}}
-	replacement.Messages = 4
-	updated, _ := m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
-	m = updated.(Model)
-	detail := detailStateFromScreen(t, m.detail)
-	if len(detail.subagents) != 0 || detail.focusedSubagent() != nil {
-		t.Fatal("leaf model blocks became actionable after refresh")
-	}
-	text := strings.Join(timelineLineTexts(detail.lines), "\n")
-	for _, want := range []string{"new-model", "20 · price unavailable", "model-a", "200 · price unavailable"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("stale model block missing %q: %s", want, text)
+func TestCostShowsTheRatesOfEachModel(t *testing.T) {
+	root := ledgerSession(&model.Session{ID: "root", Agent: model.AgentClaude, Path: "/workspace/root.jsonl"}, cost.Table{"atlas": {Input: 0.01}}, model.Usage{Model: "atlas", InputTokens: 100})
+	m := send(NewModel([]*model.Session{root}, nil), tea.WindowSizeMsg{Width: 100, Height: 30}, "enter", use("Cost"))
+	for _, want := range []string{"atlas", "100 × $10000/Mtok ≈ $1.00"} {
+		if !strings.Contains(view(m), want) {
+			t.Fatalf("missing %q:\n%s", want, view(m))
 		}
 	}
-	detail.changeView(tabActivity)
-	if !strings.Contains(strings.Join(strings.Fields(detail.lines[0].text), " "), "4 0 0 220 0") {
-		t.Fatal(detail.lines[0].text)
+	replacement := ledgerSession(cloneSession(root), nil, model.Usage{Model: "borealis", InputTokens: 20}, model.Usage{Model: "atlas", InputTokens: 200})
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
+	for _, want := range []string{"borealis", "20 · price unavailable", "atlas", "200 · price unavailable"} {
+		if !strings.Contains(view(m), want) {
+			t.Fatalf("stale rates, missing %q:\n%s", want, view(m))
+		}
 	}
-}
-
-func TestCostWithoutSubagentsScrollsFullModelBlocks(t *testing.T) {
-	detail := newDetailState(&model.Session{Usage: []model.Usage{{Model: "model-a", InputTokens: 100, OutputTokens: 20}}}, 40, 12, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyRight})
-	if len(detail.subagents) != 0 || detail.focusedSubagent() != nil {
-		t.Fatal("leaf Cost has subagent focus")
-	}
-	for range 20 {
-		detail.press(tea.KeyMsg{Type: tea.KeyDown})
-	}
-	if !strings.Contains(ansi.Strip(detail.render(nil)), "output") || detail.focusedSubagent() != nil {
-		t.Fatal("leaf Cost cannot reach its last rate")
-	}
-	before := detail.offset
-	for _, key := range []tea.KeyType{tea.KeySpace, tea.KeyEnter} {
-		detail.press(tea.KeyMsg{Type: key})
-	}
-	if detail.offset != before || len(detail.expanded) != 0 {
-		t.Fatal("leaf Cost has model expansion state")
+	if m = send(m, use("model")); strings.Contains(view(m), "atlas") || !strings.Contains(view(m), "total") {
+		t.Fatalf("without dimensions only the total stays:\n%s", view(m))
 	}
 }
 
 func TestCostRoundTripDoesNotDisableTimelineTailFollowing(t *testing.T) {
 	root := &model.Session{ID: "root", Agent: model.AgentClaude, Path: "/workspace/root.jsonl", Events: []model.Event{{Kind: model.EventUser, Text: "First"}}}
 	m := NewModel([]*model.Session{root}, nil)
-	for _, msg := range []tea.Msg{tea.KeyMsg{Type: tea.KeyEnter}, tea.KeyMsg{Type: tea.KeyRight}, tea.KeyMsg{Type: tea.KeyLeft}} {
-		updated, _ := m.Update(msg)
-		m = updated.(Model)
-	}
+	m = send(m, "enter", use("Cost"), use("Timeline"))
 	replacement := cloneSession(root)
 	replacement.Events = append(replacement.Events, model.Event{Kind: model.EventAssistantText, Text: "Second"})
-	restore := captureDetailRestoreState(detailStateFromScreen(t, m.detail))
-	if !restore.position.tail {
+	previous := detailStateFromScreen(t, m.detail)
+	pos := previous.position()
+	if !pos.tail {
 		t.Fatal("fixture must follow tail before refresh")
 	}
-	detail := m.replacementDetailStateFromRestore(restore, replacement, nil)
+	detail := previous.withSession(replacement, nil, goldenNow, pos)
 	if detail.cursor != len(detail.rendered)-1 || !detail.followingTail() {
 		t.Fatalf("refresh stopped following: focus=%d total=%d following=%t", detail.cursor, len(detail.rendered), detail.followingTail())
 	}
 }
 
-func TestCostViewsUseFilteredSessionsAndOpenOnlySessionRows(t *testing.T) {
-	right, enter := tea.KeyMsg{Type: tea.KeyRight}, tea.KeyMsg{Type: tea.KeyEnter}
-	for _, width := range []int{80, 120, 200} {
-		small := &model.Session{ID: "moon", Agent: model.AgentClaude, Project: "sky", Title: "Moon", Cost: model.Cost{USD: 1}, ModelCosts: map[string]float64{"atlas": 1}, UpdatedAt: goldenNow}
-		large := &model.Session{ID: "sun", Agent: model.AgentCodex, Project: "sky", Title: "Sun", Cost: model.Cost{USD: 3}, ModelCosts: map[string]float64{"orbit": 3}}
-		m := send(NewModel([]*model.Session{large, small}, nil), tea.WindowSizeMsg{Width: width, Height: 18})
-		m = clickText(t, m, "Cost")
-		for i, label := range []string{"[agent]", "session  ", "model"} {
-			m = clickText(t, m, label)
-			before := m.View()
-			if !strings.Contains(before, "75%") || !strings.Contains(before, "25%") || send(clickText(t, m, "COST"), runeKey("s"), runeKey("S")).View() != before {
-				t.Fatal(before)
-			}
-			if m.tab != tabAgents+i {
-				t.Fatal(before)
-			}
-			if m.tab == tabSessionCosts {
-				for _, opened := range []Model{send(m, enter), clickText(t, m, "Sun")} {
-					if opened.detail.(*detailState).session != large {
-						t.Fatal(opened.View())
-					}
-				}
-			} else if send(m, enter).detail != nil || clickText(t, m, "75%").detail != nil {
-				t.Fatal(before)
-			}
+func TestCostGroupsTheFilteredSessions(t *testing.T) {
+	small := ledgerSession(&model.Session{ID: "moon", Agent: model.AgentClaude, Title: "Moon", UpdatedAt: goldenNow}, nil, model.Usage{Model: "atlas", CostUSD: new(1.0)})
+	large := ledgerSession(&model.Session{ID: "sun", Agent: model.AgentFreeHand, Title: "Sun"}, nil, model.Usage{Model: "orbit", CostUSD: new(3.0)})
+	m := send(NewModel([]*model.Session{large, small}, nil), tea.WindowSizeMsg{Width: 80, Height: 18}, use("Cost"))
+	labels := func(m Model) string {
+		var labels []string
+		for _, row := range m.costs.rows {
+			labels = append(labels, costLabel(row.CostGroup))
 		}
-		m = send(m, right, runeKey("/moon"), enter)
-		if m.tab != tabModels || !strings.Contains(m.View(), "100%") || strings.Contains(m.View(), "orbit") {
-			t.Fatal(m.View())
+		return strings.Join(labels, ", ")
+	}
+	for _, step := range []struct{ toggle, want string }{
+		{"", "total, freehand, claude"},
+		{"model", "total, freehand, orbit, claude, atlas"},
+		{"agent", "total, orbit, atlas"},
+		{"model", "total"},
+		{"session", "total, Sun, Moon"},
+	} {
+		if step.toggle != "" {
+			m = send(m, use(step.toggle))
 		}
-		m = send(m, runeKey("/"), tea.KeyMsg{Type: tea.KeyEsc}, runeKey("a"))
-		if m.count != 1 || !strings.Contains(m.View(), "atlas") || !strings.Contains(m.View(), "100%") {
-			t.Fatal(m.View())
+		if got := labels(m); got != step.want {
+			t.Fatalf("after %q: rows %q, want %q", step.toggle, got, step.want)
 		}
-		m = clickText(t, m, "Sessions")
-		m = send(m, enter, right)
-		m = clickText(t, m, "own/subagents")
-		m = clickText(t, m, "[Cost]")
-		if !strings.Contains(m.View(), "[own/subagents]") || strings.Contains(m.View(), "enter open") {
-			t.Fatal(m.View())
-		}
-		m = clickText(t, m, "model")
-		if !strings.Contains(m.View(), "[model]") {
-			t.Fatal(m.View())
-		}
+	}
+	if !strings.Contains(view(m), "75%") || send(m, row(0), "enter").detail != nil {
+		t.Fatal(view(m))
+	}
+	if opened := send(m, row(1), "enter"); opened.detail == nil || opened.detail.(*detailState).session != large {
+		t.Fatal("a session row must open its session")
+	}
+	if m = send(m, use(filterField), "moon"); labels(m) != "total, Moon" || !strings.Contains(view(m), "100%") {
+		t.Fatal(view(m))
 	}
 }
 
 func TestCostSessionJumpAndInactiveReorder(t *testing.T) {
-	right := tea.KeyMsg{Type: tea.KeyRight}
-	m := send(inputModel(20), right, right, tea.KeyMsg{Type: tea.KeyEnd})
-	m = clickText(t, m, "↑ top")
-	if m.cursor != 0 {
-		t.Fatal(m.View())
+	m := inputModel(20)
+	for _, s := range m.sessions {
+		ledgerSession(s, nil, model.Usage{CostUSD: new(0.5)})
 	}
-	selected := m.selectedIdentity()
-	m = send(m, right, source.SessionUpdate{Sessions: []*model.Session{{ID: "new", Title: "New", Path: "new", Cost: model.Cost{USD: 1}}}}, tea.KeyMsg{Type: tea.KeyLeft})
-	if m.selectedIdentity() != selected || m.cursor != 1 {
-		t.Fatal(m.View())
+	m.sessions[0].Subagents = nil
+	m = send(m, use("Cost"), use("agent"), use("session"), row(last), use("↑ top"))
+	if m.cursor != 0 {
+		t.Fatal(view(m))
+	}
+	m = send(m, row(1))
+	selected := m.listKey(m.cursor)
+	m = send(m, use("Overview"), source.SessionUpdate{Sessions: []*model.Session{ledgerSession(&model.Session{ID: "new", Title: "New", Path: "new"}, nil, model.Usage{CostUSD: new(1.0)})}}, use("Cost"))
+	if m.listKey(m.cursor) != selected || m.cursor != 2 {
+		t.Fatalf("cursor %d key %q, want row 2 key %q\n%s", m.cursor, m.listKey(m.cursor), selected, view(m))
 	}
 }
 
 func TestCostZeroDollarReplay(t *testing.T) {
 	u := model.Usage{Model: "unpriced", InputTokens: 50, CacheReadTokens: 20, InputIncludesCacheRead: true, OutputTokens: 5}
-	session := &model.Session{Agent: model.AgentCodex, Usage: []model.Usage{u}, Cost: model.Cost{MissingPricingModels: []string{u.Model}}, DuplicatedCount: 1, DuplicatedUsage: u, DuplicatedByModel: map[string]model.Replay{u.Model: {Usage: u}}}
+	session := ledgerSession(&model.Session{Agent: model.AgentCodex, DuplicatedCount: 1, DuplicatedUsage: u, DuplicatedRequests: []bool{true, false}}, nil, u, u)
 	d := newDetailState(session, 80, 18, newStyles())
-	d.changeView(tabModelCosts)
-	view := ansi.Strip(d.render(nil))
-	if strings.ContainsAny(view, "█░%") || !strings.Contains(view, "—") || !strings.Contains(view, "replayed     ↑20/0/30 ↓5 ≈ −$0.00") {
+	d.openTab(tabCost)
+	view := ansi.Strip(d.frame().render(nil))
+	if strings.ContainsAny(view, "█░%") || !strings.Contains(view, "—") || !strings.Contains(view, "replayed     ↑20/0/30 ↓5 ≈ −~$0.00") {
 		t.Fatal(view)
 	}
 }
 
 func TestCostColumnsDropInPriorityOrder(t *testing.T) {
+	session := ledgerSession(&model.Session{Agent: "probe"}, nil, model.Usage{CostUSD: new(1.0)})
+	table := newCostTable([]*model.Session{session}, model.ByAgent, newFolds(true))
 	for _, tc := range []struct {
 		width int
 		want  string
 	}{
-		{65, "AGENT SHARE COST SESSIONS CACHE R CACHE W INPUT OUTPUT"},
-		{64, "AGENT SHARE COST CACHE R CACHE W INPUT OUTPUT"},
-		{55, "AGENT SHARE COST CACHE R CACHE W INPUT OUTPUT"},
-		{47, "AGENT SHARE COST CACHE W INPUT OUTPUT"},
-		{39, "AGENT SHARE COST INPUT OUTPUT"},
-		{31, "AGENT SHARE COST OUTPUT"},
-		{21, "AGENT SHARE COST"},
+		{67, "AGENT COST BAR SHARE SESSIONS CACHE R CACHE W INPUT OUTPUT"},
+		{66, "AGENT COST BAR SHARE CACHE R CACHE W INPUT OUTPUT"},
+		{57, "AGENT COST BAR SHARE CACHE W INPUT OUTPUT"},
+		{49, "AGENT COST BAR SHARE INPUT OUTPUT"},
+		{41, "AGENT COST BAR SHARE OUTPUT"},
+		{35, "AGENT COST BAR SHARE"},
+		{28, "AGENT COST SHARE"},
+		{20, "AGENT COST"},
 	} {
-		columns := costColumns(tc.width, topViews[tabAgents], true, []model.CostGroup{{Label: "probe"}})
-		header := tableHeader(columns, sortState{}, newStyles(), nil, 0).plain
-		row, _ := costRow(model.CostGroup{Label: "probe", Cost: model.Cost{USD: 1}}, columns, 1)
-		if strings.Join(strings.Fields(header), " ") != tc.want || strings.Contains(row, "█") != (tc.width >= 56) || ansi.StringWidth(row) > tc.width || ansi.StringWidth(row) != ansi.StringWidth(header) || !strings.Contains(row, "100%") || !strings.Contains(row, "$1.00") {
-			t.Errorf("width %d\n%s\n%s", tc.width, header, row)
+		columns := table.columns(tc.width, true)
+		var titles []string
+		for _, column := range columns {
+			titles = append(titles, cmp.Or(column.title, "BAR"))
+		}
+		row := newStyles().costLine(table, columns, tc.width, 1).plain
+		if got := strings.Join(titles, " "); got != tc.want || ansi.StringWidth(row) != tc.width || !strings.Contains(row, "$1.00") {
+			t.Errorf("width %d: %s, want %s\n%s", tc.width, got, tc.want, row)
 		}
 	}
 }
 
-func TestCostFitsNarrowWidths(t *testing.T) {
-	s := &model.Session{Agent: model.AgentClaude, Title: "Observe", ModelCosts: map[string]float64{"probe": 1}, Cost: model.Cost{USD: 1}}
-	m := send(NewModel([]*model.Session{s, {Agent: model.AgentCodex}}, nil), tea.KeyMsg{Type: tea.KeyRight})
-	for width := 1; width <= 80; width++ {
-		m = send(m, tea.WindowSizeMsg{Width: width, Height: 12})
-		for _, line := range strings.Split(m.View(), "\n") {
-			if got := ansi.StringWidth(line); got > width {
-				t.Fatalf("width %d rendered %d: %q", width, got, line)
-			}
-		}
-	}
+func modelCostView(width int, usages ...model.Usage) string {
+	session := ledgerSession(&model.Session{}, nil, usages...)
+	return view(send(NewModel([]*model.Session{session}, nil), tea.WindowSizeMsg{Width: width, Height: 15}, use("Cost"), use("agent"), use("model")))
 }
 
 func TestCostSharesAndCompactTokens(t *testing.T) {
-	s := &model.Session{Cost: model.Cost{USD: 1001, MissingPricingModels: []string{"unknown"}}, ModelCosts: map[string]float64{"big": 1000, "tiny": 1, "free": 0}, Usage: []model.Usage{{Model: "big", InputTokens: 243000, OutputTokens: 9500000, CacheReadTokens: 15000000000, CacheCreation5mTokens: 243000}}}
-	right := tea.KeyMsg{Type: tea.KeyRight}
-	m := send(NewModel([]*model.Session{s}, nil), tea.WindowSizeMsg{Width: 200, Height: 15}, right, right, right)
-	view := ansi.Strip(m.View())
-	for _, want := range []string{"big     " + strings.Repeat("█", 24) + " ", "15B 243k 243k 9.5M", "tiny <1%", "free 0%", "unknown —"} {
-		if !strings.Contains(view, want) && !strings.Contains(strings.Join(strings.Fields(view), " "), want) {
+	view := modelCostView(200,
+		model.Usage{Model: "big", CostUSD: new(1000.0), InputTokens: 243000, OutputTokens: 9500000, CacheReadTokens: 15000000000, CacheCreation5mTokens: 243000},
+		model.Usage{Model: "tiny", CostUSD: new(1.0)}, model.Usage{Model: "free", CostUSD: new(0.0)}, model.Usage{Model: "unknown"})
+	fields := strings.Join(strings.Fields(view), " ")
+	for _, want := range []string{"big $1.0k ████████████████████████ 100%", "15B 243k 243k 9.5M", "tiny $1.00 <1%", "free $0.00 0%", "unknown $0.00! —"} {
+		if !strings.Contains(fields, want) {
 			t.Errorf("missing %q:\n%s", want, view)
 		}
 	}
-	if strings.Contains(view, "░") {
-		t.Fatal(view)
-	}
 }
 
-func TestModelCostPreservesBothEnds(t *testing.T) {
-	name := "gemini-4-hydrogen-tiered-high"
-	right := tea.KeyMsg{Type: tea.KeyRight}
-	m := send(NewModel([]*model.Session{{ModelCosts: map[string]float64{name: 1}, Cost: model.Cost{USD: 1}}}, nil), right, right, right)
+func TestModelCostNameShrinksInTheMiddle(t *testing.T) {
+	name := "atlas-1234567-extended-context-tiered-premium"
 	for _, width := range []int{80, 36} {
-		m = send(m, tea.WindowSizeMsg{Width: width, Height: 12})
-		view := ansi.Strip(m.View())
-		if strings.Contains(view, "SESSIONS") || strings.Contains(view, "█") || width == 80 && !strings.Contains(view, name) || width == 36 && (!strings.Contains(view, "gemini") || !strings.Contains(view, "…") || !strings.Contains(view, "high")) {
-			t.Fatal(view)
+		got := modelCostView(width, model.Usage{Model: name, CostUSD: new(1.0)})
+		if !strings.Contains(got, "atlas-1") || !strings.Contains(got, "…") || !strings.Contains(got, "-premium") {
+			t.Errorf("width %d:\n%s", width, got)
 		}
 	}
 }
 
-func TestModelCostShrinksBeforeDroppingCache(t *testing.T) {
-	name := "atlas-1234567-extended-context-tiered-premium"
-	right := tea.KeyMsg{Type: tea.KeyRight}
-	m := send(NewModel([]*model.Session{{ModelCosts: map[string]float64{name: 1}}}, nil), right, right, right)
-	for _, width := range []int{80, 75, 74} {
-		m = send(m, tea.WindowSizeMsg{Width: width, Height: 12})
-		view := ansi.Strip(m.View())
-		if strings.Contains(view, "CACHE R") != (width >= 75) || !strings.Contains(view, "CACHE W") || width <= 75 && !strings.Contains(view, "atlas-1234567…tiered-premium") {
-			t.Errorf("width %d:\n%s", width, view)
+// outline lists the rows of a Cost table: the focus, the marker and the label.
+func outline(m Model) string {
+	var rows []string
+	for _, line := range strings.Split(view(m), "\n") {
+		if label, _, ok := strings.Cut(line, "$"); ok {
+			rows = append(rows, strings.Join(strings.Fields(strings.Trim(label, "│~ ")), " "))
+		}
+	}
+	return strings.Join(rows, ", ")
+}
+
+func paidSession(title string, agent model.AgentKind, usd map[string]float64, subagents ...*model.Session) *model.Session {
+	var usages []model.Usage
+	for name, usd := range usd {
+		usages = append(usages, model.Usage{Model: name, CostUSD: &usd})
+	}
+	return ledgerSession(&model.Session{ID: title, Path: title, Title: title, Agent: agent, Subagents: subagents}, nil, usages...)
+}
+
+func TestCostFoldsAndFocus(t *testing.T) {
+	size := tea.WindowSizeMsg{Width: 100, Height: 16}
+	moon, fullMoon := map[string]float64{"atlas": 1}, map[string]float64{"atlas": 1, "comet": 0.5}
+	onTop := send(NewModel([]*model.Session{
+		paidSession("Sun", model.AgentFreeHand, map[string]float64{"orbit-with-extended-context": 3}), paidSession("Moon", model.AgentClaude, moon),
+	}, nil), size, use("Cost"), use("model"))
+	sun := func(moon map[string]float64) *model.Session {
+		return paidSession("Sun", model.AgentFreeHand, map[string]float64{"orbit-with-extended-context": 3}, paidSession("Moon", model.AgentClaude, moon))
+	}
+	inSession := send(NewModel([]*model.Session{sun(moon)}, nil), size, "enter", use("Cost"), use("own/subagents"))
+	for _, screen := range []struct {
+		Model
+		first, second string
+		update        *model.Session
+	}{
+		{onTop, "freehand", "claude", paidSession("Moon", model.AgentClaude, fullMoon)},
+		{inSession, "own", "subagents", sun(fullMoon)},
+	} {
+		top := screen.frame().height - 1 - screen.frame().page()
+		marker, name := leftClick(cursorWidth+1, top+1), leftClick(cursorWidth+3, top+1)
+		const (
+			open   = "total, › ▾ A, orbit-with-extended-context, ▾ B, atlas"
+			folded = "total, › ▸ A, ▾ B, atlas"
+			below  = "total, ▸ A, › ▾ B, atlas"
+		)
+		for _, test := range []struct {
+			inputs []tea.Msg
+			want   string
+		}{
+			{[]tea.Msg{row(1), "left"}, folded},
+			{[]tea.Msg{row(1), "enter"}, folded},
+			{[]tea.Msg{row(1), name}, folded},
+			{[]tea.Msg{marker}, folded},
+			{[]tea.Msg{marker, "right"}, open},
+			{[]tea.Msg{marker, "enter"}, open},
+			{[]tea.Msg{marker, name}, open},
+			{[]tea.Msg{marker, marker}, open},
+			{[]tea.Msg{row(1), "right"}, open},
+			{[]tea.Msg{row(0), "enter", "right"}, "› total, ▾ A, orbit-with-extended-context, ▾ B, atlas"},
+			{[]tea.Msg{row(2), "enter", "right"}, "total, ▾ A, › orbit-with-extended-context, ▾ B, atlas"},
+			{[]tea.Msg{marker, "down", "tab", "shift+tab"}, below},
+			{[]tea.Msg{marker, "down", tea.WindowSizeMsg{Width: 60, Height: 12}}, below},
+			{[]tea.Msg{marker, "down", use("month"), use("month")}, "› total, ▾ A, orbit-with-extended-context, ▾ B, atlas"},
+			{[]tea.Msg{marker, "down", source.SessionUpdate{Sessions: []*model.Session{screen.update}}}, below + ", comet"},
+		} {
+			want := strings.NewReplacer("A", screen.first, "B", screen.second).Replace(test.want)
+			if m := send(screen.Model, test.inputs...); outline(m) != want {
+				t.Errorf("%v shows %q, want %q:\n%s", test.inputs, outline(m), want, view(m))
+			}
+		}
+		header := func(m Model) string { return strings.Split(view(m), "\n")[top-1] }
+		if shut := send(screen.Model, marker); header(shut) != header(screen.Model) {
+			t.Errorf("a fold moves the columns:\n%s\n%s", header(screen.Model), header(shut))
+		}
+		toggled := send(reach(t, send(screen.Model, marker, "down"), "month"), "enter")
+		if !toggled.frame().view.focuses("month") || toggled.frame().view.cursor != 0 {
+			t.Errorf("a checkbox must keep the focus and move the rows to the total: %s", where(toggled))
+		}
+	}
+}
+
+func TestCostRowsInsideASessionOpenIt(t *testing.T) {
+	m := send(NewModel([]*model.Session{
+		paidSession("Sun", model.AgentFreeHand, map[string]float64{"orbit": 3}), paidSession("Moon", model.AgentClaude, map[string]float64{"atlas": 1}),
+	}, nil), tea.WindowSizeMsg{Width: 100, Height: 16}, use("Cost"), use("agent"), use("session"), use("model"), row(1), "left")
+	const folded = "total, › ▸ Sun, ▾ Moon, atlas"
+	if outline(m) != folded {
+		t.Fatalf("a session folds to %q, want %q", outline(m), folded)
+	}
+	for index, title := range map[row]string{1: "Sun", 2: "Moon", 3: "Moon"} {
+		at := send(m, index)
+		opened := send(at, "enter")
+		if opened.detail == nil || opened.detail.(*detailState).session.Title != title {
+			t.Fatalf("row %d must open %s:\n%s", index, title, view(opened))
+		}
+		if back := send(opened, "esc"); view(back) != view(at) {
+			t.Errorf("the way back leads to:\n%s\nwant:\n%s", view(back), view(at))
+		}
+	}
+	for _, test := range []struct {
+		checked []tea.Msg
+		want    string
+	}{
+		{nil, "[ ] month  [ ] day  [ ] own/subagents  [x] model"},
+		{[]tea.Msg{use("model"), use("day")}, "[ ] month  [x] day  [ ] own/subagents  [ ] model"},
+		{[]tea.Msg{use("model")}, "[ ] month  [ ] day  [ ] own/subagents  [x] model"},
+	} {
+		if opened := send(send(m, test.checked...), last, "enter", use("Cost")); !strings.Contains(view(opened), test.want) {
+			t.Errorf("after %v the session misses %q:\n%s", test.checked, test.want, view(opened))
+		}
+	}
+}
+
+func TestCostColorsNameAnAgent(t *testing.T) {
+	trueColor(t)
+	st := newStyles(themes["default"])
+	claude, neutral, plain := st.agentStyle(model.AgentClaude), st.muted, st.row
+	child := paidSession("Moon", model.AgentClaude, map[string]float64{"atlas": 1})
+	m := send(NewModel([]*model.Session{paidSession("Sun", model.AgentClaude, map[string]float64{"orbit": 3}, child)}, nil),
+		tea.WindowSizeMsg{Width: 120, Height: 20}, use("Cost"), use("month"), use("session"), use("model"))
+	m.styles = st
+	inSession := send(m, last, "enter", use("Cost"), use("own/subagents"))
+	for _, test := range []struct {
+		Model
+		line, text string
+		want       lipgloss.Style
+	}{
+		{m, "no date", "█", neutral}, {m, "▾ claude", "claude", claude}, {m, "▾ claude", "█", claude},
+		{m, "▾ Sun", "Sun", plain}, {m, "▾ Sun", "█", claude}, {m, "orbit", "orbit", claude},
+		{inSession, "▾ own", "own", plain}, {inSession, "▾ own", "█", claude}, {inSession, "orbit", "orbit", claude},
+	} {
+		color, _, _ := strings.Cut(test.want.Render("x"), "x")
+		found := false
+		for _, line := range strings.Split(test.View(), "\n") {
+			before, _, ok := strings.Cut(line, test.text)
+			found = found || ok && strings.Contains(ansi.Strip(line), test.line) && strings.HasSuffix(strings.TrimRight(before, " ▾"), color)
+		}
+		if !found {
+			t.Errorf("no row %q has %q in %q:\n%s", test.line, test.text, color, ansi.Strip(test.View()))
+		}
+	}
+}
+
+func TestCostTitlesUseTheFreeWidth(t *testing.T) {
+	title := strings.Repeat("Chart the lunar route ", 4) + "home"
+	m := send(NewModel([]*model.Session{paidSession(title, model.AgentClaude, map[string]float64{"orbit": 3})}, nil), use("Cost"), use("agent"), use("session"))
+	for _, test := range []struct{ width, title, bar int }{{80, 25, 7}, {120, 40, 12}, {200, len(title), 24}} {
+		got := view(send(m, tea.WindowSizeMsg{Width: test.width, Height: 12}))
+		if !strings.Contains(got, title[:test.title]) || !strings.Contains(got, strings.Repeat("█", test.bar)) {
+			t.Errorf("width %d hides too much of the title or the bar:\n%s", test.width, got)
 		}
 	}
 }
