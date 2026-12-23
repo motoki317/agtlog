@@ -175,6 +175,7 @@ func (m *Model) layout() {
 	case m.tab == topCost:
 		count = len(m.costs.rows)
 	}
+	m.newestLast = !m.passive && m.tab == topSessions && m.sort.newestLast()
 	m.bound(count, m.topFrame().page())
 	if m.helpOpen {
 		m.help.bound(len(m.helpRows()), m.height-2)
@@ -922,16 +923,7 @@ func (m *Model) refilter() {
 
 func (m *Model) setFilter(text string) {
 	m.filter = text
-	m.narrow()
-}
-
-// narrow applies a changed filter. When it hides the focused row, the best place
-// to go on is the top.
-func (m *Model) narrow() {
 	m.refilter()
-	if m.selectedIdentity() != m.saved[m.tab].key {
-		m.place(0)
-	}
 }
 
 func (m *Model) openTab(tab int) {
@@ -974,14 +966,13 @@ func (m *Model) syncList(place anchor) {
 		m.place(place.row)
 		return
 	}
-	cursor := place.row
-	for i := range m.count {
-		if m.listKey(i) == place.key {
-			cursor = i
-			break
+	for row := range m.count {
+		if m.listKey(row) == place.key {
+			m.restore(place, row, m.count, m.page)
+			return
 		}
 	}
-	m.restore(cursor, place.listRow(cursor), m.count, m.page)
+	m.toStart()
 }
 
 func (m *Model) applyFilter() {

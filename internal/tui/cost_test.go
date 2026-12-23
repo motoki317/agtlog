@@ -121,7 +121,7 @@ func TestCostSessionJumpAndInactiveReorder(t *testing.T) {
 	for _, s := range m.sessions {
 		ledgerSession(s, nil, model.Usage{CostUSD: new(0.5)})
 	}
-	m.sessions[0].Subagents = nil
+	m.sessions[19].Subagents = nil
 	m = send(m, use("Cost"), use("agent"), use("session"), row(last), use("↑ top"))
 	if m.cursor != 0 {
 		t.Fatal(view(m))
@@ -305,6 +305,9 @@ func TestCostRowsInsideASessionOpenIt(t *testing.T) {
 		{nil, "[ ] month  [ ] day  [ ] own/subagents  [x] model"},
 		{[]tea.Msg{use("model"), use("day")}, "[ ] month  [x] day  [ ] own/subagents  [ ] model"},
 		{[]tea.Msg{use("model")}, "[ ] month  [ ] day  [ ] own/subagents  [x] model"},
+		{[]tea.Msg{use("day"), use("month")}, "[x] month  [ ] day  [ ] own/subagents  [x] model"},
+		{[]tea.Msg{use("month"), use("day")}, "[ ] month  [x] day  [ ] own/subagents  [x] model"},
+		{[]tea.Msg{use("month"), use("day"), use("day")}, "[ ] month  [ ] day  [ ] own/subagents  [x] model"},
 	} {
 		if opened := send(send(m, test.checked...), last, "enter", use("Cost")); !strings.Contains(view(opened), test.want) {
 			t.Errorf("after %v the session misses %q:\n%s", test.checked, test.want, view(opened))

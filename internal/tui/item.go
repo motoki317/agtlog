@@ -78,15 +78,14 @@ func (i *itemView) requestRaw() tea.Cmd {
 
 func (i *itemView) rebuild() {
 	i.rendered = layoutLines(i.lines(), contentWidth(i.width))
-	i.restore(i.offset, 0, len(i.rendered), i.height-2)
+	i.bound(len(i.rendered), i.height-2)
 }
 
 func (i *itemView) frame() frame {
 	st := i.styles
 	return frame{
 		width: i.width, height: i.height, styles: st, view: &i.viewState, back: true,
-		tabs:  controlRow{st.heading(model.TerminalLine(itemLabel(i.event, i.agent), 96))},
-		jumps: i.jumps(st, "↑ top", ""), path: i.path,
+		tabs: controlRow{st.heading(model.TerminalLine(itemLabel(i.event, i.agent), 96))}, path: i.path,
 		line: func(index int) panelLine { return st.line(i.rendered[index]) },
 	}.fit()
 }
@@ -135,12 +134,10 @@ func itemMetadataLines(event model.Event, now time.Time) []detailLine {
 			field{label: "relative time", value: formatAge(now, event.Timestamp)},
 		)
 	}
-	if event.Kind == model.EventCompact {
-		fields = append(fields, field{label: "trigger", value: event.CompactTrigger})
-		if event.CompactPostTokens > 0 {
-			fields = append(fields, field{label: "post tokens", value: humanTokens(event.CompactPostTokens)})
-		}
-	}
+	fields = append(fields,
+		field{label: "trigger", value: event.CompactTrigger},
+		field{label: "context", value: contextChange(event)},
+	)
 	return fieldLines(fields)
 }
 

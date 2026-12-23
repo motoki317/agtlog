@@ -1,12 +1,12 @@
 ╭───────── Overview  [Sessions]  Cost ─────────────────────────────────────────╮
 │ filter agent, project, or title    agent  [all]  claude  codex  agy  freehand│
-│  AGENT    PROJECT  TITLE                    STARTED↓     UPDATED SUBS    COST│
-│› agy      starship Inspect the navigation … 01-02 05:24      30m       ~$0.02│
-│  codex    harbor   Chart autonomous route   01-02 03:04       2h        $0.76│
-│  claude   starship Plan the lunar launch    2025-12-31       10m    1   $5.23│
+│  AGENT    PROJECT  TITLE                    STARTED↑     UPDATED SUBS    COST│
 │  freehand harbor   Test the relay           —                 1h        $0.02│
+│  claude   starship Plan the lunar launch    2025-12-31       10m    1   $5.23│
+│  codex    harbor   Chart autonomous route   01-02 03:04       2h        $0.76│
+│› agy      starship Inspect the navigation … 01-02 05:24      30m       ~$0.02│
 │                                                                              │
 │                                                                              │
 │                                                                              │
 │                                                                              │
-╰──────────────────────────────────────────────────────────────── 1/4  ? help ─╯
+╰──────────────────────────────────────────────────────────────── 4/4  ? help ─╯

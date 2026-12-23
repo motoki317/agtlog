@@ -154,17 +154,20 @@ func trueColor(t *testing.T) {
 	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
 }
 
+// inputModel lists flight-000 to the newest, which has an event and, but for
+// itself, a subagent for each of them.
 func inputModel(n int) Model {
 	sessions := make([]*model.Session, n)
 	for i := range sessions {
 		name := fmt.Sprintf("flight-%03d", i)
 		agent := []model.AgentKind{model.AgentClaude, model.AgentCodex}[i%2]
-		sessions[i] = &model.Session{ID: name, Agent: agent, Title: name, Path: name, StartedAt: goldenNow.Add(-time.Duration(i) * time.Minute)}
+		sessions[i] = &model.Session{ID: name, Agent: agent, Title: name, Path: name, StartedAt: goldenNow.Add(time.Duration(i-n) * time.Minute)}
 	}
+	newest := sessions[n-1]
 	for _, s := range sessions {
-		sessions[0].Events = append(sessions[0].Events, model.Event{Kind: model.EventUser, Text: s.Title + "\n" + strings.Repeat("route\n", 30)})
+		newest.Events = append(newest.Events, model.Event{Kind: model.EventUser, Text: s.Title + "\n" + strings.Repeat("route\n", 30)})
 	}
-	sessions[0].Subagents = sessions[1:]
+	newest.Subagents = sessions[:n-1]
 	return send(NewModel(sessions, nil), tea.WindowSizeMsg{Width: 80, Height: 12})
 }
 

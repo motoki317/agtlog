@@ -645,7 +645,7 @@ func TestLoadingSummaryTabsRemainInteractiveForRootAndChild(t *testing.T) {
 		name       string
 		open       func(Model) (Model, tea.Cmd)
 		firstChild string
-		nextChild  string
+		above      string // The second row from the bottom.
 	}{
 		{
 			name: "root",
@@ -653,7 +653,7 @@ func TestLoadingSummaryTabsRemainInteractiveForRootAndChild(t *testing.T) {
 				return step(m, "enter")
 			},
 			firstChild: child.Title,
-			nextChild:  leafA.ID,
+			above:      leafB.ID,
 		},
 		{
 			name: "child",
@@ -663,7 +663,7 @@ func TestLoadingSummaryTabsRemainInteractiveForRootAndChild(t *testing.T) {
 				return step(m, "enter")
 			},
 			firstChild: leafA.Title,
-			nextChild:  leafB.ID,
+			above:      leafA.ID,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -680,9 +680,9 @@ func TestLoadingSummaryTabsRemainInteractiveForRootAndChild(t *testing.T) {
 			if detail := detailStateFromScreen(t, m.detail); detail.tab != tabSubagents || !strings.Contains(view, test.firstChild) || strings.Contains(view, "Loading timeline…") {
 				t.Fatalf("loading Subagents table did not render summary rows: tab=%v\n%s", detail.tab, view)
 			}
-			m = send(m, "down")
-			if selected := detailStateFromScreen(t, m.detail).focusedSubagent(); selected == nil || selected.ID != test.nextChild {
-				t.Fatalf("loading Subagents navigation selected %#v, want %q", selected, test.nextChild)
+			m = send(m, "up")
+			if selected := detailStateFromScreen(t, m.detail).focusedSubagent(); selected == nil || selected.ID != test.above {
+				t.Fatalf("loading Subagents navigation selected %#v, want %q", selected, test.above)
 			}
 
 			before := detailStateFromScreen(t, m.detail)
@@ -722,9 +722,9 @@ func TestSubagentsTabListsAllDescendantsInPreOrder(t *testing.T) {
 		prefix string
 		cells  []string
 	}{
-		{prefix: "│› claude   Scout ridge", cells: []string{"opus-4.8", "~$1.75"}},
+		{prefix: "│  claude   Scout ridge", cells: []string{"opus-4.8", "~$1.75"}},
 		{prefix: "│  claude   └─ Map cavern", cells: []string{"sonnet-4-7", "~$0.75"}},
-		{prefix: "│  codex       └─ Verify cavern", cells: []string{"gpt-5.6", "~$0.25"}},
+		{prefix: "│› codex       └─ Verify cavern", cells: []string{"gpt-5.6", "~$0.25"}},
 	}
 	position := 0
 	for _, want := range wants {
@@ -899,7 +899,7 @@ func TestSubagentsRowAppliesCellStylesAfterFitting(t *testing.T) {
 	detail := newDetailState(&model.Session{ID: "route", Subagents: []*model.Session{first, selected}}, 100, 14, styleSet)
 	detail.now = now
 	detail.openTab(tabSubagents)
-	styled := detail.line(0).styled
+	styled := detail.line(1).styled
 
 	for name, want := range map[string]string{
 		"agent":   styleSet.agentStyle(model.AgentCodex).Render("codex   "),
@@ -1369,25 +1369,28 @@ func TestUsageRowShowsStandardMetricsWithSystemPromptRole(t *testing.T) {
 	}
 }
 
-func TestCompactRowShowsTriggerAndContext(t *testing.T) {
-	detail := &detailState{}
+func TestContextChangeIsAMetric(t *testing.T) {
+	compact := func(trigger string, before, after int64) model.Event {
+		return model.Event{Kind: model.EventCompact, CompactTrigger: trigger, ContextBefore: before, ContextAfter: after}
+	}
+	edit := model.Event{Kind: model.EventSystem, Text: "Context edit by model\nItems: 8 → 9", ContextBefore: 41_356, ContextAfter: 47_406}
 	for _, test := range []struct {
-		name    string
-		trigger string
-		post    int64
-		want    string
+		event                model.Event
+		title, metrics, item string
 	}{
-		{name: "manual", trigger: "manual", post: 20_000, want: "Session manually compacted · ctx 20k"},
-		{name: "auto", trigger: "auto", post: 8389, want: "Session automatically compacted · ctx 8389"},
-		{name: "unknown trigger, no context", trigger: "", post: 0, want: "Session compacted"},
+		{compact("manual", 100_000, 20_000), "Session manually compacted", "ctx 100k → 20k", "context        100k → 20k"},
+		{compact("auto", 0, 8389), "Session automatically compacted", "ctx 8389", "context        8389"},
+		{compact("", 100_000, 0), "Session compacted", "", ""},
+		{edit, "Context edit by model", "ctx 41k → 47k", "context        41k → 47k"},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			event := model.Event{Kind: model.EventCompact, CompactTrigger: test.trigger, CompactPostTokens: test.post}
-			line := detail.eventLines(&model.Session{}, event, "event")[0]
-			if got := ansi.Strip(line.text); !strings.Contains(got, test.want) {
-				t.Errorf("compact row = %q, want to contain %q", got, test.want)
-			}
-		})
+		test.event.Timestamp = goldenNow
+		line := (&detailState{}).eventLines(&model.Session{}, test.event, "event")[0]
+		if !strings.HasSuffix(line.text, " "+test.title) || line.metrics != test.metrics {
+			t.Errorf("row %q with metrics %q, want %q with %q", line.text, line.metrics, test.title, test.metrics)
+		}
+		if got := itemLinesText(itemMetadataLines(test.event, goldenNow)); strings.Contains(got, "context") != (test.item != "") || !strings.Contains(got, test.item) {
+			t.Errorf("item misses %q:\n%s", test.item, got)
+		}
 	}
 }
 
@@ -1625,7 +1628,7 @@ func TestLateSiblingResultCannotReplaceOpenChild(t *testing.T) {
 	detail := detailStateFromScreen(t, m.detail)
 	detail.openTab(tabSubagents)
 
-	m, alphaCmd := step(m, "enter")
+	m, alphaCmd := step(send(m, row(0)), "enter")
 	alphaResult := make(chan tea.Msg, 1)
 	go func() { alphaResult <- alphaCmd() }()
 	<-alphaStarted
@@ -2160,7 +2163,7 @@ func TestSubagentSelectionFollowsIdentityAcrossLiveReorder(t *testing.T) {
 		Subagents: []*model.Session{scout, mapper, verifier},
 	}
 	m := NewModel([]*model.Session{root}, nil)
-	m = send(openSubagents(m), "down")
+	m = send(openSubagents(m), "up")
 
 	replacement := cloneSession(root)
 	replacement.Subagents = []*model.Session{
@@ -2458,9 +2461,11 @@ Folder      /srv/fictional/dee
             p/telemetry
 Branch      orbit/alpha
 
-Started     2026-01-01 04:04
+Started     2026-01-01 04:04,
+            1d ago
 Updated     2026-01-02 03:04,
             3h ago
+Duration    23h
 
 Total cost  $8.00`)
 	if got := overview(full, 34); got != want {
@@ -2474,6 +2479,22 @@ Total cost  $8.00`)
 	}, cost.Table{"claude-opus-4-8": {Input: 1}, "gpt-5.6": {Input: 1}}, model.Usage{Model: "gpt-5.6", InputTokens: 1}, model.Usage{Model: "claude-opus-4-8", InputTokens: 5})
 	if got := overview(tree, 80); !strings.Contains(got, "Models      gpt-5.6, opus-4.8, nebula!\n") {
 		t.Fatalf("models out of the order of their cost:\n%s", got)
+	}
+}
+
+func TestSpanHasAtMostTwoUnits(t *testing.T) {
+	const day = 24 * time.Hour
+	for span, want := range map[time.Duration]string{
+		0: "0s", 42 * time.Second: "42s", 12*time.Minute + 59*time.Second: "12m",
+		4*time.Hour + 38*time.Minute: "4h 38m", 4*time.Hour + 59*time.Second: "4h", 10*time.Hour + 10*time.Minute: "10h 10m",
+		3*day + 4*time.Hour: "3d 4h", 3*day + 59*time.Minute: "3d", 400 * day: "400d", -time.Minute: "0s",
+	} {
+		if got := formatSpan(goldenNow, goldenNow.Add(span)); got != want {
+			t.Errorf("formatSpan over %v = %q, want %q", span, got, want)
+		}
+	}
+	if got := formatSpan(time.Time{}, goldenNow) + formatSpan(goldenNow, time.Time{}); got != "" {
+		t.Errorf("a span without one of its ends = %q", got)
 	}
 }
 
@@ -3533,10 +3554,10 @@ func TestPathKeepsTheCurrentSession(t *testing.T) {
 	m := inputScreen("timeline", 80, 8)
 	m.detail.(*detailState).crumbs = []string{"moonbase", "Plan the lunar launch"}
 	for width, want := range map[int]string{
-		80: "─ moonbase › Plan the lunar launch › flight-000 ─",
-		50: "─ …the lunar launch › flight-000  1/30  ? help ─",
-		34: "─ … › flight-000  1/30  ? help ─",
-		24: "─ flight-000  ? help ─",
+		80: "─ moonbase › Plan the lunar launch › flight-029 ─",
+		50: "─ …the lunar launch › flight-029  1/30  ? help ─",
+		34: "─ … › flight-029  1/30  ? help ─",
+		24: "─ flight-029  ? help ─",
 		18: "─ fli…  ? help ─",
 	} {
 		lines := strings.Split(view(send(m, tea.WindowSizeMsg{Width: width, Height: 8})), "\n")

@@ -192,18 +192,18 @@ func TestCostTreeSplitsDaysInTheGivenZone(t *testing.T) {
 		want []string
 	}{
 		{"two local days", []string{"2026-12-31T23:30:00+09:00", "2027-01-01T00:30:00+09:00"}, tokyo,
-			[]string{"total", " 2027-01", "  2027-01-01", " 2026-12", "  2026-12-31"}},
+			[]string{"total", " 2027-01-01", " 2026-12-31"}},
 		{"one day elsewhere", []string{"2026-12-31T23:30:00+09:00", "2027-01-01T00:30:00+09:00"}, time.UTC,
-			[]string{"total", " 2026-12", "  2026-12-31"}},
+			[]string{"total", " 2026-12-31"}},
 		{"short day", []string{"2027-03-14T00:30:00-05:00", "2027-03-15T00:30:00-04:00", "2027-03-14T23:30:00-04:00", "2027-03-13T23:30:00-05:00"}, newYork,
-			[]string{"total", " 2027-03", "  2027-03-15", "  2027-03-14", "  2027-03-13"}},
+			[]string{"total", " 2027-03-15", " 2027-03-14", " 2027-03-13"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var requests []RequestUsage
 			for _, at := range tc.at {
 				requests = append(requests, billed("atlas", at, 1))
 			}
-			if got := outline(CostTree([]*Session{ledgerSession(Session{}, requests...)}, ByMonth|ByDay, tc.loc)); !reflect.DeepEqual(got, tc.want) {
+			if got := outline(CostTree([]*Session{ledgerSession(Session{}, requests...)}, ByDay, tc.loc)); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("got  %q\nwant %q", got, tc.want)
 			}
 		})

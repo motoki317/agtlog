@@ -2471,8 +2471,8 @@ func TestLoadEventsKeepsCompactionBoundary(t *testing.T) {
 	if len(session.Events) != 1 || session.Events[0].Kind != model.EventCompact || session.Events[0].Text != "Context compacted" {
 		t.Fatalf("events = %#v, want compact boundary", session.Events)
 	}
-	if got := session.Events[0]; got.CompactTrigger != "manual" || got.CompactPostTokens != 8389 {
-		t.Fatalf("compact metadata = %q/%d, want manual/8389", got.CompactTrigger, got.CompactPostTokens)
+	if got := session.Events[0]; got.CompactTrigger != "manual" || got.ContextBefore != 181900 || got.ContextAfter != 8389 {
+		t.Fatalf("compact metadata = %q %d → %d, want manual 181900 → 8389", got.CompactTrigger, got.ContextBefore, got.ContextAfter)
 	}
 }
 

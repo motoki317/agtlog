@@ -24,10 +24,6 @@ func (c control) hide() control { return control{text: c.text, hidden: true} }
 
 type controlRow []control
 
-func (row controlRow) shown() controlRow {
-	return slices.DeleteFunc(slices.Clone(row), func(c control) bool { return c.hidden })
-}
-
 const controlGap = 2
 
 func pinned(controls ...control) controlRow {

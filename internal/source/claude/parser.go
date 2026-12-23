@@ -279,6 +279,7 @@ func (p Parser) loadEvents(ctx context.Context, session *model.Session, depth in
 			Attachment      json.RawMessage `json:"attachment"`
 			CompactMetadata struct {
 				Trigger    string `json:"trigger"`
+				PreTokens  int64  `json:"preTokens"`
 				PostTokens int64  `json:"postTokens"`
 			} `json:"compactMetadata"`
 		}
@@ -292,12 +293,13 @@ func (p Parser) loadEvents(ctx context.Context, session *model.Session, depth in
 		if record.Type == "system" {
 			if record.Subtype == "compact_boundary" {
 				session.Events = append(session.Events, model.Event{
-					Timestamp:         timestamp,
-					Kind:              model.EventCompact,
-					Text:              model.ElideEncrypted(record.Content),
-					CompactTrigger:    record.CompactMetadata.Trigger,
-					CompactPostTokens: record.CompactMetadata.PostTokens,
-					RecordRef:         recordRef,
+					Timestamp:      timestamp,
+					Kind:           model.EventCompact,
+					Text:           model.ElideEncrypted(record.Content),
+					CompactTrigger: record.CompactMetadata.Trigger,
+					ContextBefore:  record.CompactMetadata.PreTokens,
+					ContextAfter:   record.CompactMetadata.PostTokens,
+					RecordRef:      recordRef,
 				})
 			}
 			return

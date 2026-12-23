@@ -58,8 +58,23 @@ func costPart(usd float64, priced, estimated bool) (string, bool) {
 	return formatCost(model.Cost{USD: usd, Estimated: estimated}), true
 }
 
+// contextChange shows the sizes around a compaction or a context edit. The size
+// before alone would read as the current one.
+func contextChange(event model.Event) string {
+	switch {
+	case event.ContextAfter == 0:
+		return ""
+	case event.ContextBefore == 0:
+		return humanTokens(event.ContextAfter)
+	}
+	return humanTokens(event.ContextBefore) + " → " + humanTokens(event.ContextAfter)
+}
+
 func eventMetricParts(event model.Event) []string {
 	if event.Usage == nil {
+		if change := contextChange(event); change != "" {
+			return []string{"ctx " + change}
+		}
 		return nil
 	}
 	usage := *event.Usage
@@ -197,21 +212,15 @@ func (d *detailState) eventLines(session *model.Session, event model.Event, key 
 		label = glyphSubagent + " " + label
 		text := foldMark{}.glyph() + " " + label
 		return []detailLine{{text: text, label: label, metrics: metricsText(eventMetricParts(event)), key: key, nowrap: true, role: detailAccent, event: event}}
-	case model.EventCompact:
-		text := foldMark{}.glyph() + " " + glyphSecondary + " " + compactTitle(event.CompactTrigger)
-		if event.CompactPostTokens > 0 {
-			text += " · ctx " + humanTokens(event.CompactPostTokens)
-		}
-		return []detailLine{{text: text, key: key, role: detailSystemPrompt, event: event}}
-	case model.EventSystem:
-		return []detailLine{{text: foldMark{}.glyph() + " " + glyphSecondary + " " + firstLine(event.Text), key: key, role: detailSystemPrompt, event: event}}
-	case model.EventUsage:
+	case model.EventCompact, model.EventSystem, model.EventUsage:
 		title := firstLine(event.Text)
-		if event.Model != "" {
+		if event.Kind == model.EventCompact {
+			title = compactTitle(event.CompactTrigger)
+		} else if event.Kind == model.EventUsage && event.Model != "" {
 			title += " (" + model.TerminalLine(shortModelName(event.Model), 96) + ")"
 		}
 		text := foldMark{}.glyph() + " " + glyphSecondary + " " + title
-		return []detailLine{{text: text, metrics: metricsText(eventMetricParts(event)), key: key, nowrap: true, role: detailSystemPrompt, event: event}}
+		return []detailLine{{text: text, metrics: metricsText(eventMetricParts(event)), key: key, role: detailSystemPrompt, event: event}}
 	default:
 		return nil
 	}

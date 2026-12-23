@@ -356,25 +356,51 @@ func TestFilterWithoutResultsKeepsTheFocusedSession(t *testing.T) {
 	}
 }
 
-func TestSortAndFilterGoToTheTopOfTheNewOrder(t *testing.T) {
-	m := send(NewModel([]*model.Session{
-		{ID: "z", Agent: model.AgentClaude, Path: "z", Title: "Zulu", StartedAt: goldenNow},
-		{ID: "m", Agent: model.AgentClaude, Path: "m", Title: "Mike", StartedAt: goldenNow.Add(-time.Hour)},
-		{ID: "a", Agent: model.AgentCodex, Path: "a", Title: "Alpha", StartedAt: goldenNow.Add(-2 * time.Hour)},
-	}, nil), row(1))
+func TestFocusStartsAtTheNewestRowOrElseAtTheTop(t *testing.T) {
+	sessions := []*model.Session{
+		{ID: "a", Agent: model.AgentClaude, Path: "a", Title: "Alpha", StartedAt: goldenNow},
+		{ID: "m", Agent: model.AgentClaude, Path: "m", Title: "Mike", StartedAt: goldenNow.Add(-time.Hour), UpdatedAt: goldenNow},
+		{ID: "z", Agent: model.AgentCodex, Path: "z", Title: "Zulu", StartedAt: goldenNow.Add(-2 * time.Hour)},
+	}
+	found := NewModel(nil, nil).WithDiscoveryProgress(func() (int, int, bool) { return 0, 0, false })
+	found = send(found, tea.WindowSizeMsg{Width: 100, Height: 12}, source.SessionUpdate{Sessions: sessions, DiscoveryComplete: true})
+	nested := send(NewModel([]*model.Session{{ID: "root", Subagents: []*model.Session{{ID: "child", Subagents: sessions}}}}, nil),
+		"enter", use("Subagents (4)"), row(0), "enter", use("Subagents (3)"))
+	for _, m := range []Model{found, nested} {
+		for _, test := range []struct {
+			inputs []tea.Msg
+			row    int
+			title  string
+		}{
+			{nil, 2, "Alpha"},
+			{[]tea.Msg{use("STARTED")}, 0, "Alpha"},
+			{[]tea.Msg{use("UPDATED")}, 2, "Mike"},
+			{[]tea.Msg{use("UPDATED"), use("UPDATED")}, 0, "Mike"},
+			{[]tea.Msg{use("COST")}, 0, "Zulu"},
+			{[]tea.Msg{use("TITLE")}, 0, "Alpha"},
+			{[]tea.Msg{use("TITLE"), use("TITLE"), use("TITLE")}, 2, "Alpha"},
+			{[]tea.Msg{row(1), "enter", "esc"}, 1, "Mike"},
+		} {
+			at := send(m, test.inputs...)
+			f := at.frame()
+			if line := f.line(f.view.cursor).plain; f.view.cursor != test.row || !strings.Contains(line, test.title) {
+				t.Errorf("%v: row %d %q, want row %d %q", test.inputs, f.view.cursor, line, test.row, test.title)
+			}
+		}
+	}
 	for _, test := range []struct {
 		inputs []tea.Msg
-		want   string
+		row    int
+		title  string
 	}{
-		{[]tea.Msg{use("TITLE")}, "Alpha"},
-		{[]tea.Msg{use("TITLE"), use("TITLE")}, "Zulu"},
-		{[]tea.Msg{use(filterField), "Mike"}, "Mike"},   // Still listed.
-		{[]tea.Msg{use(filterField), "codex"}, "Alpha"}, // Hides the focused row.
-		{[]tea.Msg{row(2), use("claude")}, "Zulu"},
+		{[]tea.Msg{row(1), use(filterField), "i"}, 0, "Mike"}, // Still listed.
+		{[]tea.Msg{row(1), use("codex")}, 0, "Zulu"},
+		{[]tea.Msg{row(0), use("claude")}, 1, "Alpha"},
+		{[]tea.Msg{row(0), use("Cost"), use("claude"), use("Sessions")}, 1, "Alpha"},
+		{[]tea.Msg{use("TITLE"), last, use("claude")}, 0, "Alpha"},
 	} {
-		at := send(m, test.inputs...)
-		if got := at.visible[at.cursor].Title; got != test.want || test.want != "Mike" && at.cursor != 0 {
-			t.Errorf("%v: row %d, %q, want %q", test.inputs, at.cursor, got, test.want)
+		if m := send(found, test.inputs...); m.cursor != test.row || m.visible[m.cursor].Title != test.title {
+			t.Errorf("%v: row %d %q, want row %d %q", test.inputs, m.cursor, m.visible[m.cursor].Title, test.row, test.title)
 		}
 	}
 }
@@ -397,7 +423,7 @@ func TestListSortingDoesNotMutateCallerOwnedSlice(t *testing.T) {
 func TestHeaderShowsTheSortCycle(t *testing.T) {
 	m := NewModel([]*model.Session{{ID: "route", Agent: model.AgentClaude, Subagents: []*model.Session{{ID: "scout"}}}}, nil)
 	for _, m := range []Model{m, openSubagents(m)} {
-		for _, want := range []string{"STARTED↓", "AGENT↑", "AGENT↓", "STARTED↓"} {
+		for _, want := range []string{"STARTED↑", "AGENT↑", "AGENT↓", "STARTED↑"} {
 			if arrows := strings.Count(view(m), "↑") + strings.Count(view(m), "↓"); arrows != 1 || !strings.Contains(view(m), want) {
 				t.Fatalf("%d arrows, want only %q:\n%s", arrows, want, view(m))
 			}
@@ -414,7 +440,7 @@ func TestSelectionIdentitySurvivesFilterAndResize(t *testing.T) {
 		{ID: "large", Agent: model.AgentClaude, Path: "/workspace/large.jsonl", Title: "Large ocean survey", StartedAt: now.Add(-2 * time.Hour), Usage: []model.Usage{{InputTokens: 900}}},
 	}
 	m := newModelWithClock(sessions, nil, func() time.Time { return now })
-	m = send(m, "down")
+	m = send(m, "up")
 	want := sessions[1].Identity()
 
 	for _, input := range []tea.Msg{use(filterField), "lunar", tea.WindowSizeMsg{Width: 58, Height: 9}} {
@@ -465,11 +491,11 @@ func scrolledSurveyList(t *testing.T) (Model, []*model.Session) {
 			Agent:     model.AgentClaude,
 			Path:      fmt.Sprintf("/workspace/survey-%02d.jsonl", index),
 			Title:     fmt.Sprintf("Survey %02d", index),
-			StartedAt: time.Unix(int64(100-index), 0),
+			StartedAt: time.Unix(int64(100+index), 0),
 		}
 	}
 	m := NewModel(sessions, nil)
-	m = send(m, tea.WindowSizeMsg{Width: 80, Height: 9})
+	m = send(m, tea.WindowSizeMsg{Width: 80, Height: 9}, row(0))
 	for range 10 {
 		m = send(m, tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown})
 	}
@@ -545,13 +571,13 @@ func TestListBackgroundRefreshKeepsScrollOffset(t *testing.T) {
 
 func TestListBackgroundRefreshKeepsVisibleSelectionVisible(t *testing.T) {
 	m, _ := scrolledSurveyList(t)
-	m = send(m, row(0))
+	m = send(m, last)
 	capacity := m.page
 	for range capacity - 1 {
-		m = send(m, "down")
+		m = send(m, "up")
 	}
-	if m.offset != 0 || m.cursor != capacity-1 {
-		t.Fatalf("setup offset=%d cursor=%d, want the last visible row selected at offset 0", m.offset, m.cursor)
+	if m.offset != m.count-capacity || m.cursor != m.offset {
+		t.Fatalf("setup offset=%d cursor=%d, want the first visible row selected at the bottom", m.offset, m.cursor)
 	}
 	want := m.selectedIdentity()
 

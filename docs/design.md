@@ -35,10 +35,16 @@ screen where it acts. Its one function serves the click and `enter`. Help explai
 label can, such as the signs beside a cost. Add no key, and make a preference a flag. Order the control
 rows by scope: what narrows every tab first, column headers last.
 
+[Let time run downward](ADR/20261223-start-time-order.md) in Sessions, Subagents and the Timeline.
+Reading a list starts at its last row while a time column sorts ascending, and at its first row
+otherwise. Put the focus there when the list opens, when it is sorted, and when the focused row is gone,
+such as behind a filter.
+
 Keep one focus visible. Restore it by item and screen row after a rebuild, a live update or a view
-change, and put it on the first row after the reader sorts or filters. At the top of a list, let new
-rows appear above it. On the Timeline, follow the tail while the last row has the focus. Offer a jump
-only when a full page or more hides that end.
+change. If the window of a list shows the end where reading starts, keep it there, so that a new row
+appears. On the Timeline, follow the tail only while the last row has the focus, because a text must not
+move while it is read. Offer `↑ top` and `↓ bottom` on every screen, each only when a full page or more
+hides that end.
 
 ## Width and glyph safety
 
@@ -47,9 +53,9 @@ plain text first (`ansi.Truncate`, then pad by `ansi.StringWidth`, as in `fitPla
 Never fit styled text. A `frame` uses the styled form of a `panelLine` only when its plain form fills
 the width exactly. Pad a selected row to full width and apply selection once.
 
-Titles, paths and tables truncate. Timeline bodies, compaction and system rows, Cost notes, Overview
-values, help and item rows wrap. Other event headers stay on one line: truncate the description before
-the right-aligned metrics.
+Titles, paths and tables truncate. Timeline bodies, compaction and system rows without metrics, Cost
+notes, Overview values, help and item rows wrap. Other event headers stay on one line: truncate the
+description before the right-aligned metrics.
 
 Add new glyphs to `TestUIGlyphsHaveStableDisplayWidths`. Use ASCII borders if any rounded border
 glyph measures other than one cell. Use ASCII `!`, not an emoji-width warning sign.
@@ -75,7 +81,8 @@ addition/removal colors and muted context supplement `+`, `-` and space. Mono (n
 ## Overview
 
 Show one value per line, with its label, in groups that a blank line separates: identity first, then
-times, then the total cost. Leave out an empty value. Show the cost only as the total, which equals the
+times, then the total cost. Leave out an empty value. Show the start and the last update with their age,
+then the duration between them in at most two units. Show the cost only as the total, which equals the
 `total` row of Cost, and say in words when a model has no price. The top Overview, like Sessions and
 Cost, covers the sessions that the filters leave visible.
 
@@ -83,8 +90,8 @@ Cost, covers the sessions that the filters leave visible.
 
 Interleave agents, one row per top-level session. Leave out a log without a message or a request. Use
 human-scale counts. Cost includes descendants. [Order rows by start
-time](ADR/20261223-start-time-order.md), so that live updates move none. Show the start as a date and
-time, and the last update as an age. `SUBS` excludes [Workflow group
+time](ADR/20261223-start-time-order.md), oldest first, so that live updates move none. Show the start as
+a date and time, and the last update as an age. `SUBS` excludes [Workflow group
 nodes](ADR/20260805-workflow-subagent-groups.md) and stays blank at zero. Show the costliest **own**
 model plus the count of others. **Own** excludes descendants.
 [**Owned**](ADR/20260724-cross-session-cost-dedup.md) excludes replay billed to an earlier session. Use
@@ -100,10 +107,10 @@ hides. Fit its arrow beside a left-aligned label or at the right edge.
 ## Cost
 
 Show one [outline](ADR/20261223-cost-outline.md) for every combination of the checked dimensions, with
-owned cost and tokens whose levels add up to the `total` row. Show the share as a number beside its
-bar. When space is short, drop the session count, shorten the names, then drop the token kinds, the
-bar, and the share in that order. Cut a model name in the middle, because related models differ at
-either end. Cut a title at its end.
+owned cost and tokens whose levels add up to the `total` row. Month and day are one choice, so checking
+one unchecks the other. Show the share as a number beside its bar. When space is short, drop the session
+count, shorten the names, then drop the token kinds, the bar, and the share in that order. Cut a model
+name in the middle, because related models differ at either end. Cut a title at its end.
 
 In a session, put the applied rates under each model while model is the only checked dimension: logged
 overrides, the stand-in model of an estimate, and replay. Distinguish no usage from unavailable
@@ -125,9 +132,10 @@ prompts](ADR/20260723-harness-turn-labels.md) from typed prompts.
 Request rows report cache reads/writes/uncached input, then output. Show a request’s cost only if
 priced and large enough to round to a cent. `ctx` includes the request’s output. A prompt bills
 nothing: its `ctx` is the starting context of the first billed request before the next prompt.
-Neither value is cumulative. Compaction has no metrics. Append post-compaction context to the text
-only if logged. Subagent rows show recursive tokens and cost. Use an unattributed usage event for
-a billed request without content. For an [unreconciled Codex
+Neither value is cumulative. A compaction or a context edit shows the context before and after it, as
+`ctx 100k → 20k`. If the log has only the size after, show that one, and if it has only the size before,
+show nothing. Subagent rows show recursive tokens and cost. Use an unattributed usage event for a billed
+request without content. For an [unreconciled Codex
 segment](ADR/20260905-codex-counter-segments.md), omit its request metrics and explain its
 authoritative per-model usage below the Cost table. Leave clean segments intact.
 

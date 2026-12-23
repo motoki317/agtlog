@@ -5,7 +5,6 @@ import (
 	"math"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/motoki317/agtlog/internal/model"
 )
@@ -15,7 +14,11 @@ type sortState struct {
 	desc bool
 }
 
-var defaultSort = sortState{kind: columnStarted, desc: true}
+var defaultSort = sortState{kind: columnStarted}
+
+func (s sortState) newestLast() bool {
+	return !s.desc && (s.kind == columnStarted || s.kind == columnUpdated)
+}
 
 func (s sortState) press(kind listColumnKind) sortState {
 	if s.kind != kind {
@@ -29,12 +32,7 @@ func (s sortState) press(kind listColumnKind) sortState {
 }
 
 func preferDescending(kind listColumnKind) bool {
-	switch kind {
-	case columnStarted, columnUpdated, columnSubagents, columnCost:
-		return true
-	default:
-		return false
-	}
+	return kind == columnSubagents || kind == columnCost
 }
 
 func compareSessionColumnValue(kind listColumnKind, left, right *model.Session) int {
@@ -51,18 +49,13 @@ func compareSessionColumnValue(kind listColumnKind, left, right *model.Session) 
 		return cmp.Compare(subagentCount(left), subagentCount(right))
 	case columnCost:
 		return cmp.Compare(normalizedUSD(left.OwnedCost().USD), normalizedUSD(right.OwnedCost().USD))
-	}
-	return columnTime(kind, left).Compare(columnTime(kind, right))
-}
-
-func columnTime(kind listColumnKind, session *model.Session) time.Time {
-	switch kind {
 	case columnStarted:
-		return session.StartedAt
+		return left.StartedAt.Compare(right.StartedAt)
 	case columnUpdated:
-		return session.UpdatedAt
+		return left.UpdatedAt.Compare(right.UpdatedAt)
+	default:
+		return 0
 	}
-	return time.Time{}
 }
 
 func normalizedUSD(usd float64) float64 {
@@ -79,21 +72,17 @@ func sortArrow(state sortState) string {
 	return "↑"
 }
 
+// sortSessions breaks ties by the start and the identity. Neither changes while a
+// session runs, so a live update moves no row of the default order.
 func sortSessions(sessions []*model.Session, state sortState) {
 	slices.SortFunc(sessions, func(left, right *model.Session) int {
-		if unknown := columnTime(state.kind, left).IsZero(); unknown != columnTime(state.kind, right).IsZero() {
-			if unknown {
-				return 1
-			}
-			return -1
-		}
 		result := compareSessionColumnValue(state.kind, left, right)
 		if state.desc {
 			result = -result
 		}
-		if result != 0 {
+		if result = cmp.Or(result, left.StartedAt.Compare(right.StartedAt)); result != 0 {
 			return result
 		}
-		return model.NewestFirst(left, right)
+		return strings.Compare(left.Identity(), right.Identity())
 	})
 }
