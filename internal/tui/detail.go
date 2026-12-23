@@ -27,7 +27,7 @@ type detailState struct {
 	absoluteTime     bool
 	loadStatus       detailLoadStatus
 	loadGeneration   uint64
-	loadRestore      *detailRestoreState
+	loadRestore      *anchor
 	previousTimeline *model.Session
 	err              error
 	styles           styles
@@ -94,16 +94,6 @@ type detailRole int
 
 type detailLoadStatus int
 
-type detailRestoreState struct {
-	position        anchor
-	saved           [len(detailViews)]anchor
-	defaultExpanded bool
-	wrap            bool
-	tab             int
-	subagentSort    sortState
-	expanded        map[string]bool
-}
-
 const (
 	detailPreviewLineCap         = 40
 	detailPreviewRuneCap         = 4096
@@ -155,9 +145,21 @@ func (d *detailState) isExpanded(key string) bool {
 	return d.defaultExpanded
 }
 
-func (d detailState) clone() *detailState { return &d }
+func (d detailState) copy() *detailState   { return &d }
+func (d *detailState) clone() detailScreen { return d.copy() }
 
-func (d *detailState) markLoading(generation uint64, restore *detailRestoreState, previousTimeline *model.Session) {
+// withSession returns a loaded copy that shows session at pos.
+func (d *detailState) withSession(session *model.Session, crumbs []string, now time.Time, pos anchor) *detailState {
+	d = d.copy()
+	d.session, d.crumbs, d.now = session, crumbs, now
+	d.subagentTotal = subagentCount(session)
+	d.markLoaded()
+	d.updateCosts()
+	d.build(pos)
+	return d
+}
+
+func (d *detailState) markLoading(generation uint64, restore *anchor, previousTimeline *model.Session) {
 	d.loadStatus = detailStatusLoading
 	d.loadGeneration = generation
 	d.loadRestore = restore

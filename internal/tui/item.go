@@ -57,7 +57,7 @@ func newItemViewWithState(event model.Event, agent model.AgentKind, crumbs []str
 	return item
 }
 
-func (i itemView) clone() *itemView { return &i }
+func (i itemView) clone() detailScreen { return &i }
 
 func (i *itemView) resize(width, height int) {
 	i.width, i.height = max(1, width), max(3, height)

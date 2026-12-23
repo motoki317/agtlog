@@ -14,6 +14,7 @@ import (
 )
 
 type detailScreen interface {
+	clone() detailScreen
 	setWrap(bool)
 	render(*hit) string
 	resize(width, height int)
@@ -136,7 +137,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	// Update has a value receiver, but detail screens are pointers. Clone the
 	// active screen before any change so that the caller's Model stays intact.
-	m.detail = cloneDetailScreen(m.detail)
+	if m.detail != nil {
+		m.detail = m.detail.clone()
+	}
 	var cmd tea.Cmd
 	switch msg := msg.(type) {
 	case ageTickMsg:
@@ -279,7 +282,7 @@ func (m *Model) resize(size tea.WindowSizeMsg) tea.Cmd {
 		m.detail.resize(m.width, m.height)
 	}
 	for index, detail := range m.detailStack {
-		m.detailStack[index] = cloneDetailScreen(detail)
+		m.detailStack[index] = detail.clone()
 		m.detailStack[index].resize(m.width, m.height)
 	}
 	return nil
@@ -355,16 +358,16 @@ func (m *Model) startChildDetailLoad(detail, previous *detailState) tea.Cmd {
 		// The reader can move on them, so the load keeps the live focus rather
 		// than a saved one.
 		detail.markLoading(m.childGeneration, nil, previous.timelineSession())
-		detail.restoreView(captureDetailRestoreState(previous), m.width, m.height)
+		detail.build(previous.position())
 	} else {
 		if previous == nil {
 			previous = detail
 		}
-		loadRestore := captureDetailRestoreState(previous)
+		pos := previous.position()
 		if previous.loadRestore != nil {
-			loadRestore = *previous.loadRestore
+			pos = *previous.loadRestore
 		}
-		detail.markLoading(m.childGeneration, &loadRestore, nil)
+		detail.markLoading(m.childGeneration, &pos, nil)
 		detail.rebuild()
 	}
 	return loadChildDetail(m.ctx, m.registry, detail.session, m.detailGeneration, detail.loadGeneration)
@@ -377,7 +380,7 @@ func (m *Model) failLoadingChildDetails(err error) {
 		if !ok || detail.loadStatus != detailStatusLoading {
 			continue
 		}
-		detail = detail.clone()
+		detail = detail.copy()
 		detail.markLoadFailed(err)
 		detail.rebuild()
 		m.detailStack[index] = detail
@@ -488,17 +491,6 @@ func (m Model) detailRoot() *detailState {
 	return detail
 }
 
-func cloneDetailScreen(screen detailScreen) detailScreen {
-	switch screen := screen.(type) {
-	case *detailState:
-		return screen.clone()
-	case *itemView:
-		return screen.clone()
-	default:
-		return screen
-	}
-}
-
 func (m *Model) replaceDetailTree(root *model.Session, reloadChildren bool) tea.Cmd {
 	screens := append(append([]detailScreen(nil), m.detailStack...), m.detail)
 	sessions := make(map[string]*model.Session)
@@ -522,7 +514,7 @@ func (m *Model) replaceDetailTree(root *model.Session, reloadChildren bool) tea.
 					continue
 				}
 				if parent.loadStatus == detailStatusLoading {
-					replacements = append(replacements, cloneDetailScreen(item))
+					replacements = append(replacements, item.clone())
 					continue
 				}
 				if replacement, rawCmd, exists := m.replacementItemView(item, parent); exists {
@@ -542,8 +534,7 @@ func (m *Model) replaceDetailTree(root *model.Session, reloadChildren bool) tea.
 		if session == nil {
 			break
 		}
-		replacement := m.replacementDetailState(state, session, root)
-		replacement.markLoaded()
+		replacement := state.withSession(session, detailBreadcrumbs(root, session), m.now(), state.position())
 		if reloadChildren && len(replacements) > 0 {
 			cmds = append(cmds, m.startChildDetailLoad(replacement, state))
 		}
@@ -598,43 +589,6 @@ func sameItemEvent(previous, replacement model.Event) bool {
 	return previous.Kind != model.EventToolCall || previous.ToolName == replacement.ToolName
 }
 
-func (m *Model) replacementDetailState(previous *detailState, session, root *model.Session) *detailState {
-	return m.replacementDetailStateFromRestore(captureDetailRestoreState(previous), session, detailBreadcrumbs(root, session))
-}
-
-func captureDetailRestoreState(detail *detailState) detailRestoreState {
-	restore := detailRestoreState{
-		position: detail.position(), saved: detail.saved,
-		defaultExpanded: detail.defaultExpanded,
-		wrap:            detail.wrap,
-		tab:             detail.tab,
-		subagentSort:    detail.subagentSort,
-		expanded:        detail.expanded,
-	}
-
-	return restore
-}
-
-func (m *Model) replacementDetailStateFromRestore(restore detailRestoreState, session *model.Session, crumbs []string) *detailState {
-	replacement := newDetailStateBase(session, m.styles)
-	replacement.now = m.now()
-	replacement.absoluteTime = m.absoluteTime
-	replacement.wrap = restore.wrap
-	replacement.defaultExpanded = restore.defaultExpanded
-	replacement.crumbs = append([]string(nil), crumbs...)
-	replacement.tab = restore.tab
-	replacement.subagentSort = restore.subagentSort
-	replacement.expanded = restore.expanded
-	replacement.restoreView(restore, m.width, m.height)
-	return replacement
-}
-
-func (d *detailState) restoreView(restore detailRestoreState, width, height int) {
-	d.width, d.height = width, height
-	d.saved = restore.saved
-	d.build(restore.position)
-}
-
 func (m *Model) cycleTheme() {
 	m.theme = cycleTheme(m.theme)
 	m.styles = newStyles(m.theme)
@@ -642,7 +596,7 @@ func (m *Model) cycleTheme() {
 		setDetailScreenStyles(m.detail, m.styles)
 	}
 	for index, detail := range m.detailStack {
-		m.detailStack[index] = cloneDetailScreen(detail)
+		m.detailStack[index] = detail.clone()
 		setDetailScreenStyles(m.detailStack[index], m.styles)
 	}
 }
@@ -655,7 +609,7 @@ func (m *Model) toggleTimeFormat() {
 func (m *Model) refreshDetailTimes() {
 	now := m.now()
 	refresh := func(screen detailScreen) detailScreen {
-		screen = cloneDetailScreen(screen)
+		screen = screen.clone()
 		if detail, ok := screen.(*detailState); ok {
 			detail.now = now
 			detail.absoluteTime = m.absoluteTime
@@ -817,7 +771,7 @@ func (m *Model) refreshOpenOwnership(path string, previous ownershipAttribution)
 			if _, ok := screen.(*detailState); !ok {
 				continue
 			}
-			m.detailStack[index] = cloneDetailScreen(screen)
+			m.detailStack[index] = screen.clone()
 			root, _ = m.detailStack[index].(*detailState)
 			break
 		}
@@ -866,19 +820,17 @@ func (m *Model) applyChildDetailLoaded(loaded childDetailLoadedMsg) tea.Cmd {
 			return previous, false
 		}
 		if loaded.err != nil {
-			replacement := previous.clone()
+			replacement := previous.copy()
 			replacement.markLoadFailed(loaded.err)
 			replacement.rebuild()
 			return replacement, true
 		}
 
-		restore := captureDetailRestoreState(previous)
+		pos := previous.position()
 		if previous.loadRestore != nil && previous.tab == tabTimeline {
-			restore.position = previous.loadRestore.position
+			pos = *previous.loadRestore
 		}
-		replacement := m.replacementDetailStateFromRestore(restore, loaded.session, previous.crumbs)
-		replacement.markLoaded()
-		return replacement, true
+		return previous.withSession(loaded.session, previous.crumbs, m.now(), pos), true
 	}
 
 	for index, screen := range m.detailStack {

@@ -127,11 +127,12 @@ func TestCostRoundTripDoesNotDisableTimelineTailFollowing(t *testing.T) {
 	}
 	replacement := cloneSession(root)
 	replacement.Events = append(replacement.Events, model.Event{Kind: model.EventAssistantText, Text: "Second"})
-	restore := captureDetailRestoreState(detailStateFromScreen(t, m.detail))
-	if !restore.position.tail {
+	previous := detailStateFromScreen(t, m.detail)
+	pos := previous.position()
+	if !pos.tail {
 		t.Fatal("fixture must follow tail before refresh")
 	}
-	detail := m.replacementDetailStateFromRestore(restore, replacement, nil)
+	detail := previous.withSession(replacement, nil, goldenNow, pos)
 	if detail.cursor != len(detail.rendered)-1 || !detail.followingTail() {
 		t.Fatalf("refresh stopped following: focus=%d total=%d following=%t", detail.cursor, len(detail.rendered), detail.followingTail())
 	}
