@@ -12,7 +12,7 @@ defines `messages` as the node's own message count.
 
 # Decision
 
-[Steps](./20261222-steps.md) renames this count from "turns" to "steps". [Cost views](./20261222-cost-views.md)
+[Steps](./20261222-steps.md) renames this count from "turns" to "steps". [Cost outline](./20261223-cost-outline.md)
 moves the own and subagent comparison out of Overview. The counting rules still apply.
 
 A turn is one user message, one agent message, or one tool call. A session's own turns are its

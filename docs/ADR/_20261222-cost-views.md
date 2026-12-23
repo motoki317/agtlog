@@ -1,7 +1,7 @@
 ---
 date: "2026-12-22"
 author: "@motoki317"
-status: "accepted"
+status: "superseded"
 ---
 
 # Context
@@ -26,6 +26,9 @@ model has tokens and the `!` marker, but adds nothing to the total. Under each m
 the rate lines multiply gross tokens by rates, and a `replayed` line subtracts what another session
 owns. Replay owners and unattributed Codex usage stay under own/subagents, because they explain the
 session's total and not one model's rate.
+
+[Cost outline](./20261223-cost-outline.md) supersedes this record. It combines the dimensions and adds the
+month and the day of each request.
 
 # Alternatives
 

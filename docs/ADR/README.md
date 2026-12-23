@@ -50,7 +50,7 @@ links to the later record, and the later record names what it replaces.
 | 2026-08-23 | [Extra agent home directories](./20260823-extra-agent-home-directories.md) | Read extra agent homes without changing where Claude Code or Codex write |
 | 2026-09-05 | [Codex counter segments](./20260905-codex-counter-segments.md) | Reconcile each cumulative-counter segment separately and show unattributed usage |
 | 2026-10-01 | [Recursive turn counts](./20261001-recursive-turn-counts.md) | Count messages and tool calls across the session tree and keep `messages` per node |
-| 2026-10-01 | [Subagent age order](./20261001-subagent-age-order.md) | Order unsorted Subagents rows by newest update within each parent, like Sessions |
+| 2026-10-01 | [Subagent age order](./_20261001-subagent-age-order.md) | Order unsorted Subagents rows by newest update within each parent, like Sessions. Superseded by start time order |
 | 2026-10-01 | [Overview tab](./_20261001-overview-tab.md) | Combine own and delegated activity, model costs, and the Subagents table in one tab. Superseded by cost views |
 | 2026-10-02 | [Collapsed Timeline start](./20261002-collapsed-timeline-start.md) | Start Timeline rows collapsed so readers can scan events before opening bodies |
 | 2026-10-02 | [Detail line cursor](./_20261002-detail-line-cursor.md) | Move through text lines on both detail tabs, with event actions on Timeline and row-only subagent activation on Overview. Superseded by one input model |
@@ -63,5 +63,8 @@ links to the later record, and the later record names what it replaces.
 | 2026-12-03 | [FreeHand adapter](./20261203-freehand-adapter.md) | Read only FreeHand's append-only journal, show context edits as events, and give each forked request to its earliest session |
 | 2026-12-03 | [Fallback pricing](./20261203-fallback-pricing.md) | Add built-in and user rates beneath LiteLLM for unpriced models, and resolve agy Gemini names to a family rate |
 | 2026-12-22 | [Steps](./20261222-steps.md) | Call messages plus tool calls "steps", and show no turn count because the logs do not support one |
-| 2026-12-22 | [One input model](./20261222-one-input-model.md) | Make the wheel and the arrow keys one action, and keep a letter key only for a command that arrows cannot express |
-| 2026-12-22 | [Cost views](./20261222-cost-views.md) | Break owned cost down by agent, session, or model, and per session by model or own/subagents |
+| 2026-12-22 | [One input model](./_20261222-one-input-model.md) | Make the wheel and the arrow keys one action, and keep a letter key only for a command that arrows cannot express. Superseded by controls on screen |
+| 2026-12-22 | [Cost views](./_20261222-cost-views.md) | Break owned cost down by agent, session, or model, and per session by model or own/subagents. Superseded by cost outline |
+| 2026-12-23 | [Controls on screen](./20261223-controls-on-screen.md) | Put every command on the screen as a control that the pointer alone or the arrow keys alone can reach, and remove the letter keys, the key bar, and the header panels |
+| 2026-12-23 | [Cost outline](./20261223-cost-outline.md) | Combine the cost dimensions in one outline, and add the month and the day that each request was billed |
+| 2026-12-23 | [Start time order](./20261223-start-time-order.md) | Order Sessions and Subagents by start time so that live updates move no row, and show the last update in its own column |

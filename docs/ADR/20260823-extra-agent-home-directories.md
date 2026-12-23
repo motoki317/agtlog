@@ -69,7 +69,7 @@ path.
 The watcher starts before startup discovery to avoid an observation gap. The follower handles no
 change until that discovery finishes, so no update reaches the TUI before discovery registers the
 mirrored copies. The follower reads the mirror state that the latest `Registry.Discover` published,
-so a manual refresh with `r` can replace it. If startup found no mirrors and no Codex change is
+so a manual refresh can replace it. If startup found no mirrors and no Codex change is
 indexed yet, the follower stops reading mirror state after its first change.
 
 Partial mirrors still go through `AttributeOwnership`: their files differ, but their billed ledger

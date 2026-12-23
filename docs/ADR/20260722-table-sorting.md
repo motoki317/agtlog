@@ -15,9 +15,11 @@ flattened rows would separate children from their parents.
 
 # Decision
 
-[One input model](./20261222-one-input-model.md) replaces the column focus and the `⇧O`, `⇧A`, and `⇧N`
-keys below: `s` sorts by the next column, `S` reverses, and a click on a header runs the cycle.
-The sort cycle, its defaults, and the tree order still apply.
+[Controls on screen](./20261223-controls-on-screen.md) replaces the column focus and the `⇧O`, `⇧A`,
+`⇧N`, and `T` keys below: a click or `enter` on a column header runs the cycle, and tables show
+relative age only. [Start time order](./20261223-start-time-order.md) replaces the `AGE` column with
+`STARTED` and `UPDATED`, and replaces the unsorted state with a visible default. The rest of the sort
+cycle and the tree order still apply.
 
 Each table keeps a column focus, which its header highlights, separate from its sort state. `←` and
 `→` move focus among the visible columns. `⇧O` cycles the focused column through its first
@@ -40,7 +42,7 @@ behind both its relative age and the clock time that `T` shows. The Sessions lis
 `UpdatedAt`, newest first, when no sort is active.
 
 We first ordered unsorted Subagents rows by `StartedAt`, oldest first.
-[Subagent age order](./20261001-subagent-age-order.md) replaced that choice with the Sessions order.
+[Subagent age order](./_20261001-subagent-age-order.md) replaced that choice with the Sessions order of that time.
 
 # Impact
 

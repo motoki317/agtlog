@@ -1,7 +1,7 @@
 ---
 date: "2026-10-01"
 author: "@motoki317"
-status: "accepted"
+status: "superseded"
 ---
 
 # Context
@@ -22,6 +22,9 @@ moves when one of its descendants updates.
 This decision replaces the unsorted `StartedAt` order of
 [Table sorting](./20260722-table-sorting.md). The column focus, the sort cycle, and the tree
 traversal of that ADR still apply.
+
+[Start time order](./20261223-start-time-order.md) supersedes this record, because moving rows disturb
+readers watching a live list.
 
 # Alternatives
 

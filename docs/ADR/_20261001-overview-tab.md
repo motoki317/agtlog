@@ -32,7 +32,7 @@ The Subagents table replaces the cost tree. To inspect a nested subagent's own a
 readers open its Overview. Replay attribution and unattributed Codex usage stay below Activity when
 they apply.
 
-[Cost views](./20261222-cost-views.md) supersedes this record. It moves the model blocks and the
+[Cost views](./_20261222-cost-views.md) supersedes this record. It moves the model blocks and the
 own/subagents comparison to a Cost tab and gives the Subagents table its own tab, so that no block
 pushes another off the screen.
 

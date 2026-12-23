@@ -1,7 +1,7 @@
 ---
 date: "2026-12-22"
 author: "@motoki317"
-status: "accepted"
+status: "superseded"
 ---
 
 # Context
@@ -39,6 +39,10 @@ column focus and the sort keys of [Table sorting](./20260722-table-sorting.md), 
 keys of [Bulk fold default](./20260723-bulk-fold-default.md) and
 [Collapsed Timeline start](./20261002-collapsed-timeline-start.md), which `e` now toggles. Their
 other rules still apply.
+
+[Controls on screen](./20261223-controls-on-screen.md) supersedes this record. It keeps the movement by
+screen row, the visible focus, and the jumps in the border. It removes the letter keys, because each
+one still needed a legend on the screen.
 
 # Alternatives
 

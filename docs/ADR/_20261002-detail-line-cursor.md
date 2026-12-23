@@ -47,7 +47,7 @@ We use `g` and `G` to select the first and last text lines. At either cursor edg
 line-key press scrolls the viewport one screen row without moving the cursor, clamped at the
 content edge.
 
-[One input model](./20261222-one-input-model.md) supersedes this record. It moves by screen row on every screen, so the
+[One input model](./_20261222-one-input-model.md) supersedes this record. It moves by screen row on every screen, so the
 wheel and the arrow keys are one action, and long paragraphs scroll evenly. It keeps the owning event
 as the target of actions, the position across live updates, and tail following.
 
