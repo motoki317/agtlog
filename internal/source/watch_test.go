@@ -9,12 +9,16 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/model"
+	"github.com/motoki317/agtlog/internal/source/claude"
+	"github.com/motoki317/agtlog/internal/source/codex"
 )
 
 type cancelableRefreshSource struct {
@@ -76,7 +80,7 @@ func (s *resumableFollowSource) ParseContext(context.Context, string) (*model.Se
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.fullParses++
-	return &model.Session{ID: "full", Agent: model.AgentCodex, Path: s.path}, nil
+	return &model.Session{ID: "full", Agent: model.AgentCodex, Path: s.path, Messages: 1}, nil
 }
 func (s *resumableFollowSource) ParseResumableContext(ctx context.Context, path string, checkpoint any) (*model.Session, any, error) {
 	if err := ctx.Err(); err != nil {
@@ -91,10 +95,10 @@ func (s *resumableFollowSource) ParseResumableContext(ctx context.Context, path 
 	}
 	if s.nilNext {
 		s.nilNext = false
-		return &model.Session{ID: "resume-without-checkpoint", Agent: model.AgentCodex, Path: path}, nil, nil
+		return &model.Session{ID: "resume-without-checkpoint", Agent: model.AgentCodex, Path: path, Messages: 1}, nil, nil
 	}
 	next := &resumableFollowCheckpoint{generation: len(s.inputs)}
-	return &model.Session{ID: fmt.Sprintf("resume-%d", next.generation), Agent: model.AgentCodex, Path: path}, next, nil
+	return &model.Session{ID: fmt.Sprintf("resume-%d", next.generation), Agent: model.AgentCodex, Path: path, Messages: 1}, next, nil
 }
 func (s *resumableFollowSource) Reprice(*model.Session) {}
 func (s *resumableFollowSource) lastInput() (any, bool) {
@@ -143,6 +147,7 @@ func (s *indexedFollowSource) ParseContext(ctx context.Context, path string) (*m
 		return nil, os.ErrNotExist
 	}
 	copy := *session
+	copy.Messages = 1
 	copy.Subagents = append([]*model.Session(nil), session.Subagents...)
 	return &copy, nil
 }
@@ -192,6 +197,7 @@ func (s *mirroredFollowSource) ParseContext(ctx context.Context, path string) (*
 		return nil, os.ErrNotExist
 	}
 	copy := *session
+	copy.Messages = 1
 	copy.Subagents = append([]*model.Session(nil), session.Subagents...)
 	return &copy, nil
 }
@@ -513,6 +519,79 @@ func TestFollowerReparsesChangedSession(t *testing.T) {
 		}
 	case <-time.After(500 * time.Millisecond):
 		t.Fatal("timed out waiting for parsed session update")
+	}
+}
+
+func TestFollowerListsTranscriptOnlyWhileItHasMessage(t *testing.T) {
+	calculator := cost.NewCalculator(cost.Table{})
+	tests := []struct {
+		agent                model.AgentKind
+		newSource            func(root string) Source
+		emptyLog, messageLog string
+	}{
+		{
+			agent: model.AgentClaude,
+			newSource: func(root string) Source {
+				return claude.NewSource(claude.NewParser(calculator), []string{root})
+			},
+			emptyLog:   `{"type":"ai-title","aiTitle":"Chart tides","sessionId":"session-tide"}`,
+			messageLog: `{"type":"user","timestamp":"2026-01-02T00:00:00Z","sessionId":"session-tide","cwd":"/workspace/harbor","message":{"content":"Chart the tides"}}`,
+		},
+		{
+			agent: model.AgentCodex,
+			newSource: func(root string) Source {
+				return codex.NewSource(codex.NewParser(calculator, "gpt-5"), []string{root})
+			},
+			emptyLog:   `{"timestamp":"2026-01-02T00:00:00Z","type":"session_meta","payload":{"id":"thread-tide","cwd":"/workspace/harbor"}}`,
+			messageLog: `{"timestamp":"2026-01-02T00:00:01Z","type":"event_msg","payload":{"type":"user_message","message":"Chart the tides"}}`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(string(test.agent), func(t *testing.T) {
+			root := t.TempDir()
+			write := func(name string, lines ...string) string {
+				t.Helper()
+				path := filepath.Join(root, name)
+				if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return path
+			}
+			path := write("tide.jsonl", test.emptyLog)
+			neighbor := write("neighbor.jsonl", test.messageLog)
+			registry := NewRegistry([]Source{test.newSource(root)}, Options{Workers: 1})
+			if _, err := registry.Discover(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			follower, err := registry.Follow(t.Context(), WatchOptions{Debounce: time.Hour, RescanInterval: time.Hour})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer follower.Close()
+
+			follower.watcher.events <- Change{Paths: []string{neighbor, path}}
+			update := nextFollowerUpdate(t, follower)
+			if listed := sessionPathSet(update.Sessions); !listed[neighbor] || listed[path] || len(update.RemovedPaths) != 0 {
+				t.Fatalf("update without a message = %+v, want the neighbor only", update)
+			}
+
+			write("tide.jsonl", test.emptyLog, test.messageLog)
+			follower.watcher.events <- Change{Paths: []string{path}}
+			if update := nextFollowerUpdate(t, follower); !sessionPathSet(update.Sessions)[path] {
+				t.Fatalf("update with the first message = %+v, want the session", update)
+			}
+
+			write("tide.jsonl", test.emptyLog)
+			// The TUI can discard a manual refresh and keep the row.
+			if _, err := registry.Discover(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			follower.watcher.events <- Change{Paths: []string{path}}
+			update = nextFollowerUpdate(t, follower)
+			if sessionPathSet(update.Sessions)[path] || !slices.Equal(update.RemovedPaths, []string{path}) {
+				t.Fatalf("update without the message = %+v, want the session removed", update)
+			}
+		})
 	}
 }
 

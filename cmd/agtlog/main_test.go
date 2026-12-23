@@ -634,7 +634,7 @@ func (s *reconcilingSource) Parse(path string) (*model.Session, error) {
 	if filepath.Base(path) == "watched.jsonl" {
 		id, title = "session-watched", "Watched"
 	}
-	return &model.Session{ID: id, Agent: model.AgentClaude, Path: path, Title: title}, nil
+	return &model.Session{ID: id, Agent: model.AgentClaude, Path: path, Title: title, Messages: 1}, nil
 }
 func (s *reconcilingSource) ParseContext(_ context.Context, path string) (*model.Session, error) {
 	return s.Parse(path)
@@ -655,6 +655,7 @@ func (s staticSource) Discover(context.Context) ([]string, error) {
 func (s staticSource) Parse(path string) (*model.Session, error) {
 	session := *s.session
 	session.Path = path
+	session.Messages = 1
 	return &session, nil
 }
 func (s staticSource) ParseContext(_ context.Context, path string) (*model.Session, error) {

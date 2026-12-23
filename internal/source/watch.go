@@ -195,6 +195,13 @@ func (r *Registry) Follow(ctx context.Context, options WatchOptions) (*Follower,
 						}
 					}
 				}
+				// A refresh can lack a shown row because its log became empty, or because the
+				// row is newer. This Change just parsed these logs, so it can tell.
+				for _, session := range sessions {
+					if possiblyVisiblePaths[session.Path] {
+						visibleSnapshotPaths[session.Path] = true
+					}
+				}
 				claimed, err := r.claimedSessionPaths(refreshCtx, sessions, func(path string) bool {
 					return mayBeVisible(path) || sessionIndex[path] != nil || retryPaths[path]
 				})
@@ -247,6 +254,13 @@ func (r *Registry) Follow(ctx context.Context, options WatchOptions) (*Follower,
 					removed = mergePathRemovals(removed, droppedSessionPaths(visibleSnapshotPaths, currentPaths))
 					visibleSnapshotPaths = currentPaths
 				} else {
+					sessions = slices.DeleteFunc(sessions, func(session *model.Session) bool {
+						empty := isEmptySession(session)
+						if empty && mayBeVisible(session.Path) {
+							removed = append(removed, session.Path)
+						}
+						return empty
+					})
 					for _, path := range removed {
 						delete(visibleSnapshotPaths, path)
 					}

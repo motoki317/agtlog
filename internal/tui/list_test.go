@@ -1659,7 +1659,7 @@ func TestManualRefreshRediscoversSessions(t *testing.T) {
 	adapter := &refreshTestSource{session: &model.Session{ID: "lunar", Agent: model.AgentClaude, Path: "/workspace/session.jsonl", Title: "Old title"}}
 	registry := source.NewRegistry([]source.Source{adapter}, source.Options{Workers: 1})
 	m := NewModel([]*model.Session{adapter.session}, registry)
-	adapter.session = &model.Session{ID: "lunar", Agent: model.AgentClaude, Path: "/workspace/session.jsonl", Title: "Fresh title"}
+	adapter.session = &model.Session{ID: "lunar", Agent: model.AgentClaude, Path: "/workspace/session.jsonl", Title: "Fresh title", Messages: 1}
 
 	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
 	m = updated.(Model)

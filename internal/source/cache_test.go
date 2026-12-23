@@ -208,7 +208,7 @@ func (s *countingSource) Discover(context.Context) ([]string, error) {
 }
 func (s *countingSource) Parse(path string) (*model.Session, error) {
 	s.parses++
-	return &model.Session{ID: "cached-session", Agent: model.AgentClaude, Path: path}, nil
+	return &model.Session{ID: "cached-session", Agent: model.AgentClaude, Path: path, Messages: 1}, nil
 }
 func (s *countingSource) ParseContext(_ context.Context, path string) (*model.Session, error) {
 	return s.Parse(path)
@@ -1000,7 +1000,7 @@ func TestRegistryRefusesDetailOutsideRegisteredRoots(t *testing.T) {
 }
 
 func TestRegistryLinksSubagentSummariesAndKeepsOnlyTopLevel(t *testing.T) {
-	child := &model.Session{ID: "child", ParentID: "root", Agent: model.AgentCodex, Path: "/fictional/child.jsonl", Usage: []model.Usage{{InputTokens: 20}}, Cost: model.Cost{USD: 2, Estimated: true}}
+	child := &model.Session{ID: "child", ParentID: "root", Agent: model.AgentCodex, Path: "/fictional/child.jsonl", Messages: 1, Usage: []model.Usage{{InputTokens: 20}}, Cost: model.Cost{USD: 2, Estimated: true}}
 	parent := &model.Session{ID: "root", Agent: model.AgentCodex, Path: "/fictional/root.jsonl", Usage: []model.Usage{{InputTokens: 10}}, Cost: model.Cost{USD: 1, Estimated: true}, Subagents: []*model.Session{{ID: "child", Agent: model.AgentCodex}}}
 	adapter := graphSource{sessions: map[string]*model.Session{parent.Path: parent, child.Path: child}}
 	registry := NewRegistry([]Source{adapter}, Options{Workers: 2})
@@ -1027,6 +1027,7 @@ func TestRegistryKeepsOrphanedCodexChildInspectable(t *testing.T) {
 		Agent:    model.AgentCodex,
 		Path:     "/fictional/orphan.jsonl",
 		Title:    "orphaned scout",
+		Messages: 1,
 	}
 	adapter := graphSource{sessions: map[string]*model.Session{orphan.Path: orphan}}
 	registry := NewRegistry([]Source{adapter}, Options{Workers: 1})

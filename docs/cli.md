@@ -1,7 +1,8 @@
 # Machine-readable CLI
 
-agtlog exposes local Claude Code, Codex, Antigravity CLI (`agy`), and FreeHand sessions through
-`list`, `show`, and `search`. Without one of these verbs, `agtlog` starts the terminal UI.
+agtlog exposes local Claude Code, Codex, Antigravity CLI (`agy`), and FreeHand sessions through `list`,
+`show`, and `search`. Without one of these verbs, `agtlog` starts the terminal UI. A log is not a
+session if it and its subagents have no message, tool call, or request. No verb returns it.
 
 `agtlog <verb> --help` lists the flags of each verb with their defaults.
 
@@ -20,6 +21,8 @@ Version 3 changed these fields from version 2:
 - `steps` replaces `turns` in `list.sessions[]` and `show.session`. Use `--sort steps` instead of
   `--sort turns`.
 - `totals.steps` replaces `totals.turns` in `show`. Both new fields are required. The counts are unchanged.
+- `list`, `show`, and `search` leave out logs that are not sessions, such as a Claude Code transcript
+  with only a title or settings. Version 2 returned them or warned about them.
 
 Version 2 changed these fields from version 1:
 
