@@ -37,9 +37,9 @@ type journalRecord struct {
 	When           string          `json:"when"`
 	ItemsBefore    int64           `json:"items_before"`
 	ItemsAfter     int64           `json:"items_after"`
-	TokensBefore   *int64          `json:"tokens_before"`
-	TokensAfterEst *int64          `json:"tokens_after_est"`
-	CompactTokens  *int64          `json:"estimated_tokens_after"`
+	TokensBefore   int64           `json:"tokens_before"`
+	TokensAfterEst int64           `json:"tokens_after_est"`
+	CompactTokens  int64           `json:"estimated_tokens_after"`
 	Users          int64           `json:"users"`
 	Details        json.RawMessage `json:"details"`
 	Before         string          `json:"before"`

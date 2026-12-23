@@ -1,6 +1,7 @@
 package freehand
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"fmt"
@@ -29,7 +30,10 @@ func (s Source) LoadEvents(ctx context.Context, session *model.Session) error {
 	var events []model.Event
 	pending := -1
 	_, err = readJournal(ctx, root, session.SourceSize, func(rec journalRecord, line []byte, offset, length int64) {
-		event := model.Event{Timestamp: rec.timestamp(), Text: rec.Text}
+		event := model.Event{
+			Timestamp: rec.timestamp(), Text: rec.Text,
+			ContextBefore: rec.TokensBefore, ContextAfter: rec.tokensAfter(),
+		}
 		switch rec.Kind {
 		case "user":
 			pending = -1
@@ -73,10 +77,7 @@ func (s Source) LoadEvents(ctx context.Context, session *model.Session) error {
 			event.Cost = s.calculator.Breakdown(usage)
 		case "compaction":
 			event.Kind, event.CompactTrigger = model.EventCompact, "auto"
-			if rec.CompactTokens != nil {
-				event.CompactPostTokens = *rec.CompactTokens
-			}
-			event.Text = tokenChange(rec.TokensBefore, rec.CompactTokens)
+			event.Text = rec.tokenChange()
 		default:
 			text := rec.systemText()
 			if text == "" {
@@ -125,8 +126,7 @@ func (rec journalRecord) systemText() string {
 		if rec.When == "between turns" {
 			actor = "user"
 		}
-		return fmt.Sprintf("Context edit by %s\nItems: %d → %d\n%s", actor, rec.ItemsBefore, rec.ItemsAfter,
-			tokenChange(rec.TokensBefore, rec.TokensAfterEst))
+		return fmt.Sprintf("Context edit by %s\nItems: %d → %d\n%s", actor, rec.ItemsBefore, rec.ItemsAfter, rec.tokenChange())
 	case "rewind":
 		return fmt.Sprintf("Rewind · kept %d user turns", rec.Users)
 	case "interrupt":
@@ -151,14 +151,16 @@ func withDetails(label, details string) string {
 	return label + "\n" + details
 }
 
-func tokenChange(before, after *int64) string {
-	count := func(tokens *int64) string {
-		if tokens == nil {
+func (rec journalRecord) tokensAfter() int64 { return cmp.Or(rec.TokensAfterEst, rec.CompactTokens) }
+
+func (rec journalRecord) tokenChange() string {
+	count := func(tokens int64) string {
+		if tokens == 0 {
 			return "unknown"
 		}
-		return strconv.FormatInt(*tokens, 10)
+		return strconv.FormatInt(tokens, 10)
 	}
-	return fmt.Sprintf("Context tokens: %s → %s (estimated)", count(before), count(after))
+	return fmt.Sprintf("Context tokens: %s → %s (estimated)", count(rec.TokensBefore), count(rec.tokensAfter()))
 }
 
 var toolOutputDir = filepath.Join("log", "outputs")

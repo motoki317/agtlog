@@ -271,12 +271,12 @@ type Event struct {
 	// Harness distinguishes injected user-role records (skills, notifications, compaction summaries,
 	// and command output) from typed prompts so the timeline can label them.
 	Harness bool
-	// CompactTrigger ("manual" or "auto") and CompactPostTokens, the context size
-	// in tokens after the compaction, describe an EventCompact boundary. The log
-	// has no usage for the summarization request, so a compaction carries no
-	// Usage. Both fields keep their zero values for every other event.
-	CompactTrigger    string
-	CompactPostTokens int64
+	// CompactTrigger is "manual" or "auto" for an EventCompact. The log has no usage
+	// for the summarization request, so a compaction carries no Usage.
+	CompactTrigger string
+	// ContextBefore and ContextAfter are the context tokens around a compaction or
+	// a context edit. A size that the log does not tell is 0.
+	ContextBefore, ContextAfter int64
 }
 
 type DuplicateOwner struct {

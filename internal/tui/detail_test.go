@@ -1369,25 +1369,28 @@ func TestUsageRowShowsStandardMetricsWithSystemPromptRole(t *testing.T) {
 	}
 }
 
-func TestCompactRowShowsTriggerAndContext(t *testing.T) {
-	detail := &detailState{}
+func TestContextChangeIsAMetric(t *testing.T) {
+	compact := func(trigger string, before, after int64) model.Event {
+		return model.Event{Kind: model.EventCompact, CompactTrigger: trigger, ContextBefore: before, ContextAfter: after}
+	}
+	edit := model.Event{Kind: model.EventSystem, Text: "Context edit by model\nItems: 8 → 9", ContextBefore: 41_356, ContextAfter: 47_406}
 	for _, test := range []struct {
-		name    string
-		trigger string
-		post    int64
-		want    string
+		event                model.Event
+		title, metrics, item string
 	}{
-		{name: "manual", trigger: "manual", post: 20_000, want: "Session manually compacted · ctx 20k"},
-		{name: "auto", trigger: "auto", post: 8389, want: "Session automatically compacted · ctx 8389"},
-		{name: "unknown trigger, no context", trigger: "", post: 0, want: "Session compacted"},
+		{compact("manual", 100_000, 20_000), "Session manually compacted", "ctx 100k → 20k", "context        100k → 20k"},
+		{compact("auto", 0, 8389), "Session automatically compacted", "ctx 8389", "context        8389"},
+		{compact("", 100_000, 0), "Session compacted", "", ""},
+		{edit, "Context edit by model", "ctx 41k → 47k", "context        41k → 47k"},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			event := model.Event{Kind: model.EventCompact, CompactTrigger: test.trigger, CompactPostTokens: test.post}
-			line := detail.eventLines(&model.Session{}, event, "event")[0]
-			if got := ansi.Strip(line.text); !strings.Contains(got, test.want) {
-				t.Errorf("compact row = %q, want to contain %q", got, test.want)
-			}
-		})
+		test.event.Timestamp = goldenNow
+		line := (&detailState{}).eventLines(&model.Session{}, test.event, "event")[0]
+		if !strings.HasSuffix(line.text, " "+test.title) || line.metrics != test.metrics {
+			t.Errorf("row %q with metrics %q, want %q with %q", line.text, line.metrics, test.title, test.metrics)
+		}
+		if got := itemLinesText(itemMetadataLines(test.event, goldenNow)); strings.Contains(got, "context") != (test.item != "") || !strings.Contains(got, test.item) {
+			t.Errorf("item misses %q:\n%s", test.item, got)
+		}
 	}
 }
 

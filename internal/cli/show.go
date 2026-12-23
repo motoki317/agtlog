@@ -349,7 +349,7 @@ func eventDTO(index int, event model.Event, nodes []graphNode, maxText int) Even
 		result.SubagentRef = refForSession(nodes, event.Subagent)
 	}
 	if event.Kind == model.EventCompact {
-		result.Compact = &Compact{Trigger: event.CompactTrigger, PostTokens: event.CompactPostTokens}
+		result.Compact = &Compact{Trigger: event.CompactTrigger, PostTokens: event.ContextAfter}
 	}
 	return result
 }

@@ -135,12 +135,10 @@ func itemMetadataLines(event model.Event, now time.Time) []detailLine {
 			field{label: "relative time", value: formatAge(now, event.Timestamp)},
 		)
 	}
-	if event.Kind == model.EventCompact {
-		fields = append(fields, field{label: "trigger", value: event.CompactTrigger})
-		if event.CompactPostTokens > 0 {
-			fields = append(fields, field{label: "post tokens", value: humanTokens(event.CompactPostTokens)})
-		}
-	}
+	fields = append(fields,
+		field{label: "trigger", value: event.CompactTrigger},
+		field{label: "context", value: contextChange(event)},
+	)
 	return fieldLines(fields)
 }
 

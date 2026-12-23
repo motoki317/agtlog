@@ -47,9 +47,9 @@ plain text first (`ansi.Truncate`, then pad by `ansi.StringWidth`, as in `fitPla
 Never fit styled text. A `frame` uses the styled form of a `panelLine` only when its plain form fills
 the width exactly. Pad a selected row to full width and apply selection once.
 
-Titles, paths and tables truncate. Timeline bodies, compaction and system rows, Cost notes, Overview
-values, help and item rows wrap. Other event headers stay on one line: truncate the description before
-the right-aligned metrics.
+Titles, paths and tables truncate. Timeline bodies, compaction and system rows without metrics, Cost
+notes, Overview values, help and item rows wrap. Other event headers stay on one line: truncate the
+description before the right-aligned metrics.
 
 Add new glyphs to `TestUIGlyphsHaveStableDisplayWidths`. Use ASCII borders if any rounded border
 glyph measures other than one cell. Use ASCII `!`, not an emoji-width warning sign.
@@ -126,9 +126,10 @@ prompts](ADR/20260723-harness-turn-labels.md) from typed prompts.
 Request rows report cache reads/writes/uncached input, then output. Show a request’s cost only if
 priced and large enough to round to a cent. `ctx` includes the request’s output. A prompt bills
 nothing: its `ctx` is the starting context of the first billed request before the next prompt.
-Neither value is cumulative. Compaction has no metrics. Append post-compaction context to the text
-only if logged. Subagent rows show recursive tokens and cost. Use an unattributed usage event for
-a billed request without content. For an [unreconciled Codex
+Neither value is cumulative. A compaction or a context edit shows the context before and after it, as
+`ctx 100k → 20k`. If the log has only the size after, show that one, and if it has only the size before,
+show nothing. Subagent rows show recursive tokens and cost. Use an unattributed usage event for a billed
+request without content. For an [unreconciled Codex
 segment](ADR/20260905-codex-counter-segments.md), omit its request metrics and explain its
 authoritative per-model usage below the Cost table. Leave clean segments intact.
 

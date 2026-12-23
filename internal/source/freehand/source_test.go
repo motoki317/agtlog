@@ -87,9 +87,14 @@ func TestFreeHandJournal(t *testing.T) {
 	if len(session.Events) != len(wantEvents) {
 		t.Fatalf("events = %#v, want %d", session.Events, len(wantEvents))
 	}
-	if session.Events[0].Harness || !session.Events[1].Harness || session.Events[12].CompactPostTokens != 210 ||
+	if session.Events[0].Harness || !session.Events[1].Harness ||
 		!session.Events[0].Timestamp.Equal(time.Unix(1767290700, 123*time.Millisecond.Nanoseconds())) {
-		t.Fatal("user classification, timestamp, or post-compaction tokens are incorrect")
+		t.Fatal("user classification or timestamp is incorrect")
+	}
+	for i, want := range map[int][2]int64{8: {}, 9: {810, 640}, 10: {640, 530}, 12: {530, 210}} {
+		if got := session.Events[i]; got.ContextBefore != want[0] || got.ContextAfter != want[1] {
+			t.Errorf("context around event %d = %d → %d, want %d → %d", i, got.ContextBefore, got.ContextAfter, want[0], want[1])
+		}
 	}
 
 	calls := 0
