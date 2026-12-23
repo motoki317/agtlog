@@ -66,12 +66,6 @@ func (m *Model) overviewLines() []detailLine {
 
 func (d *detailState) overviewLines() []detailLine {
 	s := d.session
-	updated := formatDate(s.UpdatedAt)
-	if age := formatAge(d.now, s.UpdatedAt); age == "now" {
-		updated += ", just now"
-	} else if updated != "" {
-		updated += ", " + age + " ago"
-	}
 	costs := model.CostTree([]*model.Session{s}, model.ByModel, time.Local)
 	return fieldLines(
 		[]field{{label: "Title", value: firstLine(s.Title)}},
@@ -82,7 +76,11 @@ func (d *detailState) overviewLines() []detailLine {
 			{label: "Folder", value: s.CWD},
 			{label: "Branch", value: s.GitBranch},
 		},
-		[]field{{label: "Started", value: formatDate(s.StartedAt)}, {label: "Updated", value: updated}},
+		[]field{
+			{label: "Started", value: formatTimeAndAge(d.now, s.StartedAt)},
+			{label: "Updated", value: formatTimeAndAge(d.now, s.UpdatedAt)},
+			{label: "Duration", value: formatSpan(s.StartedAt, s.UpdatedAt)},
+		},
 		[]field{{label: "Total cost", value: totalCost(costs[0].Cost)}},
 	)
 }
@@ -95,11 +93,33 @@ func totalCost(cost model.Cost) string {
 	return total
 }
 
-func formatDate(at time.Time) string {
+func formatTimeAndAge(now, at time.Time) string {
 	if at.IsZero() {
 		return ""
 	}
-	return at.Local().Format("2006-01-02 15:04")
+	age := "just now"
+	if since := formatAge(now, at); since != "now" {
+		age = since + " ago"
+	}
+	return at.Local().Format("2006-01-02 15:04") + ", " + age
+}
+
+func formatSpan(from, to time.Time) string {
+	if from.IsZero() || to.IsZero() {
+		return ""
+	}
+	seconds := int(max(0, to.Sub(from)).Seconds())
+	minutes, hours, days := seconds/60, seconds/3600, seconds/(24*3600)
+	switch {
+	case minutes == 0:
+		return fmt.Sprintf("%ds", seconds)
+	case hours == 0:
+		return fmt.Sprintf("%dm", minutes)
+	case days == 0:
+		return strings.TrimSuffix(fmt.Sprintf("%dh %dm", hours, minutes%60), " 0m")
+	default:
+		return strings.TrimSuffix(fmt.Sprintf("%dd %dh", days, hours%24), " 0h")
+	}
 }
 
 func plural(count int, noun string) string {

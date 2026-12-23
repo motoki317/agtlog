@@ -2458,9 +2458,11 @@ Folder      /srv/fictional/dee
             p/telemetry
 Branch      orbit/alpha
 
-Started     2026-01-01 04:04
+Started     2026-01-01 04:04,
+            1d ago
 Updated     2026-01-02 03:04,
             3h ago
+Duration    23h
 
 Total cost  $8.00`)
 	if got := overview(full, 34); got != want {
@@ -2474,6 +2476,22 @@ Total cost  $8.00`)
 	}, cost.Table{"claude-opus-4-8": {Input: 1}, "gpt-5.6": {Input: 1}}, model.Usage{Model: "gpt-5.6", InputTokens: 1}, model.Usage{Model: "claude-opus-4-8", InputTokens: 5})
 	if got := overview(tree, 80); !strings.Contains(got, "Models      gpt-5.6, opus-4.8, nebula!\n") {
 		t.Fatalf("models out of the order of their cost:\n%s", got)
+	}
+}
+
+func TestSpanHasAtMostTwoUnits(t *testing.T) {
+	const day = 24 * time.Hour
+	for span, want := range map[time.Duration]string{
+		0: "0s", 42 * time.Second: "42s", 12*time.Minute + 59*time.Second: "12m",
+		4*time.Hour + 38*time.Minute: "4h 38m", 4*time.Hour + 59*time.Second: "4h", 10*time.Hour + 10*time.Minute: "10h 10m",
+		3*day + 4*time.Hour: "3d 4h", 3*day + 59*time.Minute: "3d", 400 * day: "400d", -time.Minute: "0s",
+	} {
+		if got := formatSpan(goldenNow, goldenNow.Add(span)); got != want {
+			t.Errorf("formatSpan over %v = %q, want %q", span, got, want)
+		}
+	}
+	if got := formatSpan(time.Time{}, goldenNow) + formatSpan(goldenNow, time.Time{}); got != "" {
+		t.Errorf("a span without one of its ends = %q", got)
 	}
 }
 

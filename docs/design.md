@@ -75,7 +75,8 @@ addition/removal colors and muted context supplement `+`, `-` and space. Mono (n
 ## Overview
 
 Show one value per line, with its label, in groups that a blank line separates: identity first, then
-times, then the total cost. Leave out an empty value. Show the cost only as the total, which equals the
+times, then the total cost. Leave out an empty value. Show the start and the last update with their age,
+then the duration between them in at most two units. Show the cost only as the total, which equals the
 `total` row of Cost, and say in words when a model has no price. The top Overview, like Sessions and
 Cost, covers the sessions that the filters leave visible.
 
