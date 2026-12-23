@@ -307,7 +307,7 @@ func (m *Model) openDetailRow() tea.Cmd {
 	if subagent := detail.focusedSubagent(); subagent != nil {
 		child := newDetailStateBase(subagent, m.styles)
 		child.now, child.clockTime = m.now(), m.clockTime
-		child.defaultExpanded, child.sort, child.by = detail.defaultExpanded, detail.sort, detail.by
+		child.events, child.sort, child.by = newFolds(detail.events.open), detail.sort, detail.by
 		child.crumbs = append(slices.Clone(detail.crumbs), sessionLabel(detail.session))
 		if detail.tab == tabSubagents {
 			child.crumbs = append(child.crumbs, subagentCrumbLabels(detail.session, subagent)...)

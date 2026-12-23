@@ -97,7 +97,7 @@ func (i *itemView) press(inputs ...tea.Msg) {
 }
 
 func (d *detailState) expandAll(expanded bool) {
-	d.defaultExpanded = !expanded
+	d.events.open = !expanded
 	d.toggleExpandAll()
 }
 

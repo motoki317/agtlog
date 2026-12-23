@@ -231,7 +231,7 @@ func TestCostShowsWholeTreeModelRates(t *testing.T) {
 			t.Errorf("Cost retained %q", removed)
 		}
 	}
-	if detail.focusedSubagent() != nil || detail.focused().expandable {
+	if detail.focusedSubagent() != nil || detail.focused().fold.expandable {
 		t.Fatal("model rows must not open children")
 	}
 }
@@ -1219,7 +1219,7 @@ func TestUserPromptFoldRevealsTheFullPrompt(t *testing.T) {
 	detail := newDetailState(session, 80, 14, newStyles())
 	detail.press(use("expand all"))
 
-	if !detail.lines[0].expandable {
+	if !detail.lines[0].fold.expandable {
 		t.Fatalf("multi-line user prompt expandable = false, want true")
 	}
 	joined := func() string { return strings.Join(timelineLineTexts(detail.lines), "\n") }
@@ -1262,8 +1262,8 @@ func TestTimelineFoldGlyphMatchesExpandableRows(t *testing.T) {
 		}
 		trimmed := strings.TrimLeft(line.text, " ")
 		hasGlyph := strings.HasPrefix(trimmed, glyphCollapsed) || strings.HasPrefix(trimmed, glyphExpanded)
-		if hasGlyph != line.expandable {
-			t.Errorf("row %q shows fold glyph = %t, but expandable = %t", line.text, hasGlyph, line.expandable)
+		if hasGlyph != line.fold.expandable {
+			t.Errorf("row %q shows fold glyph = %t, but expandable = %t", line.text, hasGlyph, line.fold.expandable)
 		}
 	}
 }
@@ -2525,7 +2525,7 @@ func TestExpandedMessageKeepsBlankLinesAndIndentation(t *testing.T) {
 
 	var body []string
 	for _, line := range detail.lines {
-		if line.expandable {
+		if line.fold.expandable {
 			body = body[:0]
 			continue
 		}
@@ -2817,18 +2817,15 @@ func TestDetailTimelineStartsCollapsed(t *testing.T) {
 	var rows []string
 	for _, line := range detail.lines {
 		rows = append(rows, strings.TrimSpace(line.text))
-		if line.key == "" || line.expandable && !strings.HasPrefix(strings.TrimSpace(line.text), glyphCollapsed) {
+		if line.key == "" || line.fold.expandable && !strings.HasPrefix(strings.TrimSpace(line.text), glyphCollapsed) {
 			t.Errorf("default row = %q, want an event header with a collapsed glyph when expandable", line.text)
 		}
 	}
 	if len(rows) != len(session.Events) || !slices.Contains(rows, glyphSecondary+" thinking: Choose the safest route") || strings.Contains(strings.Join(rows, "\n"), "route clear") {
 		t.Fatalf("default timeline rows = %#v, want one header per event without tool output", rows)
 	}
-	if detail.defaultExpanded {
-		t.Fatal("defaultExpanded = true, want false")
-	}
-	if len(detail.expanded) != 0 {
-		t.Fatalf("default expansion overrides = %#v, want empty map", detail.expanded)
+	if detail.events.open || len(detail.events.flipped) != 0 {
+		t.Fatalf("folds = %#v, want every event folded", detail.events)
 	}
 }
 
@@ -2997,8 +2994,8 @@ func TestRightExpandsDefaultCollapsedTool(t *testing.T) {
 
 	detail.press("right")
 
-	if expanded, ok := detail.expanded[toolKey]; !ok || !expanded || !detail.isExpanded(toolKey) {
-		t.Fatalf("tool override = %v, present %t, effective %t; want explicit expansion", expanded, ok, detail.isExpanded(toolKey))
+	if !detail.events.expanded(toolKey) {
+		t.Fatal("→ did not unfold the tool")
 	}
 	foundOutput := false
 	for _, line := range detail.lines {
@@ -3075,7 +3072,7 @@ func TestTimelineGutterKeepsAbsoluteAndContinuationWidthsFixed(t *testing.T) {
 	}
 	detail := newDetailState(session, 40, 16, newStyles())
 	detail.clockTime = true
-	detail.defaultExpanded = true
+	detail.events.open = true
 	detail.rebuild()
 
 	gutterWidth := detail.gutterWidth()
@@ -3166,7 +3163,7 @@ func TestToolExpansionRevealsDiffLinesWithSemanticRoles(t *testing.T) {
 		}
 	}
 	detail.press("left")
-	if line := detail.focused(); !line.expandable || !strings.Contains(line.text, "▸ "+glyphTool+" Edit") {
+	if line := detail.focused(); !line.fold.expandable || !strings.Contains(line.text, "▸ "+glyphTool+" Edit") {
 		t.Fatalf("collapsed tool line = %#v, want expandable marker", line)
 	}
 
@@ -3204,9 +3201,9 @@ func TestExpandAllMarksEveryExpandableTimelineRow(t *testing.T) {
 	detail := newDetailState(session, 80, 14, newStyles())
 	var expandableKeys []string
 	for _, item := range detail.lines {
-		if item.expandable {
+		if item.fold.expandable {
 			expandableKeys = append(expandableKeys, item.key)
-			detail.expanded[item.key] = false
+			detail.events.toggle(item.key)
 		}
 	}
 	detail.rebuild()
@@ -3214,7 +3211,7 @@ func TestExpandAllMarksEveryExpandableTimelineRow(t *testing.T) {
 	detail.press(use("expand all"))
 
 	for _, key := range expandableKeys {
-		if !detail.isExpanded(key) {
+		if !detail.events.expanded(key) {
 			t.Errorf("expandable key %q stayed collapsed after expand-all", key)
 		}
 	}
@@ -3238,17 +3235,17 @@ func TestCollapseAllClearsEveryExpandableTimelineRow(t *testing.T) {
 	detail.press(use("expand all"))
 	var expandableKeys []string
 	for _, item := range detail.lines {
-		if item.expandable {
+		if item.fold.expandable {
 			expandableKeys = append(expandableKeys, item.key)
 		}
 	}
-	detail.expanded[expandableKeys[0]] = false
+	detail.events.toggle(expandableKeys[0])
 	detail.rebuild()
 
 	detail.press(use("expand all"))
 
 	for _, key := range expandableKeys {
-		if detail.isExpanded(key) {
+		if detail.events.expanded(key) {
 			t.Errorf("expandable key %q stayed expanded after collapse-all", key)
 		}
 	}
@@ -3401,14 +3398,14 @@ func TestToolHeaderPreviewReflectsVisibleInputBody(t *testing.T) {
 		Kind: model.EventToolCall, ToolName: "exec_command", ToolInput: "check-route", ResultSummary: "exit 0", Duration: 1200 * time.Millisecond,
 		Detail: &model.ToolDetail{Input: "check-route", Output: "route clear"},
 	}
-	detail := &detailState{expanded: make(map[string]bool), defaultExpanded: true}
+	detail := &detailState{events: newFolds(true)}
 
 	expanded := detail.toolEventLines(execEvent, "exec")[0].text
 	if strings.Contains(expanded, "(check-route)") || strings.Contains(expanded, "→ exit 0") || !strings.Contains(expanded, glyphTool+" Bash · 1.2s") {
 		t.Errorf("expanded exec header = %q, want input preview and result summary omitted when body shown", expanded)
 	}
 
-	detail.expanded["exec"] = false
+	detail.events.toggle("exec")
 	collapsed := detail.toolEventLines(execEvent, "exec")[0].text
 	if !strings.Contains(collapsed, glyphTool+" Bash(check-route) → exit 0 · 1.2s") {
 		t.Errorf("collapsed exec header = %q, want input preview", collapsed)
@@ -3448,11 +3445,11 @@ func TestToolWithoutRenderedBodyIsNotExpandable(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			detail := &detailState{expanded: make(map[string]bool), defaultExpanded: true}
+			detail := &detailState{events: newFolds(true)}
 
 			lines := detail.toolEventLines(test.event, "tool")
 
-			if len(lines) != 1 || lines[0].expandable || !strings.Contains(lines[0].text, test.header) {
+			if len(lines) != 1 || lines[0].fold.expandable || !strings.Contains(lines[0].text, test.header) {
 				t.Errorf("tool without rendered body = %q, want one non-expandable header with %q", timelineLineTexts(lines), test.header)
 			}
 		})
@@ -3557,7 +3554,7 @@ func TestEnterDoesNotExpandToolInPlace(t *testing.T) {
 	toolKey := detail.focused().key
 
 	detail.press("enter")
-	if detail.expanded[toolKey] {
+	if detail.events.expanded(toolKey) {
 		t.Fatal("enter expanded a tool in place")
 	}
 	if line := detail.focused(); !strings.Contains(line.text, glyphCollapsed+" "+glyphTool) {

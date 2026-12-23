@@ -856,13 +856,13 @@ func TestUnrelatedLiveUpdateKeepsOpenDetailState(t *testing.T) {
 	m := NewModel([]*model.Session{open, other}, nil)
 	m = send(m, "enter")
 	detail := detailStateFromScreen(t, m.detail)
-	detail.expanded["kept"] = true
+	detail.events.toggle("kept")
 
 	replacement := cloneSession(other)
 	replacement.Title = "Updated other"
 	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 
-	if m.detail == detail || !detailStateFromScreen(t, m.detail).expanded["kept"] {
+	if m.detail == detail || !detailStateFromScreen(t, m.detail).events.expanded("kept") {
 		t.Fatalf("unrelated update replaced open detail state: %#v", m.detail)
 	}
 }
@@ -872,13 +872,13 @@ func TestMatchingLiveUpdatePreservesDetailAndRemovalReturnsToList(t *testing.T) 
 	m := NewModel([]*model.Session{open}, nil)
 	m = send(m, "enter")
 	detail := detailStateFromScreen(t, m.detail)
-	detail.expanded["kept"] = true
-	detail.defaultExpanded = true
+	detail.events = newFolds(true)
+	detail.events.toggle("kept")
 
 	replacement := cloneSession(open)
 	replacement.Title = "After"
 	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
-	if m.detail == nil || detailStateFromScreen(t, m.detail).session.Title != "After" || !detailStateFromScreen(t, m.detail).expanded["kept"] || !detailStateFromScreen(t, m.detail).defaultExpanded {
+	if m.detail == nil || detailStateFromScreen(t, m.detail).session.Title != "After" || detailStateFromScreen(t, m.detail).events.expanded("kept") || !detailStateFromScreen(t, m.detail).events.open {
 		t.Fatalf("matching update lost detail state: %#v", m.detail)
 	}
 

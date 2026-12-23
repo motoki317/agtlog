@@ -24,12 +24,7 @@ type frame struct {
 	line          func(index int) panelLine
 	open          func(*Model) tea.Cmd
 	fold          func(index int) foldMark
-	setExpanded   func(expanded bool)
-}
-
-type foldMark struct {
-	expandable, expanded bool
-	cell                 int // Where the marker stands in the line, or -1.
+	toggleFold    func() // Of the focused row.
 }
 
 // panelLine pairs a line's plain text with its styled rendering. The frame uses
@@ -191,7 +186,7 @@ func (f frame) content(s *strip, index int) {
 		if mark := f.fold(index); mark.expandable && mark.cell >= 0 {
 			s.hit.bind(s.x+mark.cell, s.y, 1, act(func(*Model) {
 				f.view.focusRow(index)
-				f.setExpanded(!mark.expanded)
+				f.toggleFold()
 			}))
 		}
 	}

@@ -189,10 +189,10 @@ func (f frame) arrow(key tea.KeyType) {
 		v.move(-1)
 	case key == tea.KeyRight:
 		if mark.expandable && !mark.expanded {
-			f.setExpanded(true)
+			f.toggleFold()
 		}
-	case key == tea.KeyLeft && mark.expandable && mark.expanded:
-		f.setExpanded(false)
+	case key == tea.KeyLeft && mark.expanded:
+		f.toggleFold()
 	case len(rows) == 0:
 	case key == tea.KeyLeft:
 		if found || len(rows) > 1 {

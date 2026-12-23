@@ -16,7 +16,7 @@ type detailLine struct {
 	key             string // Marks a line that can have the focus.
 	hang            int    // Wraps by word, under the cell where the text starts.
 	nowrap          bool
-	expandable      bool
+	fold            foldMark
 	subagent        bool
 	subagentSession *model.Session
 	styled          string // The rendered text of a table row.

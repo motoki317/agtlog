@@ -46,8 +46,8 @@ func TestTimelineBodyCursorActionsUseOwningEvent(t *testing.T) {
 		t.Fatalf("item return cursor = %d, want %d", got, before.cursor)
 	}
 	folded := detailStateFromScreen(t, send(m, "left").detail)
-	if key := before.focusKey(); folded.focusKey() != key || folded.cursor != folded.eventRow(1) || folded.isExpanded(key) {
-		t.Fatalf("fold cursor=%d expanded=%t, want the first row of the same event", folded.cursor, folded.isExpanded(key))
+	if key := before.focusKey(); folded.focusKey() != key || folded.cursor != folded.eventRow(1) || folded.events.expanded(key) {
+		t.Fatalf("fold cursor=%d expanded=%t, want the first row of the same event", folded.cursor, folded.events.expanded(key))
 	}
 }
 
@@ -154,7 +154,7 @@ func TestTimelineDrillStartsAtLastBodyLine(t *testing.T) {
 	m = send(m, load())
 	detail := detailStateFromScreen(t, m.detail)
 	if detail.session.ID != child.ID || detail.loadStatus != detailStatusLoaded || detail.cursor != len(detail.rendered)-1 || strings.TrimSpace(detail.rendered[detail.cursor].line.text) != "Last body" || !detail.followingTail() {
-		t.Fatalf("child=%s status=%v cursor=%d/%d expanded=%t tail=%t lines=%v, want the expanded child's final body line", detail.session.ID, detail.loadStatus, detail.cursor, len(detail.lines), detail.defaultExpanded, detail.followingTail(), timelineLineTexts(detail.lines))
+		t.Fatalf("child=%s status=%v cursor=%d/%d expanded=%t tail=%t lines=%v, want the expanded child's final body line", detail.session.ID, detail.loadStatus, detail.cursor, len(detail.lines), detail.events.open, detail.followingTail(), timelineLineTexts(detail.lines))
 	}
 }
 
@@ -188,7 +188,7 @@ func TestTimelineClickSelectsBodyLine(t *testing.T) {
 	for _, text := range []string{"first output", "third output"} {
 		m = clickText(t, m, text)
 		detail := detailStateFromScreen(t, m.detail)
-		if detail.rendered[detail.cursor].owner != detail.eventRow(1) || strings.TrimSpace(detail.rendered[detail.cursor].line.text) != text || !detail.isExpanded(detail.focusKey()) {
+		if detail.rendered[detail.cursor].owner != detail.eventRow(1) || strings.TrimSpace(detail.rendered[detail.cursor].line.text) != text || !detail.events.expanded(detail.focusKey()) {
 			t.Fatalf("click cursor line=%d, want expanded tool body %q", detail.cursor, text)
 		}
 	}
@@ -220,7 +220,7 @@ func TestTimelineHighlightsOneWrappedRow(t *testing.T) {
 	m.detail, m.width, m.height = detail, 28, 16
 	m = send(m, clickOnRow(detail, start+1))
 	detail = detailStateFromScreen(t, m.detail)
-	if detail.cursor != start+1 || !detail.isExpanded(detail.focusKey()) {
+	if detail.cursor != start+1 || !detail.events.expanded(detail.focusKey()) {
 		t.Fatal("clicking a continuation must select its text line without folding")
 	}
 }

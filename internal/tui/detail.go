@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -21,8 +20,7 @@ type detailState struct {
 	viewState
 	session          *model.Session
 	crumbs           []string
-	expanded         map[string]bool
-	defaultExpanded  bool
+	events           folds // Of the Timeline.
 	width            int
 	height           int
 	now              time.Time
@@ -65,19 +63,12 @@ func newDetailStateBase(session *model.Session, styles styles) *detailState {
 	state := &detailState{
 		viewState: viewState{tab: tabTimeline, by: model.ByModel},
 		session:   session, styles: styles, subagentTotal: subagentCount(session),
-		expanded: make(map[string]bool),
+		events: newFolds(false),
 	}
 	if project := model.TerminalLine(session.Project, 96); project != "" {
 		state.crumbs = []string{project}
 	}
 	return state
-}
-
-func (d *detailState) isExpanded(key string) bool {
-	if expanded, ok := d.expanded[key]; ok {
-		return expanded
-	}
-	return d.defaultExpanded
 }
 
 func (d detailState) copy() *detailState   { return &d }
@@ -160,15 +151,13 @@ func (d *detailState) openTab(tab int) {
 	d.build(d.saved[tab])
 }
 
-func (d *detailState) setFocusedExpanded(expanded bool) {
-	d.expanded = maps.Clone(d.expanded)
-	d.expanded[d.focusKey()] = expanded
+func (d *detailState) toggleFold() {
+	d.events.toggle(d.focusKey())
 	d.rebuildFold()
 }
 
 func (d *detailState) toggleExpandAll() {
-	d.expanded = make(map[string]bool)
-	d.defaultExpanded = !d.defaultExpanded
+	d.events = newFolds(!d.events.open)
 	d.rebuildFold()
 }
 
@@ -250,10 +239,10 @@ func (d *detailState) frame() frame {
 	case d.tab == tabTimeline:
 		first, last = "↑ first", "↓ latest"
 		f.rows = []controlRow{pinned(
-			st.checkbox("expand all", d.defaultExpanded, func(*Model) { d.toggleExpandAll() }),
+			st.checkbox("expand all", d.events.open, func(*Model) { d.toggleExpandAll() }),
 			st.checkbox("clock time", d.clockTime, (*Model).toggleClockTime),
 		)}
-		f.fold, f.setExpanded = d.foldMark, d.setFocusedExpanded
+		f.fold, f.toggleFold = d.foldMark, d.toggleFold
 	case d.tab == tabSubagents && len(d.columns) > 0:
 		f.rows = []controlRow{st.headers(d.columns, &d.viewState)}
 	case d.tab == tabCost:
@@ -264,11 +253,11 @@ func (d *detailState) frame() frame {
 }
 
 func (d *detailState) foldMark(index int) foldMark {
-	row := d.rendered[index]
-	owner := d.rendered[row.owner].line
-	mark := foldMark{expandable: owner.expandable, expanded: d.isExpanded(owner.key), cell: -1}
-	if index == row.owner {
-		mark.cell = d.gutterWidth()
+	owner := d.rendered[index].owner
+	mark := d.rendered[owner].line.fold
+	mark.cell += d.gutterWidth()
+	if index != owner {
+		mark.cell = -1
 	}
 	return mark
 }
