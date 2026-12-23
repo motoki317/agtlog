@@ -217,7 +217,7 @@ func mirrorComparable(session *model.Session) *model.Session {
 	copy.DuplicatedUSD = 0
 	copy.DuplicatedUsage = model.Usage{}
 	copy.DuplicatedCount = 0
-	copy.DuplicatedByModel = nil
+	copy.DuplicatedRequests = nil
 	copy.DuplicatedOwners = nil
 	if len(session.Events) > 0 {
 		copy.Events = append([]model.Event(nil), session.Events...)

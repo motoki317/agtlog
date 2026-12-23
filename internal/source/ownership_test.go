@@ -54,7 +54,7 @@ func TestAttributeOwnershipAssignsSharedRequestToEarliestSession(t *testing.T) {
 	wantUsage := model.Usage{InputTokens: 10, OutputTokens: 2}
 	if replay.DuplicatedUSD != 0.25 || replay.DuplicatedCount != 1 ||
 		!reflect.DeepEqual(replay.DuplicatedUsage, wantUsage) ||
-		!reflect.DeepEqual(replay.DuplicatedByModel, map[string]model.Replay{"claude-fable-5": {USD: 0.25, Usage: wantUsage}}) {
+		!reflect.DeepEqual(replay.DuplicatedRequests, []bool{true}) || origin.DuplicatedRequests != nil {
 		t.Fatalf("replay attribution = %#v, want shared request duplicated", replay)
 	}
 	wantOwners := []model.DuplicateOwner{{SessionID: origin.ID, Title: origin.Title, USD: 0.25, Count: 1}}
@@ -196,7 +196,7 @@ func TestAttributeOwnershipSubtractsOnlySharedRequests(t *testing.T) {
 
 	AttributeOwnership([]*model.Session{origin, replay})
 
-	if replay.DuplicatedCount != 1 || replay.OwnedCost().USD != unique.USD ||
+	if !reflect.DeepEqual(replay.DuplicatedRequests, []bool{true, false}) || replay.OwnedCost().USD != unique.USD ||
 		replay.OwnedUsage().InputTokens != unique.Usage.InputTokens {
 		t.Fatalf("partial-overlap attribution = %#v, want only unique request owned", replay)
 	}
@@ -232,16 +232,14 @@ func TestAttributeOwnershipAggregatesMultipleOwnersAndModels(t *testing.T) {
 	AttributeOwnership([]*model.Session{replay, secondOwner, firstOwner})
 
 	wantUsage := first.Usage.Add(second.Usage).Add(third.Usage)
-	wantByModel := map[string]model.Replay{"model-a": {USD: 1, Usage: first.Usage.Add(third.Usage)}, "model-b": {USD: 0.50, Usage: model.Usage{}.Add(second.Usage)}}
 	wantOwners := []model.DuplicateOwner{
 		{SessionID: firstOwner.ID, Title: firstOwner.Title, USD: 0.75, Count: 2},
 		{SessionID: secondOwner.ID, Title: secondOwner.Title, USD: 0.75, Count: 1},
 	}
 	if replay.DuplicatedUSD != 1.50 || replay.DuplicatedCount != 3 ||
 		!reflect.DeepEqual(replay.DuplicatedUsage, wantUsage) ||
-		!reflect.DeepEqual(replay.DuplicatedByModel, wantByModel) ||
 		!reflect.DeepEqual(replay.DuplicatedOwners, wantOwners) {
-		t.Fatalf("aggregate attribution = %#v, want usage %#v, models %#v, owners %#v", replay, wantUsage, wantByModel, wantOwners)
+		t.Fatalf("aggregate attribution = %#v, want usage %#v, owners %#v", replay, wantUsage, wantOwners)
 	}
 }
 
@@ -308,7 +306,7 @@ func TestAttributeOwnershipIsIdempotent(t *testing.T) {
 	if replay.DuplicatedUSD != first.DuplicatedUSD ||
 		!reflect.DeepEqual(replay.DuplicatedUsage, first.DuplicatedUsage) ||
 		replay.DuplicatedCount != first.DuplicatedCount ||
-		!reflect.DeepEqual(replay.DuplicatedByModel, first.DuplicatedByModel) ||
+		!reflect.DeepEqual(replay.DuplicatedRequests, first.DuplicatedRequests) ||
 		!reflect.DeepEqual(replay.DuplicatedOwners, first.DuplicatedOwners) {
 		t.Fatalf("second attribution = %#v, want first attribution %#v", replay, &first)
 	}
@@ -342,6 +340,23 @@ func TestAttributeOwnershipReattributesWhenEarlierSessionAppears(t *testing.T) {
 		currentOwner.DuplicatedOwners[0].SessionID != earlier.ID ||
 		replay.DuplicatedOwners[0].SessionID != earlier.ID {
 		t.Fatalf("reattribution = earlier %#v, current %#v, replay %#v", earlier, currentOwner, replay)
+	}
+}
+
+func TestAttributeOwnershipLeavesEarlierSessionCopiesIntact(t *testing.T) {
+	started := time.Date(2026, time.July, 24, 10, 0, 0, 0, time.UTC)
+	first := model.RequestUsage{MessageID: "message-first", USD: 0.25}
+	second := model.RequestUsage{MessageID: "message-second", USD: 0.50}
+	origin := &model.Session{ID: "session-origin", Agent: model.AgentClaude, StartedAt: started, Requests: []model.RequestUsage{first}}
+	replay := &model.Session{ID: "session-replay", Agent: model.AgentClaude, StartedAt: started.Add(time.Minute), Requests: []model.RequestUsage{first, second}}
+	AttributeOwnership([]*model.Session{origin, replay})
+	copied := *replay
+
+	origin.Requests = []model.RequestUsage{first, second}
+	AttributeOwnership([]*model.Session{origin, replay})
+
+	if !reflect.DeepEqual(copied.DuplicatedRequests, []bool{true, false}) || !reflect.DeepEqual(replay.DuplicatedRequests, []bool{true, true}) {
+		t.Fatalf("copy = %v, session = %v", copied.DuplicatedRequests, replay.DuplicatedRequests)
 	}
 }
 

@@ -2,7 +2,6 @@ package tui
 
 import (
 	"context"
-	"maps"
 	"slices"
 	"time"
 
@@ -739,27 +738,27 @@ func (m *Model) applySessionUpdate(update source.SessionUpdate) {
 }
 
 type ownershipAttribution struct {
-	usd     float64
-	usage   model.Usage
-	count   int
-	byModel map[string]model.Replay
-	owners  []model.DuplicateOwner
+	usd      float64
+	usage    model.Usage
+	count    int
+	requests []bool
+	owners   []model.DuplicateOwner
 }
 
 func snapshotOwnershipAttribution(session *model.Session) ownershipAttribution {
 	return ownershipAttribution{
-		usd:     session.DuplicatedUSD,
-		usage:   session.DuplicatedUsage,
-		count:   session.DuplicatedCount,
-		byModel: maps.Clone(session.DuplicatedByModel),
-		owners:  append([]model.DuplicateOwner(nil), session.DuplicatedOwners...),
+		usd:      session.DuplicatedUSD,
+		usage:    session.DuplicatedUsage,
+		count:    session.DuplicatedCount,
+		requests: session.DuplicatedRequests,
+		owners:   session.DuplicatedOwners,
 	}
 
 }
 
 func (a ownershipAttribution) equalSession(session *model.Session) bool {
 	return a.usd == session.DuplicatedUSD && a.usage == session.DuplicatedUsage && a.count == session.DuplicatedCount &&
-		maps.Equal(a.byModel, session.DuplicatedByModel) && slices.Equal(a.owners, session.DuplicatedOwners)
+		slices.Equal(a.requests, session.DuplicatedRequests) && slices.Equal(a.owners, session.DuplicatedOwners)
 }
 
 type openDetailSnapshot struct {
@@ -840,8 +839,8 @@ func copyOwnershipAttribution(target, source *model.Session) {
 	target.DuplicatedUSD = source.DuplicatedUSD
 	target.DuplicatedUsage = source.DuplicatedUsage
 	target.DuplicatedCount = source.DuplicatedCount
-	target.DuplicatedByModel = maps.Clone(source.DuplicatedByModel)
-	target.DuplicatedOwners = append([]model.DuplicateOwner(nil), source.DuplicatedOwners...)
+	target.DuplicatedRequests = source.DuplicatedRequests
+	target.DuplicatedOwners = source.DuplicatedOwners
 }
 
 type detailLoadedMsg struct {

@@ -179,7 +179,7 @@ func TestCostSessionJumpAndInactiveReorder(t *testing.T) {
 
 func TestCostZeroDollarReplay(t *testing.T) {
 	u := model.Usage{Model: "unpriced", InputTokens: 50, CacheReadTokens: 20, InputIncludesCacheRead: true, OutputTokens: 5}
-	session := &model.Session{Agent: model.AgentCodex, Usage: []model.Usage{u}, Cost: model.Cost{MissingPricingModels: []string{u.Model}}, DuplicatedCount: 1, DuplicatedUsage: u, DuplicatedByModel: map[string]model.Replay{u.Model: {Usage: u}}}
+	session := &model.Session{Agent: model.AgentCodex, Usage: []model.Usage{u}, Cost: model.Cost{MissingPricingModels: []string{u.Model}}, DuplicatedCount: 1, DuplicatedUsage: u, Requests: []model.RequestUsage{{Usage: u}}, DuplicatedRequests: []bool{true}}
 	d := newDetailState(session, 80, 18, newStyles())
 	d.changeView(tabModelCosts)
 	view := ansi.Strip(d.render(nil))

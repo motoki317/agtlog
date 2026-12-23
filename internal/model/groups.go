@@ -115,8 +115,12 @@ func modelGroups(roots []*Session, rates bool) []CostGroup {
 			for _, name := range s.Cost.MissingPricingModels {
 				group(name).Cost.Add(Cost{Estimated: s.Agent == AgentCodex && s.Cost.Estimated, MissingPricingModels: []string{name}})
 			}
-			for name, r := range s.DuplicatedByModel {
-				g := group(name)
+			for index, duplicated := range s.DuplicatedRequests {
+				if !duplicated {
+					continue
+				}
+				r := s.Requests[index]
+				g := group(r.Usage.Model)
 				if g.Replayed == nil {
 					g.Replayed = &Replay{}
 				}

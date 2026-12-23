@@ -317,11 +317,14 @@ type Session struct {
 	DuplicatedUSD       float64                  `json:"-"`
 	DuplicatedUsage     Usage                    `json:"-"`
 	DuplicatedCount     int                      `json:"-"`
-	DuplicatedByModel   map[string]Replay        `json:"-"`
-	DuplicatedOwners    []DuplicateOwner         `json:"-"`
-	Events              []Event
-	Group               bool
-	Subagents           []*Session
+	// DuplicatedRequests marks the entries of Requests that another session owns.
+	// It is nil if there are none. It is not a field of RequestUsage, because
+	// copies of a session share the array behind Requests with other goroutines.
+	DuplicatedRequests []bool           `json:"-"`
+	DuplicatedOwners   []DuplicateOwner `json:"-"`
+	Events             []Event
+	Group              bool
+	Subagents          []*Session
 }
 
 // SetSourcePath keeps the display path compatible with summaries already on disk.

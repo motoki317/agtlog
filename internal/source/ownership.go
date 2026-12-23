@@ -40,7 +40,7 @@ func attributeOwnershipContext(ctx context.Context, sessions []*model.Session) e
 		session.DuplicatedUSD = 0
 		session.DuplicatedUsage = model.Usage{}
 		session.DuplicatedCount = 0
-		session.DuplicatedByModel = nil
+		session.DuplicatedRequests = nil
 		session.DuplicatedOwners = nil
 		for _, request := range session.Requests {
 			if err := ctx.Err(); err != nil {
@@ -64,7 +64,7 @@ func attributeOwnershipContext(ctx context.Context, sessions []*model.Session) e
 			continue
 		}
 		ownerIndexes := make(map[*model.Session]int)
-		for _, request := range session.Requests {
+		for index, request := range session.Requests {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -79,24 +79,21 @@ func attributeOwnershipContext(ctx context.Context, sessions []*model.Session) e
 			session.DuplicatedUSD += request.USD
 			session.DuplicatedUsage = session.DuplicatedUsage.Add(request.Usage)
 			session.DuplicatedCount++
-			if session.DuplicatedByModel == nil {
-				session.DuplicatedByModel = make(map[string]model.Replay)
+			if session.DuplicatedRequests == nil {
+				session.DuplicatedRequests = make([]bool, len(session.Requests))
 			}
-			r := session.DuplicatedByModel[request.Usage.Model]
-			r.USD += request.USD
-			r.Usage = r.Usage.Add(request.Usage)
-			session.DuplicatedByModel[request.Usage.Model] = r
-			index, exists := ownerIndexes[owner]
+			session.DuplicatedRequests[index] = true
+			ownerIndex, exists := ownerIndexes[owner]
 			if !exists {
-				index = len(session.DuplicatedOwners)
-				ownerIndexes[owner] = index
+				ownerIndex = len(session.DuplicatedOwners)
+				ownerIndexes[owner] = ownerIndex
 				session.DuplicatedOwners = append(session.DuplicatedOwners, model.DuplicateOwner{
 					SessionID: owner.ID,
 					Title:     owner.Title,
 				})
 			}
-			session.DuplicatedOwners[index].USD += request.USD
-			session.DuplicatedOwners[index].Count++
+			session.DuplicatedOwners[ownerIndex].USD += request.USD
+			session.DuplicatedOwners[ownerIndex].Count++
 		}
 	}
 	return nil

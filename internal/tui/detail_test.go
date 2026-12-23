@@ -454,7 +454,8 @@ func TestCostTabDisclosesOwnedGrossAndReplayOwners(t *testing.T) {
 		DuplicatedUSD:       0.04,
 		DuplicatedUsage:     model.Usage{InputTokens: 40},
 		DuplicatedCount:     2,
-		DuplicatedByModel:   map[string]model.Replay{"model-a": {USD: 0.04, Usage: model.Usage{InputTokens: 40}}},
+		Requests:            []model.RequestUsage{{Usage: model.Usage{Model: "model-a", InputTokens: 40}, USD: 0.04}},
+		DuplicatedRequests:  []bool{true},
 		DuplicatedOwners: []model.DuplicateOwner{
 			{SessionID: "session-origin", Title: "Original route", USD: 0.03, Count: 1},
 			{SessionID: "session-parent", Title: "Parent branch", USD: 0.01, Count: 1},
@@ -493,7 +494,8 @@ func TestCostModelRowUsesAuthoritativeLoggedCost(t *testing.T) {
 		Cost:                model.Cost{USD: 0.10},
 		DuplicatedUSD:       0.04,
 		DuplicatedCount:     1,
-		DuplicatedByModel:   map[string]model.Replay{"model-a": {USD: 0.04, Usage: model.Usage{InputTokens: 40}}},
+		Requests:            []model.RequestUsage{{Usage: model.Usage{Model: "model-a", InputTokens: 40}, USD: 0.04}},
+		DuplicatedRequests:  []bool{true},
 	}
 
 	text := strings.Join(timelineLineTexts(costSessionLines(session, tabModelCosts)), "\n")

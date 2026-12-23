@@ -21,8 +21,9 @@ func TestCostDimensionsReconcileToOwnedTotals(t *testing.T) {
 		Cost:            Cost{USD: 2, MissingPricingModels: []string{"unknown"}},
 		ModelCosts:      map[string]float64{"shared": 2, "unknown": 0},
 		DuplicatedUsage: replay, DuplicatedCount: 1, DuplicatedUSD: 1,
-		DuplicatedByModel: map[string]Replay{"shared": {USD: 1, Usage: replay}},
-		Subagents:         []*Session{workflow}}
+		Requests:           []RequestUsage{{Usage: Usage{Model: "shared", InputTokens: 10, CacheReadTokens: 2, OutputTokens: 1}, USD: 1}},
+		DuplicatedRequests: []bool{true},
+		Subagents:          []*Session{workflow}}
 	other := &Session{Agent: AgentCodex, Title: "Map",
 		Usage:      []Usage{{Model: "shared", InputTokens: 100, CacheReadTokens: 80, InputIncludesCacheRead: true}},
 		Cost:       Cost{USD: 4, Estimated: true, EstimatedRates: []EstimatedRate{{Model: "shared", PricingModel: "published"}}},
