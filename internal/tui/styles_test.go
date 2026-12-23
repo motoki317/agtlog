@@ -174,7 +174,7 @@ func TestSortedHeaderKeepsItsArrow(t *testing.T) {
 		{listColumn{kind: columnAgent, title: "AGENT", width: 1}, "↑"},
 		{listColumn{kind: columnTitle, title: "TITLE", width: 12}, "TITLE↑      "},
 	} {
-		if got := tc.column.sortTitle(sortState{kind: tc.column.kind, active: true}); got != tc.want {
+		if got := tc.column.sortTitle(sortState{kind: tc.column.kind}); got != tc.want {
 			t.Errorf("sorted header = %q, want %q", got, tc.want)
 		}
 	}

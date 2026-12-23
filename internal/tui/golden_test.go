@@ -31,25 +31,25 @@ func requireGolden(t *testing.T, m Model) {
 func TestGoldenTop(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	subagent := ledgerSession(&model.Session{
-		ID: "builder", Messages: 3, ToolCalls: 4, Agent: model.AgentClaude, Models: []string{"claude-opus-4-8"},
+		ID: "builder", Agent: model.AgentClaude, Models: []string{"claude-opus-4-8"},
 	}, nil, model.Usage{CostUSD: new(1.02)})
 	sessions := []*model.Session{
 		ledgerSession(&model.Session{
 			ID: "launch", Agent: model.AgentClaude, Path: "/workspace/starship/launch.jsonl", Project: "starship", Title: "Plan the lunar launch",
-			Models: []string{"claude-opus-4-8"}, UpdatedAt: goldenNow.Add(-10 * time.Minute), Messages: 12, ToolCalls: 8,
+			Models: []string{"claude-opus-4-8"}, StartedAt: goldenNow.Add(-50 * time.Hour), UpdatedAt: goldenNow.Add(-10 * time.Minute),
 			Subagents: []*model.Session{subagent},
 		}, nil, model.Usage{CostUSD: new(4.21)}),
 		ledgerSession(&model.Session{
 			ID: "harbor", Agent: model.AgentCodex, Path: "/workspace/harbor/route.jsonl", Project: "harbor", Title: "Chart autonomous route",
-			Models: []string{"gpt-5.6-sol"}, UpdatedAt: goldenNow.Add(-2 * time.Hour), Messages: 8, ToolCalls: 2,
+			Models: []string{"gpt-5.6-sol"}, StartedAt: goldenNow.Add(-3 * time.Hour), UpdatedAt: goldenNow.Add(-2 * time.Hour),
 		}, cost.Table{"gpt-5.6-sol": {Input: 0.76}}, model.Usage{Model: "gpt-5.6-sol", InputTokens: 1}),
 		ledgerSession(&model.Session{
 			ID: "navigation", Agent: model.AgentAgy, Project: "starship", Title: "Inspect the navigation relay",
-			Models: []string{"gemini-4-hydrogen-tiered-high"}, UpdatedAt: goldenNow.Add(-30 * time.Minute), Messages: 2, ToolCalls: 1,
+			Models: []string{"gemini-4-hydrogen-tiered-high"}, StartedAt: goldenNow.Add(-40 * time.Minute), UpdatedAt: goldenNow.Add(-30 * time.Minute),
 		}, cost.Table{"gemini-4-hydrogen": {Input: 0.02}}, model.Usage{Model: "gemini-4-hydrogen-tiered-high", InputTokens: 1}),
 		ledgerSession(&model.Session{
 			ID: "relay", Agent: model.AgentFreeHand, Project: "harbor", Title: "Test the relay",
-			Models: []string{"gpt-6.1-sol"}, UpdatedAt: goldenNow.Add(-time.Hour), Messages: 2, ToolCalls: 1,
+			Models: []string{"gpt-6.1-sol"}, UpdatedAt: goldenNow.Add(-time.Hour),
 		}, nil, model.Usage{CostUSD: new(0.02)}),
 	}
 	route, survey := goldenCostSession(t), goldenCodexSession()
@@ -150,10 +150,12 @@ func goldenCostSession(t *testing.T) *model.Session {
 		t.Fatal(err)
 	}
 	mapper := ledgerSession(&model.Session{
-		ID: "mapper", Messages: 1, ToolCalls: 2, Agent: model.AgentCodex, Title: "Map the cavern", Models: []string{"gpt-5.6-sol"},
+		ID: "mapper", Agent: model.AgentCodex, Title: "Map the cavern", Models: []string{"gpt-5.6-sol"},
+		StartedAt: goldenNow.Add(-12 * time.Minute), UpdatedAt: goldenNow.Add(-9 * time.Minute),
 	}, cost.Table{"gpt-5.6-sol": {Input: 0.00001, Output: 0.00002}}, model.Usage{Model: "gpt-5.6-sol", InputTokens: 8_000, OutputTokens: 2_000})
 	scout := ledgerSession(&model.Session{
-		ID: "scout", Messages: 3, ToolCalls: 5, Agent: model.AgentClaude, Title: "Scout the ridge", Models: []string{"claude-opus-4-8"},
+		ID: "scout", Agent: model.AgentClaude, Title: "Scout the ridge", Models: []string{"claude-opus-4-8"},
+		StartedAt: goldenNow.Add(-15 * time.Minute), UpdatedAt: goldenNow,
 		Subagents: []*model.Session{mapper},
 	}, cost.Table{"claude-opus-4-8": {Input: 0.000005, Output: 0.000024}}, model.Usage{Model: "claude-opus-4-8", InputTokens: 40_000, OutputTokens: 5_000})
 	mapper.Requests[0].Unix, scout.Requests[0].Unix = goldenNow.Unix(), goldenNow.Unix()

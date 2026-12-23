@@ -327,15 +327,7 @@ func buildSessionSnapshotWithCandidatesContext(ctx context.Context, parsedSessio
 		}
 		sessions = append(sessions, session)
 	}
-	sort.Slice(sessions, func(i, j int) bool {
-		if !sessions[i].UpdatedAt.Equal(sessions[j].UpdatedAt) {
-			return sessions[i].UpdatedAt.After(sessions[j].UpdatedAt)
-		}
-		if sessions[i].Agent != sessions[j].Agent {
-			return sessions[i].Agent < sessions[j].Agent
-		}
-		return sessions[i].ID < sessions[j].ID
-	})
+	slices.SortFunc(sessions, model.NewestFirst)
 	if err := attributeOwnershipContext(ctx, sessions); err != nil {
 		return nil, mirrorCandidates{}, err
 	}

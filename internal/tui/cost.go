@@ -108,8 +108,8 @@ func (t costTable) columns(width int, top bool) []listColumn {
 		listColumn{kind: columnInput, title: "INPUT", width: 5, right: true},
 		listColumn{kind: columnOutput, title: "OUTPUT", width: 6, right: true})
 	return fitColumns(width, columns, []columnLimit{
-		{columnSessions, 0}, {columnGroup, 27 + 2*len(names)}, {columnRead, 0}, {columnWrite, 0}, {columnInput, 0},
-		{columnOutput, 0}, {columnBar, 0}, {columnGroup, 12}, {columnShare, 0}, {columnGroup, 1},
+		{columnSessions, dropped}, {columnGroup, 27 + 2*len(names)}, {columnRead, dropped}, {columnWrite, dropped}, {columnInput, dropped},
+		{columnOutput, dropped}, {columnBar, dropped}, {columnGroup, 12}, {columnShare, dropped}, {columnGroup, 1},
 	}, []columnLimit{
 		{columnGroup, min(label, 40)}, {columnBar, 12}, {columnGroup, min(label, 60)}, {columnBar, 24}, {columnGroup, label},
 	})

@@ -73,7 +73,7 @@ func NewModelWithContextAndTheme(ctx context.Context, sessions []*model.Session,
 
 func newModelWithClockAndTheme(sessions []*model.Session, registry *source.Registry, now func() time.Time, theme Theme) Model {
 	m := Model{
-		viewState: viewState{tab: topSessions, by: model.ByAgent, groups: newFolds(true)},
+		viewState: viewState{tab: topSessions, by: model.ByAgent, groups: newFolds(true), sort: defaultSort},
 		registry:  registry, sessions: append([]*model.Session(nil), sessions...),
 		width: 80, height: 24, styles: newStyles(theme), now: now, ctx: context.Background(),
 	}
@@ -909,11 +909,7 @@ func (m *Model) rebuild() {
 }
 
 func (m *Model) rebuildList() {
-	state := m.sort
-	if !state.active {
-		state = sortState{kind: columnAge, desc: true, active: true}
-	}
-	sortSessions(m.sessions, state)
+	sortSessions(m.sessions, m.sort)
 	m.refilter()
 }
 
@@ -985,10 +981,7 @@ func (m *Model) syncList(place anchor) {
 			break
 		}
 	}
-	if place.row == place.screenRow {
-		place.screenRow = cursor
-	}
-	m.restore(cursor, place.screenRow, m.count, m.page)
+	m.restore(cursor, place.listRow(cursor), m.count, m.page)
 }
 
 func (m *Model) applyFilter() {

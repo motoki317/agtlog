@@ -5,30 +5,32 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/motoki317/agtlog/internal/model"
 )
 
 type sortState struct {
-	kind   listColumnKind
-	desc   bool
-	active bool
+	kind listColumnKind
+	desc bool
 }
 
+var defaultSort = sortState{kind: columnStarted, desc: true}
+
 func (s sortState) press(kind listColumnKind) sortState {
-	if !s.active || s.kind != kind {
-		return sortState{kind: kind, desc: preferDescending(kind), active: true}
+	if s.kind != kind {
+		return sortState{kind: kind, desc: preferDescending(kind)}
 	}
 	if s.desc == preferDescending(kind) {
 		s.desc = !s.desc
 		return s
 	}
-	return sortState{}
+	return defaultSort
 }
 
 func preferDescending(kind listColumnKind) bool {
 	switch kind {
-	case columnSteps, columnSubagents, columnCost:
+	case columnStarted, columnUpdated, columnSubagents, columnCost:
 		return true
 	default:
 		return false
@@ -36,26 +38,31 @@ func preferDescending(kind listColumnKind) bool {
 }
 
 func compareSessionColumnValue(kind listColumnKind, left, right *model.Session) int {
-	result := 0
 	switch kind {
 	case columnAgent:
-		result = cmp.Compare(left.Agent, right.Agent)
+		return cmp.Compare(left.Agent, right.Agent)
 	case columnProject:
-		result = strings.Compare(left.Project, right.Project)
+		return strings.Compare(left.Project, right.Project)
 	case columnTitle:
-		result = strings.Compare(strings.ToLower(firstLine(left.Title)), strings.ToLower(firstLine(right.Title)))
+		return strings.Compare(strings.ToLower(firstLine(left.Title)), strings.ToLower(firstLine(right.Title)))
 	case columnModel:
-		result = strings.Compare(shortModelsWithCost(left, left.OwnedCost()), shortModelsWithCost(right, right.OwnedCost()))
-	case columnAge:
-		result = left.UpdatedAt.Compare(right.UpdatedAt)
-	case columnSteps:
-		result = cmp.Compare(left.TotalSteps(), right.TotalSteps())
+		return strings.Compare(shortModelsWithCost(left, left.OwnedCost()), shortModelsWithCost(right, right.OwnedCost()))
 	case columnSubagents:
-		result = cmp.Compare(subagentCount(left), subagentCount(right))
+		return cmp.Compare(subagentCount(left), subagentCount(right))
 	case columnCost:
-		result = cmp.Compare(normalizedUSD(left.OwnedCost().USD), normalizedUSD(right.OwnedCost().USD))
+		return cmp.Compare(normalizedUSD(left.OwnedCost().USD), normalizedUSD(right.OwnedCost().USD))
 	}
-	return result
+	return columnTime(kind, left).Compare(columnTime(kind, right))
+}
+
+func columnTime(kind listColumnKind, session *model.Session) time.Time {
+	switch kind {
+	case columnStarted:
+		return session.StartedAt
+	case columnUpdated:
+		return session.UpdatedAt
+	}
+	return time.Time{}
 }
 
 func normalizedUSD(usd float64) float64 {
@@ -73,12 +80,9 @@ func sortArrow(state sortState) string {
 }
 
 func sortSessions(sessions []*model.Session, state sortState) {
-	if !state.active {
-		return
-	}
-	slices.SortStableFunc(sessions, func(left, right *model.Session) int {
-		if state.kind == columnAge && left.UpdatedAt.IsZero() != right.UpdatedAt.IsZero() {
-			if left.UpdatedAt.IsZero() {
+	slices.SortFunc(sessions, func(left, right *model.Session) int {
+		if unknown := columnTime(state.kind, left).IsZero(); unknown != columnTime(state.kind, right).IsZero() {
+			if unknown {
 				return 1
 			}
 			return -1
@@ -90,6 +94,6 @@ func sortSessions(sessions []*model.Session, state sortState) {
 		if result != 0 {
 			return result
 		}
-		return strings.Compare(left.Identity(), right.Identity())
+		return model.NewestFirst(left, right)
 	})
 }

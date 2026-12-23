@@ -13,11 +13,11 @@ func (d *detailState) subagentLines() []detailLine {
 	if len(subagents) == 0 {
 		return []detailLine{{text: "No subagents", role: detailSecondary}}
 	}
-	d.columns = subagentColumns(width)
+	d.columns = listColumns(width, true)
 	lines := make([]detailLine, 0, len(subagents))
 	for _, item := range subagents {
 		session, cost := item.s, item.s.TotalCost()
-		p := sessionPresentation{subagent: &item, cost: cost, model: selectedModelLabel(session, cost), steps: session.TotalSteps()}
+		p := sessionPresentation{subagent: &item, cost: cost, model: selectedModelLabel(session, cost)}
 		row := d.styles.tableLine(d.columns, width, func(c listColumn) (string, lipgloss.Style) {
 			return sessionCell(session, p, d.now, c), d.styles.cell(c.kind, session.Agent, cost)
 		})
@@ -36,22 +36,6 @@ type flattenedSubagent struct {
 	parent *subagentTreePosition
 	last   bool
 	s      *model.Session
-}
-
-func subagentColumns(width int) []listColumn {
-	return fitColumns(width, columnSpecs(subagentColumnOrder), []columnLimit{
-		{columnAge, 0}, {columnSteps, 0}, {columnTitle, 4}, {columnModel, 9}, {columnModel, 0},
-		{columnTitle, 1}, {columnAgent, 1}, {columnCost, 1}, {columnCost, 0}, {columnTitle, 0},
-	}, []columnLimit{{columnTitle, width}})
-}
-
-var subagentColumnOrder = []listColumnKind{
-	columnAgent,
-	columnTitle,
-	columnModel,
-	columnSteps,
-	columnCost,
-	columnAge,
 }
 
 func subagentTitleCell(item flattenedSubagent, width int) string {
@@ -89,9 +73,6 @@ func subagentTitleCell(item flattenedSubagent, width int) string {
 }
 
 func flattenSubagents(session *model.Session, state sortState) []flattenedSubagent {
-	if !state.active {
-		state = sortState{kind: columnAge, desc: true, active: true}
-	}
 	var flattened []flattenedSubagent
 	var appendChildren func(*model.Session, int, *subagentTreePosition)
 	appendChildren = func(parent *model.Session, depth int, parentPosition *subagentTreePosition) {

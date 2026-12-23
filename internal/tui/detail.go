@@ -61,7 +61,7 @@ const (
 
 func newDetailStateBase(session *model.Session, styles styles) *detailState {
 	state := &detailState{
-		viewState: viewState{tab: tabTimeline, by: model.ByModel, groups: newFolds(true)},
+		viewState: viewState{tab: tabTimeline, by: model.ByModel, groups: newFolds(true), sort: defaultSort},
 		session:   session, styles: styles, subagentTotal: subagentCount(session),
 		events: newFolds(false),
 	}
@@ -218,6 +218,9 @@ func (d *detailState) build(pos anchor) {
 	}
 	if pos.tail {
 		row = len(d.rendered) - 1
+	}
+	if d.tab == tabSubagents {
+		pos.screenRow = pos.listRow(row)
 	}
 	d.restore(row, pos.screenRow, len(d.rendered), d.frame().page())
 }

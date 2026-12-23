@@ -42,6 +42,15 @@ func (s scroll) anchor(key string) anchor {
 	return anchor{key: key, row: s.cursor, screenRow: s.cursor - s.offset}
 }
 
+// listRow is the screen row for a focus that is now at row. A list at its top
+// stays there, so that a new first row appears.
+func (a anchor) listRow(row int) int {
+	if a.row == a.screenRow {
+		return row
+	}
+	return a.screenRow
+}
+
 // jumps offers a way to each end of the list that is a page or more away.
 func (v *viewState) jumps(st styles, first, last string) controlRow {
 	jump := func(name string, rows, to int) control {

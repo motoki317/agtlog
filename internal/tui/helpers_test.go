@@ -129,12 +129,11 @@ func clickOnRow(d *detailState, index int) tea.MouseMsg {
 	return leftClick(cursorWidth+1, f.height-1-f.page()+index-d.offset)
 }
 
-// clickOn is a click on text in the first line that has it, at its last place
-// there: the title AGE stands after AGENT.
+// clickOn is a click on text in the first line that has it.
 func clickOn(t testing.TB, m Model, text string) tea.MouseMsg {
 	t.Helper()
 	for y, line := range strings.Split(view(m), "\n") {
-		if at := strings.LastIndex(line, text); at >= 0 {
+		if at := strings.Index(line, text); at >= 0 {
 			return leftClick(ansi.StringWidth(line[:at]), y)
 		}
 	}
@@ -160,7 +159,7 @@ func inputModel(n int) Model {
 	for i := range sessions {
 		name := fmt.Sprintf("flight-%03d", i)
 		agent := []model.AgentKind{model.AgentClaude, model.AgentCodex}[i%2]
-		sessions[i] = &model.Session{ID: name, Agent: agent, Title: name, Path: name, UpdatedAt: goldenNow.Add(-time.Duration(i) * time.Minute)}
+		sessions[i] = &model.Session{ID: name, Agent: agent, Title: name, Path: name, StartedAt: goldenNow.Add(-time.Duration(i) * time.Minute)}
 	}
 	for _, s := range sessions {
 		sessions[0].Events = append(sessions[0].Events, model.Event{Kind: model.EventUser, Text: s.Title + "\n" + strings.Repeat("route\n", 30)})

@@ -234,16 +234,16 @@ func TestNumericCellsFitStandardColumns(t *testing.T) {
 		name    string
 		session *model.Session
 	}{
-		{name: "representative", session: &model.Session{UpdatedAt: now.Add(-1_000 * 24 * time.Hour), Messages: 1_000_000, Usage: []model.Usage{{InputTokens: 1_021_000_000}}, Cost: model.Cost{USD: 1_000_000_000, Estimated: true}}},
-		{name: "rounding boundary", session: &model.Session{Messages: 999_999, Usage: []model.Usage{{InputTokens: 999_999_999}}, Cost: model.Cost{USD: 9_999, Estimated: true}, Subagents: subagents(16)}},
-		{name: "maximum scale", session: &model.Session{Messages: int(^uint(0) >> 1), Usage: []model.Usage{{InputTokens: int64(^uint64(0) >> 1)}}, Cost: model.Cost{USD: 9_000_000_000_000_000_000, Estimated: true, MissingPricingModels: []string{"future-model"}}, Subagents: subagents(100)}},
+		{name: "representative", session: &model.Session{UpdatedAt: now.Add(-1_000 * 24 * time.Hour), Usage: []model.Usage{{InputTokens: 1_021_000_000}}, Cost: model.Cost{USD: 1_000_000_000, Estimated: true}}},
+		{name: "rounding boundary", session: &model.Session{Usage: []model.Usage{{InputTokens: 999_999_999}}, Cost: model.Cost{USD: 9_999, Estimated: true}, Subagents: subagents(16)}},
+		{name: "maximum scale", session: &model.Session{Usage: []model.Usage{{InputTokens: int64(^uint64(0) >> 1)}}, Cost: model.Cost{USD: 9_000_000_000_000_000_000, Estimated: true, MissingPricingModels: []string{"future-model"}}, Subagents: subagents(100)}},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			test.session.ID = "lunar"
 			test.session.Agent = model.AgentCodex
-			columns := listColumns(160)
+			columns := listColumns(160, false)
 			for index := 4; index < len(columns); index++ {
 				cell := fitPlain(sessionCell(test.session, newSessionPresentation(test.session), now, columns[index]), columns[index].width, columns[index].right)
 				if width := ansi.StringWidth(cell); width > columns[index].width {
@@ -260,45 +260,32 @@ func TestFormatCostPreservesPositiveInfinity(t *testing.T) {
 	}
 }
 
-func TestListColumnsFillWidthAndDropLowValueFieldsInOrder(t *testing.T) {
-	wide := listColumns(158)
-	if got := listColumnsWidth(wide); got != 158 {
-		t.Fatalf("wide columns use %d cells, want 158", got)
-	}
-	if wide[1].kind != columnProject || wide[1].width != listProjectCap || wide[2].kind != columnTitle || wide[2].width <= listTitlePreferred {
-		t.Fatalf("wide flex columns = %#v, want capped project and slack-absorbing title", wide)
-	}
-	boundaries := []struct {
-		width int
-		want  []listColumnKind
+func TestListColumnsByWidth(t *testing.T) {
+	for _, test := range []struct {
+		nested bool
+		width  int
+		want   string
 	}{
-		{width: 76, want: []listColumnKind{columnAgent, columnProject, columnTitle, columnModel, columnAge, columnSteps, columnSubagents, columnCost}},
-		{width: 75, want: []listColumnKind{columnAgent, columnProject, columnTitle, columnAge, columnSteps, columnSubagents, columnCost}},
-		{width: 61, want: []listColumnKind{columnAgent, columnProject, columnTitle, columnAge, columnSubagents, columnCost}},
-		{width: 55, want: []listColumnKind{columnAgent, columnProject, columnTitle, columnAge, columnCost}},
-		{width: 48, want: []listColumnKind{columnAgent, columnTitle, columnAge, columnCost}},
-		{width: 39, want: []listColumnKind{columnAgent, columnTitle, columnCost}},
-	}
-	for _, boundary := range boundaries {
-		columns := listColumns(boundary.width)
-		if got := listColumnsWidth(columns); got != boundary.width || len(columns) != len(boundary.want) {
-			t.Fatalf("columns at width %d = %#v (width %d), want %v", boundary.width, columns, got, boundary.want)
+		{false, 196, "AGENT PROJECT TITLE MODEL STARTED UPDATED SUBS COST"},
+		{false, 86, "AGENT PROJECT TITLE MODEL STARTED UPDATED SUBS COST"},
+		{false, 85, "AGENT PROJECT TITLE STARTED UPDATED SUBS COST"},
+		{false, 76, "AGENT PROJECT TITLE STARTED UPDATED SUBS COST"}, // A terminal of 80.
+		{false, 71, "AGENT PROJECT TITLE STARTED SUBS COST"},
+		{false, 62, "AGENT PROJECT TITLE STARTED COST"},
+		{false, 57, "AGENT TITLE STARTED COST"},
+		{false, 48, "AGENT TITLE COST"},
+		{true, 76, "AGENT TITLE MODEL STARTED UPDATED COST"},
+		{true, 71, "AGENT TITLE MODEL STARTED COST"},
+		{true, 62, "AGENT TITLE STARTED COST"},
+		{true, 48, "AGENT TITLE COST"},
+	} {
+		columns := listColumns(test.width, test.nested)
+		var titles []string
+		for _, column := range columns {
+			titles = append(titles, column.title)
 		}
-		for index := range boundary.want {
-			if columns[index].kind != boundary.want[index] {
-				t.Fatalf("column %d at width %d = %v, want %v", index, boundary.width, columns[index].kind, boundary.want[index])
-			}
-		}
-	}
-
-	narrow := listColumns(48)
-	want := []listColumnKind{columnAgent, columnTitle, columnAge, columnCost}
-	if got := listColumnsWidth(narrow); got != 48 || len(narrow) != len(want) {
-		t.Fatalf("narrow columns = %#v (width %d), want %v at width 48", narrow, got, want)
-	}
-	for index := range want {
-		if narrow[index].kind != want[index] {
-			t.Fatalf("narrow column %d = %v, want %v", index, narrow[index].kind, want[index])
+		if got := strings.Join(titles, " "); got != test.want || listColumnsWidth(columns) != test.width {
+			t.Errorf("nested %t, width %d: %q in %d cells, want %q", test.nested, test.width, got, listColumnsWidth(columns), test.want)
 		}
 	}
 }
@@ -371,9 +358,9 @@ func TestFilterWithoutResultsKeepsTheFocusedSession(t *testing.T) {
 
 func TestSortAndFilterGoToTheTopOfTheNewOrder(t *testing.T) {
 	m := send(NewModel([]*model.Session{
-		{ID: "z", Agent: model.AgentClaude, Path: "z", Title: "Zulu", UpdatedAt: goldenNow},
-		{ID: "m", Agent: model.AgentClaude, Path: "m", Title: "Mike", UpdatedAt: goldenNow.Add(-time.Hour)},
-		{ID: "a", Agent: model.AgentCodex, Path: "a", Title: "Alpha", UpdatedAt: goldenNow.Add(-2 * time.Hour)},
+		{ID: "z", Agent: model.AgentClaude, Path: "z", Title: "Zulu", StartedAt: goldenNow},
+		{ID: "m", Agent: model.AgentClaude, Path: "m", Title: "Mike", StartedAt: goldenNow.Add(-time.Hour)},
+		{ID: "a", Agent: model.AgentCodex, Path: "a", Title: "Alpha", StartedAt: goldenNow.Add(-2 * time.Hour)},
 	}, nil), row(1))
 	for _, test := range []struct {
 		inputs []tea.Msg
@@ -393,8 +380,8 @@ func TestSortAndFilterGoToTheTopOfTheNewOrder(t *testing.T) {
 }
 
 func TestListSortingDoesNotMutateCallerOwnedSlice(t *testing.T) {
-	first := &model.Session{ID: "zulu", Title: "Zulu", UpdatedAt: time.Date(2026, time.July, 22, 11, 0, 0, 0, time.UTC)}
-	second := &model.Session{ID: "alpha", Title: "Alpha", UpdatedAt: first.UpdatedAt.Add(time.Hour)}
+	first := &model.Session{ID: "zulu", Title: "Zulu", StartedAt: time.Date(2026, time.July, 22, 11, 0, 0, 0, time.UTC)}
+	second := &model.Session{ID: "alpha", Title: "Alpha", StartedAt: first.StartedAt.Add(time.Hour)}
 	sessions := []*model.Session{first, second}
 	m := NewModel(sessions, nil)
 
@@ -408,10 +395,13 @@ func TestListSortingDoesNotMutateCallerOwnedSlice(t *testing.T) {
 }
 
 func TestHeaderShowsTheSortCycle(t *testing.T) {
-	m := NewModel([]*model.Session{{ID: "route", Agent: model.AgentClaude}}, nil)
-	for _, want := range []string{"AGENT↑", "AGENT↓", "AGENT "} {
-		if m = clickText(t, m, "AGENT"); !strings.Contains(view(m), want) {
-			t.Fatalf("missing %q:\n%s", want, view(m))
+	m := NewModel([]*model.Session{{ID: "route", Agent: model.AgentClaude, Subagents: []*model.Session{{ID: "scout"}}}}, nil)
+	for _, m := range []Model{m, openSubagents(m)} {
+		for _, want := range []string{"STARTED↓", "AGENT↑", "AGENT↓", "STARTED↓"} {
+			if arrows := strings.Count(view(m), "↑") + strings.Count(view(m), "↓"); arrows != 1 || !strings.Contains(view(m), want) {
+				t.Fatalf("%d arrows, want only %q:\n%s", arrows, want, view(m))
+			}
+			m = clickText(t, m, "AGENT")
 		}
 	}
 }
@@ -419,9 +409,9 @@ func TestHeaderShowsTheSortCycle(t *testing.T) {
 func TestSelectionIdentitySurvivesFilterAndResize(t *testing.T) {
 	now := time.Date(2026, 1, 2, 6, 0, 0, 0, time.UTC)
 	sessions := []*model.Session{
-		{ID: "recent", Agent: model.AgentClaude, Path: "/workspace/recent.jsonl", Title: "Recent lunar survey", UpdatedAt: now, Usage: []model.Usage{{InputTokens: 10}}},
-		{ID: "target", Agent: model.AgentCodex, Path: "/workspace/target.jsonl", Title: "Target lunar survey", UpdatedAt: now.Add(-time.Hour), Usage: []model.Usage{{InputTokens: 500}}},
-		{ID: "large", Agent: model.AgentClaude, Path: "/workspace/large.jsonl", Title: "Large ocean survey", UpdatedAt: now.Add(-2 * time.Hour), Usage: []model.Usage{{InputTokens: 900}}},
+		{ID: "recent", Agent: model.AgentClaude, Path: "/workspace/recent.jsonl", Title: "Recent lunar survey", StartedAt: now, Usage: []model.Usage{{InputTokens: 10}}},
+		{ID: "target", Agent: model.AgentCodex, Path: "/workspace/target.jsonl", Title: "Target lunar survey", StartedAt: now.Add(-time.Hour), Usage: []model.Usage{{InputTokens: 500}}},
+		{ID: "large", Agent: model.AgentClaude, Path: "/workspace/large.jsonl", Title: "Large ocean survey", StartedAt: now.Add(-2 * time.Hour), Usage: []model.Usage{{InputTokens: 900}}},
 	}
 	m := newModelWithClock(sessions, nil, func() time.Time { return now })
 	m = send(m, "down")
@@ -457,7 +447,7 @@ func TestShortModelsHandlesModelessWorkflowGroup(t *testing.T) {
 
 func TestMissingPricingIsFlaggedInRowAndOverview(t *testing.T) {
 	session := ledgerSession(&model.Session{ID: "lunar", Agent: model.AgentClaude, Project: "starship", Models: []string{"unknown-model"}}, nil, model.Usage{Model: "unknown-model"})
-	m := NewModel([]*model.Session{session}, nil)
+	m := send(NewModel([]*model.Session{session}, nil), tea.WindowSizeMsg{Width: 120, Height: 24})
 	if shown := view(m); !strings.Contains(shown, "unknown-mod…!") || !strings.Contains(shown, "$0.00!") {
 		t.Fatal(shown)
 	}
@@ -475,7 +465,7 @@ func scrolledSurveyList(t *testing.T) (Model, []*model.Session) {
 			Agent:     model.AgentClaude,
 			Path:      fmt.Sprintf("/workspace/survey-%02d.jsonl", index),
 			Title:     fmt.Sprintf("Survey %02d", index),
-			UpdatedAt: time.Unix(int64(100-index), 0),
+			StartedAt: time.Unix(int64(100-index), 0),
 		}
 	}
 	m := NewModel(sessions, nil)
@@ -503,7 +493,7 @@ func TestListBackgroundRefreshKeepsScrollOffset(t *testing.T) {
 				moved.UpdatedAt = time.Unix(200, 0)
 				return source.SessionUpdate{Sessions: []*model.Session{&moved}}
 			},
-			wantOffset: 7,
+			wantOffset: 6,
 		},
 		{
 			name: "live removal clamps to the new row count",
@@ -565,7 +555,7 @@ func TestListBackgroundRefreshKeepsVisibleSelectionVisible(t *testing.T) {
 	}
 	want := m.selectedIdentity()
 
-	inserted := &model.Session{ID: "session-new", Agent: model.AgentClaude, Path: "/workspace/survey-new.jsonl", Title: "Survey new", UpdatedAt: time.Unix(200, 0)}
+	inserted := &model.Session{ID: "session-new", Agent: model.AgentClaude, Path: "/workspace/survey-new.jsonl", Title: "Survey new", StartedAt: time.Unix(200, 0)}
 	m = send(m, source.SessionUpdate{Sessions: []*model.Session{inserted}})
 
 	if m.selectedIdentity() != want || m.cursor < m.offset || m.cursor >= m.offset+capacity {
@@ -944,8 +934,8 @@ func TestLiveUpdateReloadsOpenDetailWhoseIdentityChanged(t *testing.T) {
 
 func TestManualRefreshThatDropsOpenSessionReturnsToList(t *testing.T) {
 	now := time.Date(2026, time.July, 24, 10, 0, 0, 0, time.UTC)
-	open := &model.Session{ID: "open", Agent: model.AgentClaude, Path: "/workspace/open.jsonl", Title: "Open", UpdatedAt: now}
-	other := &model.Session{ID: "other", Agent: model.AgentClaude, Path: "/workspace/other.jsonl", Title: "Other", UpdatedAt: now.Add(-time.Hour)}
+	open := &model.Session{ID: "open", Agent: model.AgentClaude, Path: "/workspace/open.jsonl", Title: "Open", StartedAt: now}
+	other := &model.Session{ID: "other", Agent: model.AgentClaude, Path: "/workspace/other.jsonl", Title: "Other", StartedAt: now.Add(-time.Hour)}
 	m := NewModel([]*model.Session{open, other}, nil)
 	m = send(m, "enter")
 	if got := detailStateFromScreen(t, m.detail).session; got != open {

@@ -1,8 +1,8 @@
 ╭───────── Overview  [Sessions]  Cost ─────────────────────────────────────────╮
 │ filter relay                    ×  agent  [all]  claude  codex  agy  freehand│
-│  AGENT    PROJECT  TITLE                MODEL          AGE STEPS SUBS    COST│
-│› agy      starship Inspect the navigat… gemini-4-hyd…  30m     3       ~$0.02│
-│  freehand harbor   Test the relay       gpt-6.1         1h     3        $0.02│
+│  AGENT    PROJECT  TITLE                    STARTED↓     UPDATED SUBS    COST│
+│› agy      starship Inspect the navigation … 01-02 05:24      30m       ~$0.02│
+│  freehand harbor   Test the relay           —                 1h        $0.02│
 │                                                                              │
 │                                                                              │
 │                                                                              │

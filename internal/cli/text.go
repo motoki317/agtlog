@@ -27,7 +27,7 @@ func writeText(output io.Writer, value any) error {
 
 func writeListText(output io.Writer, response ListResponse) error {
 	table := tabwriter.NewWriter(output, 0, 2, 2, ' ', 0)
-	if _, err := fmt.Fprintln(table, "REF\tAGENT\tPROJECT\tTITLE\tAGE\tSTEPS\tSUBS\tTOKENS\tCOST"); err != nil {
+	if _, err := fmt.Fprintln(table, "REF\tAGENT\tPROJECT\tTITLE\tUPDATED\tSTEPS\tSUBS\tTOKENS\tCOST"); err != nil {
 		return err
 	}
 	for _, session := range response.Sessions {

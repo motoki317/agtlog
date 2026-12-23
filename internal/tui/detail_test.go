@@ -747,41 +747,6 @@ func TestSubagentsTabListsAllDescendantsInPreOrder(t *testing.T) {
 	}
 }
 
-func TestSubagentsDefaultSortsSiblingsNewestUpdateFirstWithinTree(t *testing.T) {
-	start := time.Date(2026, time.July, 22, 8, 0, 0, 0, time.UTC)
-	earlyChild := &model.Session{ID: "early-child", UpdatedAt: start.Add(time.Hour)}
-	early := &model.Session{ID: "early", StartedAt: start.Add(time.Hour), UpdatedAt: start, Subagents: []*model.Session{earlyChild}}
-	lateChild := &model.Session{ID: "late-child", UpdatedAt: start.Add(3 * time.Hour)}
-	laterChild := &model.Session{ID: "later-child", UpdatedAt: start.Add(4 * time.Hour)}
-	unknownChild := &model.Session{ID: "unknown-child"}
-	late := &model.Session{ID: "late", StartedAt: start, UpdatedAt: start.Add(2 * time.Hour), Subagents: []*model.Session{unknownChild, lateChild, laterChild}}
-	tie := &model.Session{ID: "tie", UpdatedAt: late.UpdatedAt}
-	unknown := &model.Session{ID: "unknown"}
-	root := &model.Session{ID: "root", Subagents: []*model.Session{unknown, tie, early, late}}
-	rootBefore := append([]*model.Session(nil), root.Subagents...)
-	childBefore := append([]*model.Session(nil), late.Subagents...)
-
-	flattened := flattenSubagents(root, sortState{})
-	want := []struct {
-		id    string
-		depth int
-	}{
-		{"late", 0}, {"later-child", 1}, {"late-child", 1}, {"unknown-child", 1},
-		{"tie", 0}, {"early", 0}, {"early-child", 1}, {"unknown", 0},
-	}
-	if len(flattened) != len(want) {
-		t.Fatalf("rows = %d, want %d", len(flattened), len(want))
-	}
-	for index, expected := range want {
-		if got := flattened[index]; got.s.ID != expected.id || got.depth != expected.depth {
-			t.Fatalf("flattened[%d] = %s at depth %d, want %s at depth %d", index, got.s.ID, got.depth, expected.id, expected.depth)
-		}
-	}
-	if !slices.Equal(root.Subagents, rootBefore) || !slices.Equal(late.Subagents, childBefore) {
-		t.Fatal("cleared sort mutated source children")
-	}
-}
-
 func TestSubagentActiveSortPreservesParentChildPreorder(t *testing.T) {
 	child := &model.Session{ID: "child", Title: "Aardvark"}
 	alpha := &model.Session{ID: "alpha", Title: "Alpha"}
@@ -797,7 +762,7 @@ func TestSubagentActiveSortPreservesParentChildPreorder(t *testing.T) {
 		{name: "descending", desc: true, want: []string{"zulu", "child", "alpha"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			flattened := flattenSubagents(root, sortState{kind: columnTitle, desc: test.desc, active: true})
+			flattened := flattenSubagents(root, sortState{kind: columnTitle, desc: test.desc})
 			for index, want := range test.want {
 				if flattened[index].s.ID != want {
 					t.Fatalf("flattened[%d] = %q, want %q", index, flattened[index].s.ID, want)
@@ -820,7 +785,7 @@ func TestSubagentRowsRenderSortedTreeGuides(t *testing.T) {
 	omega := &model.Session{ID: "omega", Title: "Omega root"}
 	root := &model.Session{ID: "root", Subagents: []*model.Session{omega, alpha}}
 
-	flattened := flattenSubagents(root, sortState{kind: columnTitle, active: true})
+	flattened := flattenSubagents(root, sortState{kind: columnTitle})
 	wants := []string{
 		"Alpha root",
 		"├─ Bravo branch",
@@ -844,7 +809,7 @@ func TestSubagentSortingDoesNotMutateSessionGraph(t *testing.T) {
 	rootBefore := append([]*model.Session(nil), root.Subagents...)
 	childBefore := append([]*model.Session(nil), first.Subagents...)
 
-	flattenSubagents(root, sortState{kind: columnTitle, active: true})
+	flattenSubagents(root, sortState{kind: columnTitle})
 
 	if !slices.Equal(root.Subagents, rootBefore) {
 		t.Fatalf("root children mutated from %#v to %#v", rootBefore, root.Subagents)
@@ -854,32 +819,14 @@ func TestSubagentSortingDoesNotMutateSessionGraph(t *testing.T) {
 	}
 }
 
-func TestSubagentAgeHeaderCyclesBackToNewestUpdateOrder(t *testing.T) {
-	start := time.Date(2026, time.July, 22, 8, 0, 0, 0, time.UTC)
-	oldUpdate := &model.Session{ID: "old-update", StartedAt: start.Add(time.Hour), UpdatedAt: start}
-	newUpdate := &model.Session{ID: "new-update", StartedAt: start, UpdatedAt: start.Add(time.Hour)}
-	detail := newDetailState(&model.Session{ID: "root", Subagents: []*model.Session{oldUpdate, newUpdate}}, 100, 12, newStyles())
-	detail.openTab(tabSubagents)
-
-	for step, want := range []string{"old-update", "new-update", "new-update"} {
-		detail.press(use("AGE"))
-		if got := detail.lines[0].subagentSession.ID; got != want {
-			t.Fatalf("age header step %d first = %q, want %q", step+1, got, want)
-		}
-	}
-	if detail.sort.active {
-		t.Fatalf("age header final state = sort %#v", detail.sort)
-	}
-}
-
 func TestSubagentSortStateSurvivesLiveUpdateAndDrill(t *testing.T) {
 	child := &model.Session{ID: "worker", Agent: model.AgentCodex, Path: "/workspace/worker.jsonl", Title: "Before"}
 	root := &model.Session{ID: "root", Agent: model.AgentClaude, Path: "/workspace/root.jsonl", Subagents: []*model.Session{child}}
 	m := NewModel([]*model.Session{root}, nil)
 	m = send(openSubagents(m), use("TITLE"))
 	wantSort := detailStateFromScreen(t, m.detail).sort
-	if !wantSort.active || wantSort.kind != columnTitle {
-		t.Fatalf("sort %#v, want active title", wantSort)
+	if wantSort.kind != columnTitle {
+		t.Fatalf("sort %#v, want the title", wantSort)
 	}
 
 	replacement := cloneSession(root)
@@ -944,9 +891,9 @@ func TestSubagentsRowAppliesCellStylesAfterFitting(t *testing.T) {
 	first := &model.Session{ID: "scout", Agent: model.AgentClaude, Title: "Scout ridge"}
 	now := time.Date(2026, 1, 2, 6, 0, 0, 0, time.UTC)
 	selected := &model.Session{
-		ID: "map", Agent: model.AgentCodex, Title: "Map 洞窟 14 cavern", Messages: 3, ToolCalls: 11, Models: []string{"gpt-5.6-sol"},
-		UpdatedAt: now.Add(-2 * time.Minute),
-		Usage:     []model.Usage{{InputTokens: 2_500}}, Cost: model.Cost{USD: 0.75, Estimated: true},
+		ID: "map", Agent: model.AgentCodex, Title: "Map 洞窟 2m cavern", Models: []string{"gpt-5.6-sol"},
+		StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-2 * time.Minute),
+		Usage: []model.Usage{{InputTokens: 2_500}}, Cost: model.Cost{USD: 0.75, Estimated: true},
 	}
 	styleSet := newStyles(themes["default"])
 	detail := newDetailState(&model.Session{ID: "route", Subagents: []*model.Session{first, selected}}, 100, 14, styleSet)
@@ -955,65 +902,13 @@ func TestSubagentsRowAppliesCellStylesAfterFitting(t *testing.T) {
 	styled := detail.line(0).styled
 
 	for name, want := range map[string]string{
-		"agent": styleSet.agentStyle(model.AgentCodex).Render("codex   "),
-		"steps": styleSet.muted.Render("   14"),
-		"cost":  styleSet.estimated.Render(" ~$0.75"),
+		"agent":   styleSet.agentStyle(model.AgentCodex).Render("codex   "),
+		"updated": styleSet.muted.Render("      2m"),
+		"cost":    styleSet.estimated.Render(" ~$0.75"),
 	} {
 		if !strings.Contains(styled, want) {
 			t.Errorf("Subagents row missing %s cell style in %q", name, styled)
 		}
-	}
-}
-
-func TestSubagentColumnsDropAgeThenSteps(t *testing.T) {
-	for _, test := range []struct {
-		width      int
-		age, steps bool
-	}{
-		{62, true, true}, {61, false, true}, {57, false, true}, {56, false, false},
-	} {
-		columns := subagentColumns(test.width)
-		if columnVisible(columnAge, columns) != test.age || columnVisible(columnSteps, columns) != test.steps {
-			t.Errorf("width %d columns = %#v, want age %t, steps %t", test.width, columns, test.age, test.steps)
-		}
-		if listColumnsWidth(columns) != test.width {
-			t.Errorf("width %d: used %d", test.width, listColumnsWidth(columns))
-		}
-	}
-}
-
-func TestSubagentColumnsAllocateRemainingWidthToTitle(t *testing.T) {
-	columns := subagentColumns(86)
-	var titles []string
-	for _, column := range columns {
-		titles = append(titles, column.title)
-		if column.kind == columnTitle && column.width != 44 {
-			t.Errorf("TITLE width = %d, want 44", column.width)
-		}
-	}
-	if want := []string{"AGENT", "TITLE", "MODEL", "STEPS", "COST", "AGE"}; !slices.Equal(titles, want) {
-		t.Fatalf("columns = %v, want %v", titles, want)
-	}
-}
-
-func TestSubagentClearedOrderPreservesSelectionAcrossRebuildAndLiveUpdate(t *testing.T) {
-	now := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
-	first := &model.Session{ID: "first", Agent: model.AgentClaude, UpdatedAt: now}
-	second := &model.Session{ID: "second", Agent: model.AgentClaude, UpdatedAt: now.Add(-time.Minute)}
-	root := &model.Session{ID: "root", Agent: model.AgentClaude, Subagents: []*model.Session{first, second}}
-	m := NewModel([]*model.Session{root}, nil)
-	m = openSubagents(m)
-	detail := detailStateFromScreen(t, m.detail)
-	second.UpdatedAt = now.Add(time.Minute)
-	detail.rebuild()
-	if detail.focusedSubagent() != first || detail.lines[0].subagentSession != second {
-		t.Fatal("rebuild lost selected identity or newest-first order")
-	}
-	replacement := cloneSession(root)
-	replacement.Subagents[0].UpdatedAt = now.Add(2 * time.Minute)
-	detail = detailStateFromScreen(t, send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}}).detail)
-	if detail.focusedSubagent().ID != first.ID || detail.lines[0].subagentSession.ID != first.ID || detail.sort.active {
-		t.Fatal("live update lost cleared order or selected identity")
 	}
 }
 
@@ -1022,7 +917,7 @@ func TestSubagentColumnsStayAlignedAtNarrowWidths(t *testing.T) {
 	root := &model.Session{ID: "scout", Subagents: []*model.Session{{
 		ID: "branch", Subagents: []*model.Session{child},
 	}}}
-	item := flattenSubagents(root, sortState{})[1]
+	item := flattenSubagents(root, defaultSort)[1]
 
 	tests := []struct {
 		width int
@@ -1033,16 +928,10 @@ func TestSubagentColumnsStayAlignedAtNarrowWidths(t *testing.T) {
 			{kind: columnTitle, title: "TITLE", width: 4},
 			{kind: columnCost, title: "COST", width: listCostWidth, right: true},
 		}},
-		{width: 33, want: []listColumn{
-			{kind: columnAgent, title: "AGENT", width: listAgentWidth},
-			{kind: columnTitle, title: "TITLE", width: 4},
-			{kind: columnModel, title: "MODEL", width: 11},
-			{kind: columnCost, title: "COST", width: listCostWidth, right: true},
-		}},
 	}
 	for _, test := range tests {
 		t.Run(strconv.Itoa(test.width), func(t *testing.T) {
-			columns := subagentColumns(test.width)
+			columns := listColumns(test.width, true)
 			if !slices.Equal(columns, test.want) {
 				t.Fatalf("columns = %#v, want %#v", columns, test.want)
 			}
@@ -1078,7 +967,7 @@ func TestDeepSubagentRowKeepsItsTitleVisible(t *testing.T) {
 		{ID: "deep-mid", Agent: model.AgentCodex, Title: "Inspect fictional mid depth"},
 		{ID: "deep-last", Agent: model.AgentCodex, Title: "Inspect fictional last depth"},
 	}
-	items := flattenSubagents(root, sortState{})
+	items := flattenSubagents(root, defaultSort)
 	const width = 53
 	if got, want := subagentTitleCell(items[11], width), strings.Repeat(" ", 30)+"└─ "; !strings.HasPrefix(got, want) {
 		t.Errorf("depth-11 title cell = %q, want full prefix %q", got, want)
@@ -2215,7 +2104,7 @@ func TestDetailLoadPreservesSubagentSortInput(t *testing.T) {
 	m.detail = newDetailState(current, m.width, m.height, m.styles)
 	detail := detailStateFromScreen(t, m.detail)
 	detail.openTab(tabSubagents)
-	detail.sort = sortState{kind: columnTitle, active: true}
+	detail.sort = sortState{kind: columnTitle}
 	m.detailGeneration = 1
 	loaded := cloneSession(current)
 	loaded.Subagents = []*model.Session{
@@ -2226,8 +2115,8 @@ func TestDetailLoadPreservesSubagentSortInput(t *testing.T) {
 
 	m = send(m, detailLoadedMsg{generation: 1, session: loaded})
 	detail = detailStateFromScreen(t, m.detail)
-	if detail.tab != tabSubagents || detail.sort != (sortState{kind: columnTitle, active: true}) {
-		t.Fatalf("detail load state = tab %v sort %#v, want Subagents with active title sort", detail.tab, detail.sort)
+	if detail.tab != tabSubagents || detail.sort != (sortState{kind: columnTitle}) {
+		t.Fatalf("detail load state = tab %v sort %#v, want Subagents with the title sort", detail.tab, detail.sort)
 	}
 	var got []string
 	for _, line := range detail.lines {
@@ -2263,9 +2152,9 @@ func TestDrilledDetailFollowsRootLiveUpdate(t *testing.T) {
 
 func TestSubagentSelectionFollowsIdentityAcrossLiveReorder(t *testing.T) {
 	now := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
-	scout := &model.Session{ID: "scout", UpdatedAt: now, Agent: model.AgentClaude, Path: "/workspace/scout.jsonl"}
-	mapper := &model.Session{ID: "mapper", UpdatedAt: now.Add(-time.Minute), Agent: model.AgentCodex, Path: "/workspace/mapper.jsonl"}
-	verifier := &model.Session{ID: "verifier", UpdatedAt: now.Add(-2 * time.Minute), Agent: model.AgentClaude, Path: "/workspace/verifier.jsonl"}
+	scout := &model.Session{ID: "scout", StartedAt: now, Agent: model.AgentClaude, Path: "/workspace/scout.jsonl"}
+	mapper := &model.Session{ID: "mapper", StartedAt: now.Add(-time.Minute), Agent: model.AgentCodex, Path: "/workspace/mapper.jsonl"}
+	verifier := &model.Session{ID: "verifier", StartedAt: now.Add(-2 * time.Minute), Agent: model.AgentClaude, Path: "/workspace/verifier.jsonl"}
 	root := &model.Session{
 		ID: "route", Agent: model.AgentClaude, Path: "/workspace/route.jsonl",
 		Subagents: []*model.Session{scout, mapper, verifier},
@@ -2279,7 +2168,7 @@ func TestSubagentSelectionFollowsIdentityAcrossLiveReorder(t *testing.T) {
 		replacement.Subagents[0],
 		replacement.Subagents[1],
 	}
-	replacement.Subagents[0].UpdatedAt = now.Add(time.Minute)
+	replacement.Subagents[0].StartedAt = now.Add(time.Minute)
 	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 
 	if got := detailStateFromScreen(t, m.detail).focusedSubagent(); got != replacement.Subagents[2] {
@@ -2350,25 +2239,24 @@ func TestLiveUpdateRefreshesDrilledBreadcrumbs(t *testing.T) {
 func TestLiveUpdateRefreshesRecursiveSubagentTotals(t *testing.T) {
 	mapper := &model.Session{
 		ID: "mapper", Agent: model.AgentCodex, Path: "/workspace/mapper.jsonl",
-		Messages: 2, ToolCalls: 1, Cost: model.Cost{USD: 0.05, Estimated: true},
+		Cost: model.Cost{USD: 0.05, Estimated: true},
 	}
 	scout := &model.Session{
 		ID: "scout", Agent: model.AgentClaude, Path: "/workspace/scout.jsonl",
-		Messages: 3, ToolCalls: 2, Cost: model.Cost{USD: 0.10}, Subagents: []*model.Session{mapper},
+		Cost: model.Cost{USD: 0.10}, Subagents: []*model.Session{mapper},
 	}
 	root := &model.Session{ID: "route", Agent: model.AgentClaude, Path: "/workspace/route.jsonl", Subagents: []*model.Session{scout}}
 	m := NewModel([]*model.Session{root}, nil)
 	m = openSubagents(m)
 
 	replacement := cloneSession(root)
-	replacement.Subagents[0].Subagents[0].ToolCalls = 6
 	replacement.Subagents[0].Subagents[0].Cost = model.Cost{USD: 0.25, Estimated: true}
 	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 
-	for id, want := range map[string]string{"scout": " 13  ~$0.35 ", "mapper": " 8  ~$0.25 "} {
+	for id, want := range map[string]string{"scout": " ~$0.35", "mapper": " ~$0.25"} {
 		found := false
 		for _, line := range detailStateFromScreen(t, m.detail).lines {
-			found = found || line.subagentSession.ID == id && strings.Contains(line.text, want)
+			found = found || line.subagentSession.ID == id && strings.HasSuffix(line.text, want)
 		}
 		if !found {
 			t.Errorf("%s lacks its refreshed totals %q:\n%s", id, want, view(m))

@@ -20,8 +20,8 @@ const (
 	listTitleWidth     = 20
 	listTitlePreferred = 40
 	listModelWidth     = 13
-	listAgeWidth       = 4
-	listStepsWidth     = 5
+	listStartedWidth   = 11
+	listUpdatedWidth   = 8
 	listSubagentsWidth = 4
 	listCostWidth      = 7
 )
@@ -41,8 +41,8 @@ const (
 	columnProject
 	columnTitle
 	columnModel
-	columnAge
-	columnSteps
+	columnStarted
+	columnUpdated
 	columnSubagents
 	columnCost
 	columnGroup
@@ -62,66 +62,52 @@ type listColumn struct {
 	right bool
 }
 
-var sessionListColumnOrder = []listColumnKind{
-	columnAgent,
-	columnProject,
-	columnTitle,
-	columnModel,
-	columnAge,
-	columnSteps,
-	columnSubagents,
-	columnCost,
-}
-
 type sessionPresentation struct {
 	subagent      *flattenedSubagent
 	cost          model.Cost
 	subagentCount int
-	steps         int
 	model         modelLabel
 }
 
 func newSessionPresentation(session *model.Session) sessionPresentation {
 	cost := session.OwnedCost()
 	return sessionPresentation{
-		cost: cost, subagentCount: subagentCount(session),
-		model: selectedModelLabel(session, cost), steps: session.TotalSteps(),
+		cost: cost, subagentCount: subagentCount(session), model: selectedModelLabel(session, cost),
 	}
 }
 
-func listColumns(width int) []listColumn {
-	return fitColumns(width, columnSpecs(sessionListColumnOrder), []columnLimit{
-		{columnModel, 0}, {columnSteps, 0}, {columnSubagents, 0}, {columnProject, 0}, {columnAge, 0},
-		{columnTitle, 1}, {columnCost, 0}, {columnAgent, 0},
+// listColumns serves both tables of sessions. The nested one lists the subagents
+// of one session, so it has no PROJECT and no SUBS, and its MODEL tells more.
+func listColumns(width int, nested bool) []listColumn {
+	columns := []listColumn{
+		{kind: columnAgent, title: "AGENT", width: listAgentWidth},
+		{kind: columnProject, title: "PROJECT", width: listProjectWidth},
+		{kind: columnTitle, title: "TITLE", width: listTitleWidth},
+		{kind: columnModel, title: "MODEL", width: listModelWidth},
+		{kind: columnStarted, title: "STARTED", width: listStartedWidth},
+		{kind: columnUpdated, title: "UPDATED", width: listUpdatedWidth, right: true},
+		{kind: columnSubagents, title: "SUBS", width: listSubagentsWidth, right: true},
+		{kind: columnCost, title: "COST", width: listCostWidth, right: true},
+	}
+	first, second := columnModel, columnUpdated
+	if nested {
+		first, second = second, first
+		columns = slices.DeleteFunc(columns, func(c listColumn) bool { return c.kind == columnProject || c.kind == columnSubagents })
+	}
+	return fitColumns(width, columns, []columnLimit{
+		{first, dropped}, {second, dropped}, {columnSubagents, dropped}, {columnProject, dropped}, {columnStarted, dropped},
+		{columnTitle, 1}, {columnCost, dropped}, {columnAgent, dropped},
 	}, []columnLimit{{columnTitle, listTitlePreferred}, {columnProject, listProjectCap}, {columnTitle, width}})
 }
+
+const dropped = 0
 
 type columnLimit struct {
 	kind  listColumnKind
 	width int
 }
 
-func columnSpecs(order []listColumnKind) []listColumn {
-	specs := [...]listColumn{
-		columnAgent:     {title: "AGENT", width: listAgentWidth},
-		columnProject:   {title: "PROJECT", width: listProjectWidth},
-		columnTitle:     {title: "TITLE", width: listTitleWidth},
-		columnModel:     {title: "MODEL", width: listModelWidth},
-		columnAge:       {title: "AGE", width: listAgeWidth, right: true},
-		columnSteps:     {title: "STEPS", width: listStepsWidth, right: true},
-		columnSubagents: {title: "SUBS", width: listSubagentsWidth, right: true},
-		columnCost:      {title: "COST", width: listCostWidth, right: true},
-	}
-	columns := make([]listColumn, len(order))
-	for i, kind := range order {
-		columns[i] = specs[kind]
-		columns[i].kind = kind
-	}
-	return columns
-}
-
 // fitColumns takes the steps of shrink, or of grow, until the columns fill width.
-// A limit of 0 drops the column.
 func fitColumns(width int, columns []listColumn, shrink, grow []columnLimit) []listColumn {
 	for _, limit := range shrink {
 		excess := listColumnsWidth(columns) - width
@@ -132,7 +118,7 @@ func fitColumns(width int, columns []listColumn, shrink, grow []columnLimit) []l
 			if c.kind != limit.kind || c.width <= limit.width {
 				continue
 			}
-			if limit.width == 0 {
+			if limit.width == dropped {
 				columns = slices.Delete(columns, i, i+1)
 			} else {
 				columns[i].width = max(limit.width, c.width-excess)
@@ -178,10 +164,10 @@ func sessionCell(session *model.Session, presentation sessionPresentation, now t
 		return model.TerminalLine(session.Title, 160)
 	case columnModel:
 		return presentation.model.fit(column.width)
-	case columnAge:
+	case columnStarted:
+		return formatStarted(now, session.StartedAt)
+	case columnUpdated:
 		return formatAge(now, session.UpdatedAt)
-	case columnSteps:
-		return compactCount(int64(presentation.steps), column.width)
 	case columnSubagents:
 		if presentation.subagentCount == 0 {
 			return ""
@@ -258,6 +244,17 @@ func shortModelName(name string) string {
 		name = strings.TrimSuffix(name, "-4-8") + "-4.8"
 	}
 	return name
+}
+
+func formatStarted(now, started time.Time) string {
+	if started.IsZero() {
+		return "—"
+	}
+	started = started.Local()
+	if started.Year() != now.Local().Year() {
+		return started.Format(time.DateOnly)
+	}
+	return started.Format("01-02 15:04")
 }
 
 func formatAge(now, updated time.Time) string {
@@ -390,7 +387,7 @@ func (s styles) cell(kind listColumnKind, agent model.AgentKind, cost model.Cost
 	switch kind {
 	case columnAgent:
 		return s.agentStyle(agent)
-	case columnAge, columnSteps:
+	case columnStarted, columnUpdated:
 		return s.muted
 	case columnSubagents:
 		return s.accent
@@ -430,7 +427,7 @@ func (s styles) headers(columns []listColumn, order *viewState) controlRow {
 }
 
 func (column listColumn) sortTitle(order sortState) string {
-	if !order.active || order.kind != column.kind {
+	if order.kind != column.kind {
 		return fitPlain(column.title, column.width, column.right)
 	}
 	title := ansi.Truncate(column.title, column.width-1, "")
@@ -471,7 +468,7 @@ func (m *Model) topFrame() frame {
 		f.fold = func(i int) foldMark { return m.costs.rows[i].mark(columns) }
 		f.toggleFold = m.toggleGroup
 	} else {
-		columns := listColumns(width)
+		columns := listColumns(width, false)
 		f.rows = append(f.rows, st.headers(columns, &m.viewState))
 		f.line = func(i int) panelLine {
 			session := m.visible[i]
@@ -480,7 +477,7 @@ func (m *Model) topFrame() frame {
 				return sessionCell(session, p, m.now(), c), st.cell(c.kind, session.Agent, p.cost)
 			})
 		}
-		if !m.sort.active || m.sort.kind == columnAge && m.sort.desc {
+		if m.sort.desc && (m.sort.kind == columnStarted || m.sort.kind == columnUpdated) {
 			first = "↑ latest"
 		}
 	}

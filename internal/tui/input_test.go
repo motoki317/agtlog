@@ -401,7 +401,7 @@ func TestFocusReturns(t *testing.T) {
 	m = send(m, "enter")
 	// The rows and the size change while a child covers the list.
 	root := cloneSession(m.sessions[0])
-	root.Subagents = append(root.Subagents, &model.Session{ID: "new", Title: "new", UpdatedAt: goldenNow.Add(time.Hour)})
+	root.Subagents = append(root.Subagents, &model.Session{ID: "new", Title: "new", StartedAt: goldenNow.Add(time.Hour)})
 	root.Events = append(root.Events, model.Event{Kind: model.EventUser, Text: "landing"})
 	m = send(m, tea.WindowSizeMsg{Width: 70, Height: 16}, source.SessionUpdate{Sessions: []*model.Session{root}}, "esc")
 	for _, want := range []string{"‹Subagents 10", "‹Timeline 7"} {
@@ -446,21 +446,32 @@ func TestJumps(t *testing.T) {
 	}
 }
 
-func TestLiveInsertKeepsTopOrScrolledPosition(t *testing.T) {
+func TestANewSessionKeepsTheFocusAndTheScreen(t *testing.T) {
 	for _, start := range []row{0, 12} {
-		m := send(inputModel(20), start)
-		focus, wantOffset := m.selectedIdentity(), m.offset
-		if wantOffset > 0 {
-			wantOffset += 3
-		}
-		var newer []*model.Session
-		for i := range 3 {
-			name := fmt.Sprintf("new-%d", i)
-			newer = append(newer, &model.Session{ID: name, Path: name, Title: name, UpdatedAt: goldenNow.Add(time.Minute)})
-		}
-		m = send(m, source.SessionUpdate{Sessions: newer})
-		if m.selectedIdentity() != focus || m.offset != wantOffset {
-			t.Errorf("focus %q offset %d, want %q offset %d:\n%s", m.selectedIdentity(), m.offset, focus, wantOffset, view(m))
+		for _, open := range [][]tea.Msg{nil, {"enter", use("Subagents (19)")}} {
+			m := send(send(inputModel(20), open...), start)
+			f := m.frame()
+			focus, offset, count := f.view.cursor, f.view.offset, f.view.count
+			line := f.line(focus).plain
+
+			root := cloneSession(m.sessions[0])
+			var newer []*model.Session
+			for i := range 3 {
+				name := fmt.Sprintf("new-%d", i)
+				newer = append(newer, &model.Session{ID: name, Path: name, Title: name, StartedAt: goldenNow.Add(time.Minute)})
+			}
+			if open != nil {
+				root.Subagents, newer = append(root.Subagents, newer...), nil
+			}
+			m = send(m, source.SessionUpdate{Sessions: append(newer, root)})
+
+			if offset > 0 {
+				offset += 3
+			}
+			f = m.frame()
+			if f.view.count != count+3 || f.view.cursor != focus+3 || f.line(focus+3).plain != line || f.view.offset != offset {
+				t.Errorf("row %d of %d at offset %d, want the same session and offset %d:\n%s", f.view.cursor, f.view.count, f.view.offset, offset, view(m))
+			}
 		}
 	}
 }
