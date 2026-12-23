@@ -358,16 +358,14 @@ func formatDetailTime(value time.Time, includeDate bool) string {
 		return ""
 	}
 	if includeDate {
-		return value.Format("Jan 2 15:04:05")
+		return value.Local().Format("Jan 2 15:04:05")
 	}
-	return value.Format("15:04:05")
+	return value.Local().Format("15:04:05")
 }
 
 func sessionSpansMultipleDates(session *model.Session) bool {
-	if session == nil || session.StartedAt.IsZero() || session.UpdatedAt.IsZero() {
+	if session.StartedAt.IsZero() || session.UpdatedAt.IsZero() {
 		return false
 	}
-	startYear, startMonth, startDay := session.StartedAt.Date()
-	endYear, endMonth, endDay := session.UpdatedAt.Date()
-	return startYear != endYear || startMonth != endMonth || startDay != endDay
+	return session.StartedAt.Local().Format(time.DateOnly) != session.UpdatedAt.Local().Format(time.DateOnly)
 }

@@ -3030,6 +3030,25 @@ func TestShrinkingTimelineAtTheBottomKeepsTheViewportFilled(t *testing.T) {
 	}
 }
 
+func TestTimesAreLocal(t *testing.T) {
+	time.Local = time.FixedZone("ahead", 9*60*60)
+	t.Cleanup(func() { time.Local = time.UTC })
+	started := time.Date(2026, 1, 1, 14, 0, 0, 0, time.UTC)
+	m := send(NewModel([]*model.Session{{
+		ID: "route", Agent: model.AgentClaude, StartedAt: started, UpdatedAt: started.Add(2 * time.Hour),
+		Events: []model.Event{{Timestamp: started.Add(2 * time.Hour), Kind: model.EventUser, Text: "Cross the date line"}},
+	}}, nil), "enter", use("clock time"))
+	for name, shown := range map[string]string{
+		"Jan 2 01:00:00   you:":         view(m),
+		"absolute time  Jan 2 01:00:00": view(send(m, "enter")),
+		"Started     2026-01-01 23:00":  view(send(m, use("Overview"))),
+	} {
+		if !strings.Contains(shown, name) {
+			t.Errorf("missing %q:\n%s", name, shown)
+		}
+	}
+}
+
 func TestTimelineGutterShowsRelativeEventTime(t *testing.T) {
 	now := time.Date(2026, time.July, 20, 12, 0, 0, 0, time.UTC)
 	session := &model.Session{ID: "route", Agent: model.AgentClaude, Events: []model.Event{{
