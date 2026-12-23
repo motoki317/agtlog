@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -147,26 +148,12 @@ func TestBuiltInThemesDefineSemanticPalettes(t *testing.T) {
 	}
 }
 
-func TestCycleThemeFollowsBuiltInOrder(t *testing.T) {
-	for _, test := range []struct{ current, want string }{
-		{current: "default", want: "nord"},
-		{current: "nord", want: "dracula"},
-		{current: "dracula", want: "default"},
-		{current: "mono", want: "mono"},
-	} {
-		got := cycleTheme(Theme{Name: test.current})
-		if got.Name != test.want {
-			t.Errorf("cycleTheme(%q) = %q, want %q", test.current, got.Name, test.want)
-		}
-	}
-}
-
 func TestUIGlyphsHaveStableDisplayWidths(t *testing.T) {
 	glyphs := map[string]int{
 		glyphSubagent: 1, glyphCollapsed: 1, glyphExpanded: 1,
 		glyphTool: 1, glyphSecondary: 1,
-		"↵": 1, "▊": 1, "›": 1, "←": 1, "→": 1, "·": 1, "⇧": 1, "×": 1, "≈": 1, "−": 1,
-		"—": 1, "…": 1, "∞": 1, "↑": 1, "↓": 1, "─": 1, "│": 1, "├": 1, "└": 1,
+		"›": 1, "‹": 1, "×": 1, "↻": 1, "←": 1, "→": 1, "↑": 1, "↓": 1, "·": 1, "≈": 1, "−": 1,
+		"—": 1, "…": 1, "∞": 1, "█": 1, "▏": 1, "─": 1, "│": 1, "├": 1, "└": 1,
 	}
 	border := widthSafeBorder(lipgloss.RoundedBorder())
 	for _, glyph := range []string{border.Top, border.Bottom, border.Left, border.Right, border.TopLeft, border.TopRight, border.BottomLeft, border.BottomRight} {
@@ -179,77 +166,22 @@ func TestUIGlyphsHaveStableDisplayWidths(t *testing.T) {
 	}
 }
 
-func TestSortedHeaderCellUsesArrowAtOneCellWidth(t *testing.T) {
-	styleSet := newStyles(Theme{Name: "mono"})
-	cell := renderHeaderCell(
-		listColumn{kind: columnAgent, title: "AGENT", width: 1},
-		sortState{kind: columnAgent, active: true},
-		styleSet,
-	)
-
-	if cell.plain != "↑" || ansi.StringWidth(cell.plain) != 1 {
-		t.Fatalf("one-cell sorted header = %q (width %d), want ↑", cell.plain, ansi.StringWidth(cell.plain))
-	}
-	want := styleSet.header.Render("↑")
-	if cell.styled != want {
-		t.Fatalf("sorted header style = %q, want %q", cell.styled, want)
-	}
-}
-
-func TestSortedLeftAlignedHeaderKeepsArrowBesideTitle(t *testing.T) {
-	cell := renderHeaderCell(
-		listColumn{kind: columnTitle, title: "TITLE", width: 12},
-		sortState{kind: columnTitle, active: true},
-		newStyles(Theme{Name: "mono"}),
-	)
-
-	if cell.plain != "TITLE↑      " {
-		t.Fatalf("left-aligned sorted header = %q, want arrow next to title", cell.plain)
-	}
-	if got := ansi.StringWidth(cell.plain); got != 12 {
-		t.Fatalf("left-aligned sorted header width = %d, want 12", got)
-	}
-}
-
-func TestThemeKeyCyclesActivePalette(t *testing.T) {
-	m := newModelWithClockAndTheme(nil, nil, time.Now, themes["default"])
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'t'}})
-	m = updated.(Model)
-
-	if m.ThemeName() != "nord" {
-		t.Fatalf("theme after t = %q, want nord", m.ThemeName())
-	}
-}
-
-func TestThemeKeyIsNoopForMonoTheme(t *testing.T) {
-	m := newModelWithClockAndTheme(nil, nil, time.Now, Theme{Name: "mono"})
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'t'}})
-	m = updated.(Model)
-
-	if m.ThemeName() != "mono" {
-		t.Fatalf("theme after t = %q, want mono", m.ThemeName())
-	}
-}
-
-func TestMonoViewsExplainThemeWithoutAdvertisingCycle(t *testing.T) {
-	m := newModelWithClockAndTheme([]*model.Session{{ID: "lunar"}}, nil, time.Now, Theme{Name: "mono"})
-	list := ansi.Strip(m.View())
-	detail := ansi.Strip(newDetailState(m.sessions[0], 80, 12, m.styles).render(nil))
-	help := ansi.Strip(m.helpView(nil))
-	for name, view := range map[string]string{"list": list, "detail": detail, "help": help} {
-		if strings.Contains(view, "t theme") {
-			t.Errorf("mono %s still advertises theme cycling:\n%s", name, view)
+func TestSortedHeaderKeepsItsArrow(t *testing.T) {
+	for _, tc := range []struct {
+		column listColumn
+		want   string
+	}{
+		{listColumn{kind: columnAgent, title: "AGENT", width: 1}, "↑"},
+		{listColumn{kind: columnTitle, title: "TITLE", width: 12}, "TITLE↑      "},
+	} {
+		if got := tc.column.sortTitle(sortState{kind: tc.column.kind, active: true}); got != tc.want {
+			t.Errorf("sorted header = %q, want %q", got, tc.want)
 		}
-	}
-	if !strings.Contains(list, "theme:mono") {
-		t.Fatalf("mono list does not explain active theme:\n%s", list)
 	}
 }
 
 func TestColorThemeStylesUsePaletteBackground(t *testing.T) {
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
+	trueColor(t)
 	styleSet := newStyles(themes["nord"])
 	if got := fmt.Sprint(styleSet.row.GetBackground()); got != "#2E3440" {
 		t.Fatalf("Nord row background = %q, want #2E3440", got)
@@ -268,9 +200,7 @@ func TestSecondaryStylesUseColorWithoutFaint(t *testing.T) {
 }
 
 func TestDiffStylesUseSemanticPalette(t *testing.T) {
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
+	trueColor(t)
 
 	styleSet := newStyles(themes["default"])
 	if got := fmt.Sprint(styleSet.diffAdd.GetForeground()); got != "#98C379" {
@@ -331,7 +261,7 @@ func TestAsciiProfileKeepsSelectedRowsDistinct(t *testing.T) {
 func TestPromptBackgroundsStayDistinctAcrossColorProfiles(t *testing.T) {
 	profile := lipgloss.ColorProfile()
 	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
-	for _, name := range colorThemeOrder {
+	for name := range themes {
 		for _, candidate := range []termenv.Profile{termenv.ANSI, termenv.ANSI256, termenv.TrueColor} {
 			lipgloss.SetColorProfile(candidate)
 			styleSet := newStyles(themes[name])
@@ -363,20 +293,17 @@ func TestUnsafeRoundedBorderFallsBackToASCII(t *testing.T) {
 
 func TestEveryThemeRendersListAndDetailAtNarrowAndWideSizes(t *testing.T) {
 	unsetEnv(t, "NO_COLOR")
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
+	trueColor(t)
 	session := &model.Session{
 		ID: "lunar", Agent: model.AgentClaude, Project: "observatory", CWD: "/workspace/observatory", Title: "Map lunar craters", Models: []string{"claude-opus-4-8"},
 		Events: []model.Event{{Kind: model.EventUser, Text: "Inspect the ridge"}},
 	}
-	for _, name := range colorThemeOrder {
+	for name := range themes {
 		for _, size := range []struct{ width, height int }{{width: 40, height: 12}, {width: 160, height: 40}} {
 			t.Run(fmt.Sprintf("%s-%d", name, size.width), func(t *testing.T) {
 				m := newModelWithClockAndTheme([]*model.Session{session}, nil, time.Now, themes[name])
-				updated, _ := m.Update(tea.WindowSizeMsg{Width: size.width, Height: size.height})
-				m = updated.(Model)
-				for _, view := range []string{m.View(), send(m, tea.KeyMsg{Type: tea.KeyEnter}).View()} {
+				m = send(m, tea.WindowSizeMsg{Width: size.width, Height: size.height})
+				for _, view := range []string{m.View(), send(m, "enter").View()} {
 					lines := strings.Split(ansi.Strip(view), "\n")
 					if len(lines) != size.height {
 						t.Fatalf("rendered height = %d, want %d", len(lines), size.height)
@@ -407,24 +334,21 @@ func unsetEnv(t *testing.T, name string) {
 	})
 }
 
-func TestMonoTerminalKeepsFocusAndJumpVisible(t *testing.T) {
+func TestMonoTerminalKeepsTheFocusVisible(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	profile := lipgloss.ColorProfile()
 	lipgloss.SetColorProfile(termenv.Ascii)
 	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
-	m := send(inputModel(20), tea.KeyMsg{Type: tea.KeyEnd})
+	m := send(inputModel(20), row(last))
 	if view := m.StaticView(); ansi.Strip(view) != view {
 		t.Fatal("static output contains terminal attributes")
 	}
-	m.styles = stylesFor(m.theme, true)
+	m.styles = stylesFor(themes["default"], true)
 	view := m.View()
-	if !strings.Contains(view, "\x1b[1m") || !strings.Contains(view, "\x1b[7m›") || !strings.Contains(view, "\x1b[7m ↑ latest") {
+	if !strings.Contains(view, "\x1b[1m") || !strings.Contains(view, "\x1b[7m›") {
 		t.Fatalf("missing attributes: %q", view)
 	}
-	for _, code := range []string{"\x1b[1m", "\x1b[7m", "\x1b[0m"} {
-		view = strings.ReplaceAll(view, code, "")
-	}
-	if strings.Contains(view, "\x1b") {
-		t.Fatal("unexpected color")
+	if color := regexp.MustCompile("\x1b\\[[0-9;]*[34][0-9]").FindString(view); color != "" {
+		t.Fatalf("unexpected color %q", color)
 	}
 }

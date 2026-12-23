@@ -1,0 +1,187 @@
+package tui
+
+import (
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/motoki317/agtlog/internal/model"
+	"github.com/muesli/termenv"
+)
+
+func TestMain(m *testing.M) {
+	time.Local = time.UTC
+	os.Exit(m.Run())
+}
+
+var keys = map[string]tea.KeyMsg{
+	"up": {Type: tea.KeyUp}, "down": {Type: tea.KeyDown}, "left": {Type: tea.KeyLeft}, "right": {Type: tea.KeyRight},
+	"tab": {Type: tea.KeyTab}, "shift+tab": {Type: tea.KeyShiftTab}, "enter": {Type: tea.KeyEnter}, "esc": {Type: tea.KeyEsc},
+	"backspace": {Type: tea.KeyBackspace}, "ctrl+h": {Type: tea.KeyCtrlH}, "space": {Type: tea.KeySpace, Runes: []rune(" ")}, "ctrl+c": {Type: tea.KeyCtrlC},
+}
+
+// use runs the control with this name.
+type use string
+
+// row focuses a row of the content. A row past the end is the last one.
+type row int
+
+const last = row(1 << 30)
+
+// step sends one input: a message, a use, a row, the name of a key, or text to type.
+func step(m Model, input tea.Msg) (Model, tea.Cmd) {
+	switch v := input.(type) {
+	case use:
+		if m.detail != nil {
+			m.detail = m.detail.clone()
+		}
+		c, ok := findControl(&m, string(v))
+		if !ok {
+			panic(fmt.Sprintf("no control %q:\n%s", v, ansi.Strip(m.View())))
+		}
+		cmd := c.run(&m)
+		m.layout()
+		return m, cmd
+	case row:
+		if m.detail != nil {
+			m.detail = m.detail.clone()
+		}
+		m.frame().view.focusRow(int(v))
+		return m, nil
+	case string:
+		key, ok := keys[v]
+		if !ok {
+			key = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(v)}
+		}
+		input = key
+	}
+	next, cmd := m.Update(input)
+	return next.(Model), cmd
+}
+
+func send(m Model, inputs ...tea.Msg) Model {
+	for _, input := range inputs {
+		m, _ = step(m, input)
+	}
+	return m
+}
+
+func findControl(m *Model, name string) (control, bool) {
+	f := m.frame()
+	for _, row := range append(f.focusable(), f.title, f.tabs) {
+		if i := slices.IndexFunc(row, func(c control) bool { return c.name == name && c.run != nil }); i >= 0 {
+			return row[i], true
+		}
+	}
+	return control{}, false
+}
+
+func (d *detailState) press(inputs ...tea.Msg) {
+	m := send(Model{now: time.Now, detail: d, styles: d.styles, width: d.width, height: d.height}, inputs...)
+	if next, ok := m.detail.(*detailState); ok && len(m.detailStack) == 0 {
+		*d = *next
+	}
+}
+
+func (i *itemView) press(inputs ...tea.Msg) {
+	m := send(Model{now: time.Now, detail: i, styles: i.styles, width: i.width, height: i.height}, inputs...)
+	if next, ok := m.detail.(*itemView); ok {
+		*i = *next
+	}
+}
+
+func (d *detailState) expandAll(expanded bool) {
+	d.defaultExpanded = !expanded
+	d.toggleExpandAll()
+}
+
+func (d *detailState) firstRenderedRow(line int) int {
+	return slices.IndexFunc(d.rendered, func(r renderedRow) bool { return r.line == &d.lines[line] })
+}
+
+// eventRow is the first row of the event at index.
+func (d *detailState) eventRow(index int) int {
+	for i, r := range d.rendered {
+		if i == r.owner {
+			if index == 0 {
+				return i
+			}
+			index--
+		}
+	}
+	return -1
+}
+
+func view(m Model) string { return ansi.Strip(m.View()) }
+
+func leftClick(x, y int) tea.MouseMsg {
+	return tea.MouseMsg{X: x, Y: y, Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft}
+}
+
+func clickOnRow(d *detailState, index int) tea.MouseMsg {
+	f := d.frame()
+	return leftClick(cursorWidth+1, f.height-1-f.page()+index-d.offset)
+}
+
+// clickOn is a click on text in the first line that has it, at its last place
+// there: the title AGE stands after AGENT.
+func clickOn(t testing.TB, m Model, text string) tea.MouseMsg {
+	t.Helper()
+	for y, line := range strings.Split(view(m), "\n") {
+		if at := strings.LastIndex(line, text); at >= 0 {
+			return leftClick(ansi.StringWidth(line[:at]), y)
+		}
+	}
+	t.Fatalf("missing %q:\n%s", text, view(m))
+	return tea.MouseMsg{}
+}
+
+func clickText(t testing.TB, m Model, text string) Model {
+	t.Helper()
+	return send(m, clickOn(t, m, text))
+}
+
+func trueColor(t *testing.T) {
+	t.Helper()
+	unsetEnv(t, "NO_COLOR")
+	profile := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
+}
+
+func inputModel(n int) Model {
+	sessions := make([]*model.Session, n)
+	for i := range sessions {
+		name := fmt.Sprintf("flight-%03d", i)
+		agent := []model.AgentKind{model.AgentClaude, model.AgentCodex}[i%2]
+		sessions[i] = &model.Session{ID: name, Agent: agent, Title: name, Path: name, UpdatedAt: goldenNow.Add(-time.Duration(i) * time.Minute)}
+	}
+	for _, s := range sessions {
+		sessions[0].Events = append(sessions[0].Events, model.Event{Kind: model.EventUser, Text: s.Title + "\n" + strings.Repeat("route\n", 30)})
+	}
+	sessions[0].Subagents = sessions[1:]
+	return send(NewModel(sessions, nil), tea.WindowSizeMsg{Width: 80, Height: 12})
+}
+
+func inputScreen(screen string, width, height int) Model {
+	m := send(inputModel(30), tea.WindowSizeMsg{Width: width, Height: height})
+	switch screen {
+	case "timeline":
+		return send(m, "enter", row(0))
+	case "subagents":
+		return openSubagents(m)
+	case "item":
+		return send(m, "enter", row(0), "enter")
+	case "help":
+		return send(m, "?")
+	}
+	return m
+}
+
+func openSubagents(m Model) Model { return send(m, "enter", "tab") }

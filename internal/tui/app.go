@@ -1,13 +1,13 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"time"
 
-	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/x/ansi"
+	"github.com/motoki317/agtlog/internal/agents"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
 	"github.com/sahilm/fuzzy"
@@ -15,39 +15,33 @@ import (
 
 type detailScreen interface {
 	clone() detailScreen
-	setWrap(bool)
-	render(*hit) string
+	frame() frame
 	resize(width, height int)
 }
 
 type Model struct {
-	registry        *source.Registry
-	sessions        []*model.Session
-	visible         []*model.Session
-	visibleProjects int
-	visibleCost     model.Cost
-	costs           []model.CostGroup
-	filter          textinput.Model
-	filtering       bool
-	sortState       sortState
-	agent           model.AgentKind
-	detail          detailScreen
-	detailStack     []detailScreen
-	scroll
-	tab             int
-	saved           [len(topViews)]anchor
-	filterSelection anchor
-	width           int
-	height          int
-	helpScroll      scroll
-	helpOpen        bool
-	status          string
-	watchingRoots   int
-	theme           Theme
-	styles          styles
-	absoluteTime    bool
-	now             func() time.Time
-	ctx             context.Context
+	viewState
+	registry      *source.Registry
+	sessions      []*model.Session
+	visible       []*model.Session
+	costs         []model.CostGroup // The total comes first. Empty on Sessions.
+	text          []renderedRow     // What a passive top screen shows.
+	agents        []model.AgentKind // The choices of the agent filter.
+	agent         model.AgentKind
+	filter        string
+	detail        detailScreen
+	detailStack   []detailScreen
+	width         int
+	height        int
+	help          viewState
+	helpOpen      bool
+	status        string
+	lastEscape    time.Time
+	watchingRoots int
+	styles        styles
+	clockTime     bool
+	now           func() time.Time
+	ctx           context.Context
 	// Generation counters tag async commands. A result applies only where its
 	// generation still matches, so a superseded command cannot apply stale data.
 	refreshGeneration   uint64
@@ -78,19 +72,18 @@ func NewModelWithContextAndTheme(ctx context.Context, sessions []*model.Session,
 }
 
 func newModelWithClockAndTheme(sessions []*model.Session, registry *source.Registry, now func() time.Time, theme Theme) Model {
-	filter := textinput.New()
-	filter.Prompt = "/"
-	filter.CharLimit = 128
-	styleSet := newStyles(theme)
-	m := Model{registry: registry, sessions: append([]*model.Session(nil), sessions...), filter: filter, width: 80, height: 24, theme: theme, styles: styleSet, now: now, ctx: context.Background()}
+	m := Model{
+		viewState: viewState{tab: topSessions, by: model.ByAgent},
+		registry:  registry, sessions: append([]*model.Session(nil), sessions...),
+		width: 80, height: 24, styles: newStyles(theme), now: now, ctx: context.Background(),
+	}
 	m.rebuildList()
 	return m
 }
 
-func (m Model) ThemeName() string { return m.theme.Name }
-
 func (m Model) WithWatchingRoots(count int) Model {
 	m.watchingRoots = max(0, count)
+	m.syncList(m.listPlace())
 	return m
 }
 
@@ -102,6 +95,7 @@ func (m Model) WithDiscoveryProgress(progress func() (completed, total int, know
 	m.discoveryProgress = progress
 	m.discoveryTouched = make(map[string]bool)
 	m.readDiscoveryProgress()
+	m.refilter()
 	return m
 }
 
@@ -140,6 +134,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.detail != nil {
 		m.detail = m.detail.clone()
 	}
+	m.detailStack = slices.Clone(m.detailStack)
 	var cmd tea.Cmd
 	switch msg := msg.(type) {
 	case ageTickMsg:
@@ -163,11 +158,30 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	default:
 		if item, ok := m.detail.(*itemView); ok {
 			cmd = item.update(msg)
-		} else if m.filtering {
-			cmd = m.editFilter(msg)
 		}
 	}
+	m.layout()
 	return m, cmd
+}
+
+// layout fits the state to what the screen shows, so that frame only reads it.
+func (m *Model) layout() {
+	m.text = m.textRows()
+	m.passive = m.text != nil
+	count := len(m.visible)
+	switch {
+	case m.passive:
+		count = len(m.text)
+	case m.tab == topCost:
+		count = len(m.costs)
+	}
+	m.bound(count, m.topFrame().page())
+	if m.helpOpen {
+		m.help.bound(len(m.helpRows()), m.height-2)
+	}
+	if f := m.frame(); f.view.onControl {
+		_, f.view.onControl = f.focused()
+	}
 }
 
 func (m *Model) ageTick() tea.Cmd {
@@ -255,18 +269,18 @@ func (m *Model) handleSessionUpdate(update source.SessionUpdate) tea.Cmd {
 			openChanged = openChanged || session.Path == open.path
 		}
 	}
-	m.applySessionUpdate(update)
 	if update.DiscoveryComplete {
-		m.readDiscoveryProgress()
 		m.discoveryLoading = false
 		m.discoveryProgress = nil
-		m.discoveryTouched = nil
 		m.discoveryErr = update.DiscoveryErr
 		if update.DiscoveryErr != nil {
-			m.status = "discovery: " + model.TerminalLine(update.DiscoveryErr.Error(), 160)
 			// No watcher runs after initial discovery fails.
 			m.watchingRoots = 0
 		}
+	}
+	m.applySessionUpdate(update)
+	if update.DiscoveryComplete {
+		m.discoveryTouched = nil
 	}
 	if isOpen {
 		return m.reconcileOpenDetail(open, openChanged)
@@ -275,9 +289,9 @@ func (m *Model) handleSessionUpdate(update source.SessionUpdate) tea.Cmd {
 }
 
 func (m *Model) resize(size tea.WindowSizeMsg) tea.Cmd {
-	selected := m.listPosition()
-	m.width, m.height = max(1, size.Width), max(3, size.Height)
-	m.syncList(selected)
+	place := m.listPlace()
+	m.width, m.height = max(1, size.Width), max(1, size.Height)
+	m.syncList(place)
 	if m.detail != nil {
 		m.detail.resize(m.width, m.height)
 	}
@@ -288,65 +302,39 @@ func (m *Model) resize(size tea.WindowSizeMsg) tea.Cmd {
 	return nil
 }
 
-func (m *Model) editFilter(msg tea.Msg) tea.Cmd {
-	before := m.filter.Value()
-	selected := m.listPosition()
-	var cmd tea.Cmd
-	m.filter, cmd = m.filter.Update(msg)
-	if before != m.filter.Value() {
-		m.applyFilter()
-		if selected.key == "" {
-			selected = m.filterSelection
-		}
-		m.syncList(selected)
-	}
-	return cmd
-}
-
-func (m *Model) activateDetailSelection() tea.Cmd {
-	detail, ok := m.detail.(*detailState)
-	if !ok {
-		return nil
-	}
+func (m *Model) openDetailRow() tea.Cmd {
+	detail := m.detail.(*detailState)
 	if subagent := detail.focusedSubagent(); subagent != nil {
-		wrap := detail.wrap
-		crumbs := append([]string(nil), detail.crumbs...)
-		if label := detailCrumbLabel(detail.session); label != "" {
-			crumbs = append(crumbs, label)
-		}
-		if detail.tab == tabSubagents {
-			crumbs = append(crumbs, subagentCrumbLabels(detail.session, subagent)...)
-		}
-		m.detailStack = append(m.detailStack, m.detail)
 		child := newDetailStateBase(subagent, m.styles)
-		child.now = m.now()
-		child.absoluteTime = m.absoluteTime
-		child.crumbs = crumbs
-		child.defaultExpanded = detail.defaultExpanded
-		child.wrap = wrap
-		child.subagentSort = detail.subagentSort
+		child.now, child.clockTime = m.now(), m.clockTime
+		child.defaultExpanded, child.sort, child.by = detail.defaultExpanded, detail.sort, detail.by
+		child.crumbs = append(slices.Clone(detail.crumbs), sessionLabel(detail.session))
+		if detail.tab == tabSubagents {
+			child.crumbs = append(child.crumbs, subagentCrumbLabels(detail.session, subagent)...)
+		}
 		child.resize(m.width, m.height)
+		m.detailStack = append(m.detailStack, m.detail)
 		m.detail = child
 		if m.registry == nil {
 			return nil
 		}
 		return m.startChildDetailLoad(child, nil)
 	}
-	if event, exists := detail.focusedEvent(); exists {
-		crumbs := append([]string(nil), detail.crumbs...)
-		if label := detailCrumbLabel(detail.session); label != "" {
-			crumbs = append(crumbs, label)
-		}
-		m.detailStack = append(m.detailStack, m.detail)
-		item := newItemViewWithState(event, detail.session.Agent, crumbs, m.width, m.height, m.styles, m.now(), detail.wrap)
-		m.itemGeneration++
-		item.ctx = m.ctx
-		item.generation = m.itemGeneration
-		item.focusKey = detail.focusKey()
-		m.detail = item
-		return item.requestRaw()
+	event, exists := detail.focusedEvent()
+	if !exists {
+		return nil
 	}
-	return nil
+	m.detailStack = append(m.detailStack, m.detail)
+	item, cmd := m.newItemView(event, detail)
+	m.detail = item
+	return cmd
+}
+
+func (m *Model) newItemView(event model.Event, parent *detailState) (*itemView, tea.Cmd) {
+	item := newItemView(event, parent.session.Agent, parent.path(), m.width, m.height, m.styles, m.now())
+	m.itemGeneration++
+	item.ctx, item.generation, item.focusKey = m.ctx, m.itemGeneration, parent.focusKey()
+	return item, item.requestRaw()
 }
 
 // previous is the screen being replaced, or nil when opening a new one.
@@ -398,18 +386,22 @@ func (m *Model) failLoadingChildDetails(err error) {
 }
 
 func (m *Model) openListSelection() tea.Cmd {
-	if m.count == 0 {
+	if m.passive {
 		return nil
 	}
-	index := m.cursor
-	m.detailStack = nil
-	session := m.visible[index]
-	if m.tab == tabSessionCosts {
-		session = m.costs[index].Session
+	var session *model.Session
+	switch m.tab {
+	case topSessions:
+		session = m.visible[m.cursor]
+	case topCost:
+		session = m.costs[m.cursor].Session
 	}
+	if session == nil {
+		return nil
+	}
+	m.detailStack = nil
 	detail := newDetailStateBase(session, m.styles)
-	detail.now = m.now()
-	detail.absoluteTime = m.absoluteTime
+	detail.now, detail.clockTime = m.now(), m.clockTime
 	var cmd tea.Cmd
 	if m.registry != nil {
 		detail.markLoading(0, nil, nil)
@@ -421,11 +413,8 @@ func (m *Model) openListSelection() tea.Cmd {
 	return cmd
 }
 
-func detailCrumbLabel(session *model.Session) string {
-	if title := firstLine(session.Title); title != "" {
-		return ansi.Truncate(title, 48, "…")
-	}
-	return model.TerminalLine(session.ID, 48)
+func sessionLabel(session *model.Session) string {
+	return cmp.Or(firstLine(session.Title), model.TerminalLine(session.ID, 0))
 }
 
 func subagentCrumbLabels(root, target *model.Session) []string {
@@ -435,7 +424,7 @@ func subagentCrumbLabels(root, target *model.Session) []string {
 	}
 	labels := make([]string, 0, len(path)-2)
 	for _, session := range path[1 : len(path)-1] {
-		if label := detailCrumbLabel(session); label != "" {
+		if label := sessionLabel(session); label != "" {
 			labels = append(labels, label)
 		}
 	}
@@ -474,7 +463,7 @@ func detailBreadcrumbs(root, target *model.Session) []string {
 		crumbs = append(crumbs, project)
 	}
 	for _, ancestor := range path[:len(path)-1] {
-		if label := detailCrumbLabel(ancestor); label != "" {
+		if label := sessionLabel(ancestor); label != "" {
 			crumbs = append(crumbs, label)
 		}
 	}
@@ -555,21 +544,13 @@ func (m *Model) replacementItemView(previous *itemView, parent *detailState) (*i
 	if !exists || !sameItemEvent(previous.event, event) {
 		return nil, nil, false
 	}
-	crumbs := append([]string(nil), parent.crumbs...)
-	if label := detailCrumbLabel(parent.session); label != "" {
-		crumbs = append(crumbs, label)
-	}
-	offset := previous.intendedYOffset()
-	replacement := newItemViewWithState(event, parent.session.Agent, crumbs, m.width, m.height, m.styles, m.now(), previous.wrap)
-	m.itemGeneration++
-	replacement.ctx = m.ctx
-	replacement.generation = m.itemGeneration
-	rawCmd := replacement.requestRaw()
+	replacement, rawCmd := m.newItemView(event, parent)
 	replacement.focusKey = previous.focusKey
-	replacement.moveTo(offset)
-	if rawCmd != nil {
-		replacement.restoreYOffset = &offset
-	}
+	// The previous record stays until the new one arrives, as the reader's place
+	// in it does.
+	replacement.rawLines = previous.rawLines
+	replacement.rebuild()
+	replacement.place(previous.offset)
 	return replacement, rawCmd, true
 }
 
@@ -589,20 +570,8 @@ func sameItemEvent(previous, replacement model.Event) bool {
 	return previous.Kind != model.EventToolCall || previous.ToolName == replacement.ToolName
 }
 
-func (m *Model) cycleTheme() {
-	m.theme = cycleTheme(m.theme)
-	m.styles = newStyles(m.theme)
-	if m.detail != nil {
-		setDetailScreenStyles(m.detail, m.styles)
-	}
-	for index, detail := range m.detailStack {
-		m.detailStack[index] = detail.clone()
-		setDetailScreenStyles(m.detailStack[index], m.styles)
-	}
-}
-
-func (m *Model) toggleTimeFormat() {
-	m.absoluteTime = !m.absoluteTime
+func (m *Model) toggleClockTime() {
+	m.clockTime = !m.clockTime
 	m.refreshDetailTimes()
 }
 
@@ -612,7 +581,7 @@ func (m *Model) refreshDetailTimes() {
 		screen = screen.clone()
 		if detail, ok := screen.(*detailState); ok {
 			detail.now = now
-			detail.absoluteTime = m.absoluteTime
+			detail.clockTime = m.clockTime
 			detail.rebuild()
 		} else if item, ok := screen.(*itemView); ok {
 			item.setNow(now)
@@ -627,15 +596,13 @@ func (m *Model) refreshDetailTimes() {
 	}
 }
 
-func setDetailScreenStyles(screen detailScreen, styleSet styles) {
-	switch screen := screen.(type) {
-	case *detailState:
-		screen.styles = styleSet
-		screen.rebuild()
-	case *itemView:
-		screen.styles = styleSet
-		screen.rebuild()
+func (m *Model) refresh() tea.Cmd {
+	if m.discoveryLoading || m.registry == nil {
+		return nil
 	}
+	m.status = refreshingStatus
+	m.refreshGeneration++
+	return refreshSessions(m.ctx, m.registry, m.refreshGeneration)
 }
 
 type refreshedMsg struct {
@@ -780,8 +747,7 @@ func (m *Model) refreshOpenOwnership(path string, previous ownershipAttribution)
 		return
 	}
 	copyOwnershipAttribution(root.session, summary)
-	root.updateCosts()
-	if detailViews[root.tab].dimension != "" {
+	if root.tab == tabOverview || root.tab == tabCost {
 		root.rebuild()
 	}
 }
@@ -921,64 +887,116 @@ func cloneSessionGraph(session *model.Session, cloned map[*model.Session]*model.
 	return &copy
 }
 
-func (m *Model) rebuildList() {
-	selected := m.listPosition()
+// rebuild applies a changed setting of the screen that shows.
+func (m *Model) rebuild() {
+	if d, ok := m.detail.(*detailState); ok {
+		d.rebuild()
+	} else {
+		m.rebuildList()
+	}
+}
 
-	state := m.sortState
+func (m *Model) rebuildList() {
+	state := m.sort
 	if !state.active {
 		state = sortState{kind: columnAge, desc: true, active: true}
 	}
 	sortSessions(m.sessions, state)
-	m.applyFilter()
-	m.syncList(selected)
+	m.refilter()
 }
 
-func (m Model) listPosition() anchor { return m.anchor(m.selectedIdentity()) }
+func (m *Model) refilter() {
+	m.saved[m.tab] = m.listPlace()
+	m.applyFilter()
+	m.updateCosts()
+	m.syncList(m.saved[m.tab])
+}
+
+func (m *Model) setFilter(text string) {
+	m.filter = text
+	m.narrow()
+}
+
+// narrow applies a changed filter. When it hides the focused row, the best place
+// to go on is the top.
+func (m *Model) narrow() {
+	m.refilter()
+	if m.selectedIdentity() != m.saved[m.tab].key {
+		m.place(0)
+	}
+}
+
+func (m *Model) openTab(tab int) {
+	if d, ok := m.detail.(*detailState); ok {
+		d.openTab(tab)
+		return
+	}
+	m.saved[m.tab] = m.listPlace()
+	m.tab, m.onControl = tab, false
+	m.updateCosts()
+	m.syncList(m.saved[tab])
+}
+
+// listPlace is the focused row. While no row is listed, it is the last one, so
+// the focus returns with its row.
+func (m *Model) listPlace() anchor {
+	if m.passive && m.tab != topOverview {
+		return m.saved[m.tab]
+	}
+	return m.anchor(m.selectedIdentity())
+}
 
 func (m *Model) listKey(index int) string {
-	if m.tab == tabSessions {
-		return m.visible[index].Identity()
+	if m.tab == topCost {
+		return m.costs[index].Key
 	}
-	return m.costs[index].Key
+	return m.visible[index].Identity()
 }
 
-func (m Model) selectedIdentity() string {
-	if m.count == 0 {
+func (m *Model) selectedIdentity() string {
+	if m.passive || m.count == 0 {
 		return ""
 	}
 	return m.listKey(m.cursor)
 }
 
-func (m *Model) syncList(selected anchor) {
-	count := len(m.visible)
-	if m.tab != tabSessions {
-		count = len(m.costs)
+func (m *Model) syncList(place anchor) {
+	m.layout()
+	if m.passive {
+		m.place(place.row)
+		return
 	}
-	cursor := selected.row
-	for i := range count {
-		if m.listKey(i) == selected.key {
+	cursor := place.row
+	for i := range m.count {
+		if m.listKey(i) == place.key {
 			cursor = i
 			break
 		}
 	}
-	if selected.row == selected.screenRow {
-		selected.screenRow = cursor
+	if place.row == place.screenRow {
+		place.screenRow = cursor
 	}
-	m.restore(cursor, selected.screenRow, count, m.listLayout().rowCapacity)
+	m.restore(cursor, place.screenRow, m.count, m.page)
 }
 
 func (m *Model) applyFilter() {
+	listed := map[model.AgentKind]bool{m.agent: true}
 	candidates := make([]*model.Session, 0, len(m.sessions))
 	for _, session := range m.sessions {
-		if m.agent != "" && session.Agent != m.agent {
-			continue
+		listed[session.Agent] = true
+		if m.agent == "" || session.Agent == m.agent {
+			candidates = append(candidates, session)
 		}
-		candidates = append(candidates, session)
 	}
-	query := model.SessionFilterQuery(m.filter.Value())
+	m.agents = nil
+	for _, definition := range agents.All() {
+		if listed[definition.Kind] {
+			m.agents = append(m.agents, definition.Kind)
+		}
+	}
+	m.visible = candidates
+	query := model.SessionFilterQuery(m.filter)
 	if query == "" {
-		m.visible = candidates
-		m.updateVisibleSummary()
 		return
 	}
 	haystacks := make([]string, len(candidates))
@@ -986,39 +1004,30 @@ func (m *Model) applyFilter() {
 		haystacks[index] = model.SessionFilterText(session)
 	}
 	matches := fuzzy.FindNoSort(query, haystacks)
-	m.visible = make([]*model.Session, 0, len(matches))
-	for _, match := range matches {
-		m.visible = append(m.visible, candidates[match.Index])
+	m.visible = make([]*model.Session, len(matches))
+	for index, match := range matches {
+		m.visible[index] = candidates[match.Index]
 	}
-	m.updateVisibleSummary()
 }
 
-func (m *Model) updateVisibleSummary() {
-	m.updateCosts()
-	projects := make(map[string]bool)
-	for _, s := range m.visible {
-		projects[s.Project] = true
-	}
-	m.visibleProjects = len(projects)
-}
-
-// updateCosts builds only the rows of the current view, because a filter
-// keystroke waits for it.
+// updateCosts builds only what the current tab shows, because a filter keystroke
+// waits for it.
 func (m *Model) updateCosts() {
-	rows := model.CostTree(m.visible, topViews[m.tab].by, time.Local)
-	m.costs, m.visibleCost = rows[1:], rows[0].Cost
+	switch m.tab {
+	case topOverview:
+		m.costs = model.CostTree(m.visible, 0, time.Local)
+	case topCost:
+		m.costs = model.CostTree(m.visible, m.by, time.Local)
+	default:
+		m.costs = nil
+	}
 }
 
-func (m Model) View() string { return m.render(nil) }
+func (m Model) View() string { return m.frame().render(nil) }
 
 // StaticView renders every visible row for output that is not a terminal.
 func (m Model) StaticView() string {
-	contextHeight := 3
-	if m.filtering {
-		contextHeight++
-	}
-	// Four rows hold the session panel borders, its header, and the key bar.
-	m.height = max(m.height, len(m.visible)+contextHeight+4)
-	m.syncList(m.listPosition())
+	m.height = max(m.height, len(m.visible)+m.height-m.page)
+	m.syncList(m.listPlace())
 	return m.View()
 }

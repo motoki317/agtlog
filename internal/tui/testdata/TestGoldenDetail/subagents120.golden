@@ -1,0 +1,10 @@
+╭─ ‹ back  Overview  Timeline  [Subagents (2)]  Cost ──────────────────────────────────────────────────────────────────╮
+│  AGENT    TITLE                                                                      MODEL         STEPS    COST  AGE│
+│› claude   Scout the ridge                                                            opus-4.8         11   $0.44    —│
+│  codex    └─ Map the cavern                                                          gpt-5.6           3   $0.12    —│
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+╰─ starship › Plan route ──────────────────────────────────────────────────────────────────────────────── 1/2  ? help ─╯

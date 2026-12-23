@@ -22,18 +22,18 @@ func BenchmarkDetailBulkExpansion(b *testing.B) {
 		b.ReportAllocs()
 		for range b.N {
 			b.StopTimer()
-			detail.setAllExpanded(false)
+			detail.expandAll(false)
 			b.StartTimer()
-			detail.setAllExpanded(true)
+			detail.expandAll(true)
 		}
 	})
 	b.Run("collapse", func(b *testing.B) {
 		b.ReportAllocs()
 		for range b.N {
 			b.StopTimer()
-			detail.setAllExpanded(true)
+			detail.expandAll(true)
 			b.StartTimer()
-			detail.setAllExpanded(false)
+			detail.expandAll(false)
 		}
 	})
 }

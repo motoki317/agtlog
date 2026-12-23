@@ -1,0 +1,18 @@
+╭─ ‹ back  [Overview]  Timeline  Subagents (2)  Cost ──────────────────────────╮
+│  Title       Plan route                                                      │
+│                                                                              │
+│  Agent       claude                                                          │
+│  Models      opus-4.8, gpt-5.6                                               │
+│  Project     starship                                                        │
+│  Folder      /workspace/starship                                             │
+│  Branch      orbit/alpha                                                     │
+│                                                                              │
+│  Started     2026-01-02 05:44                                                │
+│  Updated     2026-01-02 06:04, just now                                      │
+│                                                                              │
+│  Total cost  $1.28                                                           │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰─ starship › Plan route ───────────────────────────────────────────── ? help ─╯

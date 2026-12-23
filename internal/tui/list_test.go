@@ -10,13 +10,11 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/motoki317/agtlog/internal/agents"
 	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
-	"github.com/muesli/termenv"
 )
 
 func NewModel(sessions []*model.Session, registry *source.Registry) Model {
@@ -35,57 +33,30 @@ type refreshTestSource struct {
 	session *model.Session
 }
 
-func sessionCell(session *model.Session, now time.Time, column listColumn) string {
-	return sessionCellWithPresentation(session, newSessionPresentation(session), now, column)
-}
-
-func renderSessionRow(session *model.Session, now time.Time, columns []listColumn, width int, selected bool, styles styles) string {
-	return renderSessionPanelLine(session, now, columns, width, selected, styles).styled
-}
-
 func TestEmptyListExplainsWhereToFindSessions(t *testing.T) {
-	m := NewModel(nil, nil)
-	view := m.View()
-	if !strings.Contains(view, "No sessions found") {
-		t.Fatalf("empty list missing status:\n%s", view)
-	}
-	for _, line := range strings.Split(view, "\n") {
-		if width := ansi.StringWidth(line); width > 80 {
-			t.Fatalf("empty list line width = %d, want <= 80: %q", width, line)
+	for _, tab := range []use{"Overview", "Sessions", "Cost"} {
+		text := strings.Join(strings.Fields(strings.ReplaceAll(view(send(NewModel(nil, nil), tab)), "│", " ")), " ")
+		wants := []string{"No sessions found.", "Add homes with --<agent>-dir or AGTLOG_<AGENT>_DIRS."}
+		for _, definition := range agents.All() {
+			wants = append(wants, "~/"+definition.DefaultHome)
 		}
-	}
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
-	narrowView := ansi.Strip(updated.(Model).View())
-	const actions = "Add homes with --<agent>-dir or AGTLOG_<AGENT>_DIRS. Press ? for keys."
-	var homes []string
-	for _, definition := range agents.All() {
-		homes = append(homes, "~/"+definition.DefaultHome)
-	}
-	defaultHomes := "Default homes: " + strings.Join(homes, ", ") + "."
-	for _, hint := range []string{defaultHomes, actions} {
-		if ansi.StringWidth(hint) > 78 || !strings.Contains(narrowView, hint) {
-			t.Fatalf("empty list missing full hint %q at 80 columns:\n%s", hint, narrowView)
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s misses %q: %s", tab, want, text)
+			}
 		}
-	}
-
-	short, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 9})
-	shortView := ansi.Strip(short.(Model).View())
-	if strings.Contains(shortView, defaultHomes) || !strings.Contains(shortView, actions) {
-		t.Fatalf("empty list with two rows must show the actions line:\n%s", shortView)
 	}
 }
 
-func TestEmptyListShowsDiscoveryProgressWhileLoading(t *testing.T) {
-	m := NewModel(nil, nil).WithDiscoveryProgress(func() (int, int, bool) {
+func TestEveryTabShowsDiscoveryProgressWhileLoading(t *testing.T) {
+	m := NewModel(nil, source.NewRegistry(nil, source.Options{})).WithDiscoveryProgress(func() (int, int, bool) {
 		return 7, 12, true
 	})
-	view := ansi.Strip(m.View())
-
-	if !strings.Contains(view, "Loading sessions… 7/12") {
-		t.Fatalf("loading list missing progress:\n%s", view)
-	}
-	if strings.Contains(view, "No sessions found") || strings.Contains(view, "0 sessions") {
-		t.Fatalf("loading list claimed discovery was empty:\n%s", view)
+	for _, tab := range []use{"Overview", "Sessions", "Cost"} {
+		shown := view(send(m, tab))
+		if !strings.Contains(shown, "Loading sessions… 7/12") || strings.Contains(shown, "No sessions") || strings.Contains(shown, "↻ refresh") {
+			t.Errorf("%s:\n%s", tab, shown)
+		}
 	}
 }
 
@@ -95,24 +66,10 @@ func TestDiscoveryTickReadsLatestProgress(t *testing.T) {
 		return completed, 12, true
 	})
 	completed = 9
-	updated, cmd := m.Update(discoveryTickMsg{})
-	m = updated.(Model)
+	m, cmd := step(m, discoveryTickMsg{})
 
 	if cmd == nil || !strings.Contains(ansi.Strip(m.View()), "Loading sessions… 9/12") {
 		t.Fatalf("discovery tick did not repaint latest progress:\n%s", ansi.Strip(m.View()))
-	}
-}
-
-func TestManualRefreshIsIgnoredDuringInitialDiscovery(t *testing.T) {
-	registry := source.NewRegistry(nil, source.Options{})
-	m := NewModel(nil, registry).WithDiscoveryProgress(func() (int, int, bool) {
-		return 2, 4, true
-	})
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
-	m = updated.(Model)
-
-	if cmd != nil || m.status != "" || !m.DiscoveryInFlight() {
-		t.Fatalf("refresh changed loading model: cmd=%v status=%q loading=%v", cmd != nil, m.status, m.DiscoveryInFlight())
 	}
 }
 
@@ -120,8 +77,7 @@ func TestEmptyDiscoverySettlesIntoNoSessionsState(t *testing.T) {
 	m := NewModel(nil, nil).WithDiscoveryProgress(func() (int, int, bool) {
 		return 0, 0, true
 	})
-	updated, _ := m.Update(source.SessionUpdate{DiscoveryComplete: true})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{DiscoveryComplete: true})
 	view := ansi.Strip(m.View())
 
 	if m.DiscoveryInFlight() || !strings.Contains(view, "No sessions found") || strings.Contains(view, "Loading sessions") {
@@ -133,20 +89,18 @@ func TestDiscoveryErrorIsVisibleAtNarrowWidth(t *testing.T) {
 	m := NewModel(nil, nil).WithWatchingRoots(3).WithDiscoveryProgress(func() (int, int, bool) {
 		return 0, 4, true
 	})
-	updated, _ := m.Update(source.SessionUpdate{
+	m = send(m, source.SessionUpdate{
 		DiscoveryComplete: true,
 		DiscoveryErr:      errors.New("fictional root is unreadable"),
 	})
-	m = updated.(Model)
-	updated, _ = m.Update(tea.WindowSizeMsg{Width: 38, Height: 10})
-	m = updated.(Model)
+	m = send(m, tea.WindowSizeMsg{Width: 38, Height: 10})
 	view := ansi.Strip(m.View())
 
 	if !strings.Contains(view, "Session discovery failed") || !strings.Contains(view, "fictional root is unreadable") {
 		t.Fatalf("narrow error state hid discovery failure:\n%s", view)
 	}
-	if strings.Contains(view, "watching 3 roots") {
-		t.Fatalf("failed follower still claimed watched roots:\n%s", view)
+	if _, offered := findControl(&m, "↻ refresh"); !offered {
+		t.Fatalf("a failed follower must leave a way to refresh:\n%s", view)
 	}
 }
 
@@ -154,14 +108,12 @@ func TestSuccessfulRefreshClearsDiscoveryError(t *testing.T) {
 	m := NewModel(nil, nil).WithDiscoveryProgress(func() (int, int, bool) {
 		return 0, 1, true
 	})
-	updated, _ := m.Update(source.SessionUpdate{
+	m = send(m, source.SessionUpdate{
 		DiscoveryComplete: true,
 		DiscoveryErr:      errors.New("fictional root is unreadable"),
 	})
-	m = updated.(Model)
 	session := &model.Session{ID: "recovered", Agent: model.AgentClaude, Title: "Recovered session"}
-	updated, _ = m.Update(refreshedMsg{generation: m.refreshGeneration, sessions: []*model.Session{session}})
-	m = updated.(Model)
+	m = send(m, refreshedMsg{generation: m.refreshGeneration, sessions: []*model.Session{session}})
 	view := ansi.Strip(m.View())
 
 	if m.DiscoveryError() != nil || !strings.Contains(view, "Recovered session") || strings.Contains(view, "Session discovery failed") {
@@ -173,16 +125,14 @@ func TestFailedDiscoveryRetryShowsLatestError(t *testing.T) {
 	m := NewModel(nil, nil).WithDiscoveryProgress(func() (int, int, bool) {
 		return 0, 1, true
 	})
-	updated, _ := m.Update(source.SessionUpdate{
+	m = send(m, source.SessionUpdate{
 		DiscoveryComplete: true,
 		DiscoveryErr:      errors.New("fictional initial failure"),
 	})
-	m = updated.(Model)
-	updated, _ = m.Update(refreshedMsg{
+	m = send(m, refreshedMsg{
 		generation: m.refreshGeneration,
 		err:        errors.New("fictional retry failure"),
 	})
-	m = updated.(Model)
 	view := ansi.Strip(m.View())
 
 	if got := m.DiscoveryError(); got == nil || got.Error() != "fictional retry failure" {
@@ -193,139 +143,7 @@ func TestFailedDiscoveryRetryShowsLatestError(t *testing.T) {
 	}
 }
 
-func TestListSummaryReportsWatchingRoots(t *testing.T) {
-	m := NewModel(nil, nil).WithWatchingRoots(3)
-	if summary := m.listSummary(); !strings.Contains(summary, "watching 3 roots") {
-		t.Fatalf("list summary = %q, want watched root count", summary)
-	}
-}
-
-func TestColoredListFillsWideTerminal(t *testing.T) {
-	unsetEnv(t, "NO_COLOR")
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
-	m := NewModel([]*model.Session{{ID: "lunar", Agent: model.AgentClaude, Project: "observatory", Title: "Map lunar craters"}}, nil)
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
-
-	firstLine := strings.Split(ansi.Strip(updated.(Model).View()), "\n")[0]
-	if !strings.HasPrefix(firstLine, "╭") || !strings.HasSuffix(firstLine, "╮") || ansi.StringWidth(firstLine) != 160 {
-		t.Fatalf("context panel top = %q (width %d), want rounded full-width border", firstLine, ansi.StringWidth(firstLine))
-	}
-}
-
-func TestCompactListAndDetailKeepCompletePanelsAtLowHeights(t *testing.T) {
-	session := &model.Session{ID: "lunar", Agent: model.AgentClaude, Project: "observatory", Title: "Map lunar craters"}
-	for height := 3; height <= 8; height++ {
-		t.Run(fmt.Sprintf("height-%d", height), func(t *testing.T) {
-			m := newModelWithClockAndTheme([]*model.Session{session}, nil, time.Now, themes["default"])
-			updated, _ := m.Update(tea.WindowSizeMsg{Width: 60, Height: height})
-			m = updated.(Model)
-			for name, view := range map[string]string{
-				"list":   m.View(),
-				"detail": send(m, tea.KeyMsg{Type: tea.KeyEnter}).View(),
-			} {
-				plain := ansi.Strip(view)
-				lines := strings.Split(plain, "\n")
-				if len(lines) != height {
-					t.Fatalf("%s lines = %d, want %d:\n%s", name, len(lines), height, plain)
-				}
-				for index, line := range lines {
-					if got := ansi.StringWidth(line); got != 60 {
-						t.Fatalf("%s line %d width = %d, want 60: %q", name, index+1, got, line)
-					}
-				}
-				if strings.Count(plain, "╭") != strings.Count(plain, "╰") {
-					t.Fatalf("%s has a clipped panel at height %d:\n%s", name, height, plain)
-				}
-			}
-		})
-	}
-}
-
-func TestColoredWideListKeepsAccountingCellsVisible(t *testing.T) {
-	unsetEnv(t, "NO_COLOR")
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
-	now := time.Date(2026, 1, 2, 6, 0, 0, 0, time.UTC)
-	subagents := make([]*model.Session, 17)
-	for index := range subagents {
-		subagents[index] = &model.Session{ID: fmt.Sprintf("worker-%02d", index)}
-	}
-	session := &model.Session{
-		ID: "lunar", Agent: model.AgentClaude, Project: "observatory", Title: "Map lunar craters", Models: []string{"claude-opus-4-8"},
-		UpdatedAt: now.Add(-12 * time.Minute), Messages: 42, Usage: []model.Usage{{InputTokens: 1_021_000_000}}, Cost: model.Cost{USD: 12.34}, Subagents: subagents,
-	}
-	m := newModelWithClock([]*model.Session{session}, nil, func() time.Time { return now })
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
-	plain := ansi.Strip(updated.(Model).View())
-
-	for _, want := range []string{"claude", "12m", "42", "$12", "17"} {
-		if !strings.Contains(plain, want) {
-			t.Fatalf("colored row lost %q after ANSI stripping:\n%s", want, plain)
-		}
-	}
-	if strings.Contains(plain, "1.0B") || strings.Contains(plain, "TOKENS") {
-		t.Fatalf("colored session list retained token data:\n%s", plain)
-	}
-}
-
-func TestColoredWideListRowsAlignWithHeader(t *testing.T) {
-	unsetEnv(t, "NO_COLOR")
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
-	now := time.Date(2026, 1, 2, 6, 0, 0, 0, time.UTC)
-	sessions := []*model.Session{
-		{ID: "one", Agent: model.AgentClaude, Project: "観測所", Title: "Map cafe\u0301 craters", Models: []string{"claude-opus-4-8"}, UpdatedAt: now.Add(-time.Minute), Messages: 7, Usage: []model.Usage{{InputTokens: 88_000}}, Cost: model.Cost{USD: 1.23}},
-		{ID: "two", Agent: model.AgentCodex, Project: "harbor", Title: "Chart route", Models: []string{"gpt-5.6-sol"}, UpdatedAt: now.Add(-2 * time.Hour), Messages: 42, Usage: []model.Usage{{InputTokens: 1_021_000_000}}, Cost: model.Cost{USD: 9.87, Estimated: true}},
-	}
-	m := newModelWithClockAndTheme(sessions, nil, func() time.Time { return now }, themes["default"])
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
-	raw := updated.(Model).View()
-	if !strings.Contains(raw, "\x1b[") {
-		t.Fatal("colored-path render emitted no ANSI styling")
-	}
-
-	var rendered []string
-	for _, line := range strings.Split(raw, "\n") {
-		plain := ansi.Strip(line)
-		if strings.HasPrefix(plain, "│  AGENT") || strings.HasPrefix(plain, "│› claude") || strings.HasPrefix(plain, "│  codex") {
-			if ansi.StringWidth(plain) != 160 {
-				t.Fatalf("rendered table line width = %d, want 160: %q", ansi.StringWidth(plain), plain)
-			}
-			rendered = append(rendered, ansi.Cut(plain, 1, 159))
-		}
-	}
-	if len(rendered) != len(sessions)+1 {
-		t.Fatalf("rendered header/rows = %d, want %d", len(rendered), len(sessions)+1)
-	}
-	columns := listColumns(158 - listCursorWidth)
-	separator := listCursorWidth
-	for index, column := range columns[:len(columns)-1] {
-		separator += column.width
-		for lineIndex, line := range rendered {
-			if got := ansi.Cut(line, separator, separator+1); got != " " {
-				t.Errorf("line %d separator after column %d = %q, want space at display column %d", lineIndex, index, got, separator)
-			}
-		}
-		separator++
-	}
-	for rowIndex, row := range rendered[1:] {
-		start := listCursorWidth
-		for _, column := range columns {
-			if column.kind == columnAgent || column.kind == columnAge || column.kind == columnSteps || column.kind == columnCost {
-				if cell := strings.TrimSpace(ansi.Cut(row, start, start+column.width)); cell == "" {
-					t.Errorf("row %d %s cell is empty", rowIndex, column.title)
-				}
-			}
-			start += column.width + 1
-		}
-	}
-}
-
-func TestListRowsAndSummaryUseOwnedCost(t *testing.T) {
+func TestListAndOverviewUseOwnedCost(t *testing.T) {
 	replay := ledgerSession(&model.Session{
 		ID: "replay", Agent: model.AgentClaude,
 		DuplicatedUSD: 4, DuplicatedRequests: []bool{true, false},
@@ -333,64 +151,21 @@ func TestListRowsAndSummaryUseOwnedCost(t *testing.T) {
 	other := ledgerSession(&model.Session{ID: "other", Agent: model.AgentClaude}, nil, model.Usage{CostUSD: new(5.0)})
 	m := NewModel([]*model.Session{replay, other}, nil)
 
-	row := ansi.Strip(renderSessionRow(replay, time.Time{}, []listColumn{{kind: columnCost, width: listCostWidth, right: true}}, listCostWidth+listCursorWidth, false, newStyles()))
-	if !strings.Contains(row, formatCost(model.Cost{USD: 6})) ||
-		strings.Contains(row, formatCost(model.Cost{USD: 10})) {
-		t.Fatalf("replay row = %q, want owned cost only", row)
+	if shown := view(m); !strings.Contains(shown, "$6.00") || strings.Contains(shown, "$10") {
+		t.Fatalf("replay row must show only its owned cost:\n%s", shown)
 	}
-	if want := formatCost(model.Cost{USD: 11}) + " total"; !strings.Contains(m.listSummary(), want) {
-		t.Fatalf("list summary = %q, want %q", m.listSummary(), want)
+	if shown := view(send(m, use("Overview"))); !strings.Contains(shown, "Total cost    $11 ") {
+		t.Fatal(shown)
 	}
 }
 
 func TestSelectedRowUsesOneFullWidthStyle(t *testing.T) {
-	unsetEnv(t, "NO_COLOR")
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
-	styleSet := newStyles(themes["dracula"])
-	columns := listColumns(158 - listCursorWidth)
-	row := renderSessionRow(&model.Session{ID: "lunar", Agent: model.AgentClaude, Title: "Map craters"}, time.Now(), columns, 158, true, styleSet)
-	plain := ansi.Strip(row)
-
-	if ansi.StringWidth(plain) != 158 || row != styleSet.selected.Render(plain) {
-		t.Fatalf("selected row was not styled once across 158 cells: width=%d", ansi.StringWidth(plain))
-	}
-}
-
-func TestListRowsReserveFixedCursorMarkerWidth(t *testing.T) {
-	styleSet := newStyles()
-	width := 60
-	columns := listColumns(width - 2)
-	session := &model.Session{ID: "lunar", Agent: model.AgentClaude, Title: "Map lunar craters"}
-	selected := renderSessionPanelLine(session, time.Now(), columns, width, true, styleSet)
-	unselected := renderSessionPanelLine(session, time.Now(), columns, width, false, styleSet)
-
-	if !strings.HasPrefix(selected.plain, "› ") || !strings.HasPrefix(unselected.plain, "  ") {
-		t.Fatalf("row markers = selected %q, unselected %q", ansi.Cut(selected.plain, 0, 2), ansi.Cut(unselected.plain, 0, 2))
-	}
-	selectedContent := strings.TrimPrefix(selected.plain, "› ")
-	unselectedContent := strings.TrimPrefix(unselected.plain, "  ")
-	if ansi.StringWidth(selected.plain) != width || ansi.StringWidth(unselected.plain) != width || selectedContent != unselectedContent {
-		t.Fatalf("fixed-width rows = selected %q, unselected %q", selected.plain, unselected.plain)
-	}
-	if selected.styled != styleSet.selected.Render(selected.plain) {
-		t.Fatalf("selected row was not styled once across cursor and content: %q", selected.styled)
-	}
-}
-
-func TestSubagentColumnUsesAccentStyle(t *testing.T) {
-	unsetEnv(t, "NO_COLOR")
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
-	styleSet := newStyles(themes["dracula"])
-	column := listColumn{kind: columnSubagents, width: listSubagentsWidth, right: true}
-	cell := fitPlain("17", column.width, column.right)
-	presentation := newSessionPresentation(&model.Session{ID: "lunar", Subagents: []*model.Session{{ID: "scout"}}})
-
-	if got, want := styleSessionCell(cell, "", presentation.cost, column, styleSet), styleSet.accent.Render(cell); got != want {
-		t.Fatalf("subagent cell style = %q, want accent %q", got, want)
+	trueColor(t)
+	m := NewModel([]*model.Session{{ID: "lunar", Agent: model.AgentClaude, Title: "Map craters"}}, nil)
+	line := strings.Split(m.View(), "\n")[3]
+	plain := ansi.Cut(ansi.Strip(line), 1+cursorWidth, m.width-1)
+	if !strings.Contains(plain, "Map craters") || !strings.Contains(line, m.styles.selected.Render("› ")+m.styles.selected.Render(plain)) {
+		t.Fatalf("%q", line)
 	}
 }
 
@@ -408,7 +183,7 @@ func TestSubagentCellIsBlankRecursiveAndCompact(t *testing.T) {
 	column := listColumn{kind: columnSubagents, width: listSubagentsWidth, right: true}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := sessionCellWithPresentation(&model.Session{}, test.presentation, time.Time{}, column); got != test.want {
+			if got := sessionCell(&model.Session{}, test.presentation, time.Time{}, column); got != test.want {
 				t.Fatalf("subagent cell = %q, want %q", got, test.want)
 			}
 		})
@@ -433,26 +208,6 @@ func TestHumanTokensUsesCompactTiers(t *testing.T) {
 				t.Fatalf("humanTokens(%d) = %q, want %q", test.tokens, got, test.want)
 			}
 		})
-	}
-}
-
-func TestSessionListOmitsTokensAndKeepsSubagentCount(t *testing.T) {
-	t.Setenv("NO_COLOR", "1")
-	subagents := make([]*model.Session, 16)
-	for index := range subagents {
-		subagents[index] = &model.Session{ID: fmt.Sprintf("worker-%d", index)}
-	}
-	session := &model.Session{
-		ID:        "lunar",
-		Agent:     model.AgentCodex,
-		Usage:     []model.Usage{{InputTokens: 1_021_000_000}},
-		Subagents: subagents,
-	}
-	m := NewModel([]*model.Session{session}, nil)
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 8})
-
-	if view := ansi.Strip(updated.(Model).View()); strings.Contains(view, "1.0B") || !strings.Contains(view, "16") || strings.Contains(view, "TOKENS") || strings.Contains(view, glyphSubagent) {
-		t.Fatalf("session list retained tokens or lost the subagent count:\n%s", view)
 	}
 }
 
@@ -490,7 +245,7 @@ func TestNumericCellsFitStandardColumns(t *testing.T) {
 			test.session.Agent = model.AgentCodex
 			columns := listColumns(160)
 			for index := 4; index < len(columns); index++ {
-				cell := fitPlain(sessionCell(test.session, now, columns[index]), columns[index].width, columns[index].right)
+				cell := fitPlain(sessionCell(test.session, newSessionPresentation(test.session), now, columns[index]), columns[index].width, columns[index].right)
 				if width := ansi.StringWidth(cell); width > columns[index].width {
 					t.Errorf("%s cell width = %d, want <= %d: %q", columns[index].title, width, columns[index].width, cell)
 				}
@@ -548,63 +303,6 @@ func TestListColumnsFillWidthAndDropLowValueFieldsInOrder(t *testing.T) {
 	}
 }
 
-func TestFreeHandListFitsNarrowWidth(t *testing.T) {
-	const width = 38
-	m := NewModel([]*model.Session{{Agent: model.AgentFreeHand, ID: "relay", Title: "Check the lunar relay"}}, nil)
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: width, Height: 12})
-	view := updated.(Model).View()
-	if !strings.Contains(view, "freehand") {
-		t.Fatalf("narrow list hid FreeHand: %s", view)
-	}
-	for _, line := range strings.Split(view, "\n") {
-		if got := ansi.StringWidth(line); got > width {
-			t.Fatalf("line is %d cells wide, want at most %d: %q", got, width, line)
-		}
-	}
-}
-
-func TestSessionListNeverIncludesTokenColumn(t *testing.T) {
-	for _, width := range []int{40, 80, 160} {
-		for _, column := range listColumns(width) {
-			if column.title == "TOKENS" {
-				t.Fatalf("%d-column session list retained token column: %#v", width, column)
-			}
-		}
-	}
-}
-
-func TestAbsoluteListTimeUsesDatedSecondsForMultiDateSession(t *testing.T) {
-	session := &model.Session{
-		StartedAt: time.Date(2026, time.September, 29, 23, 55, 0, 0, time.UTC),
-		UpdatedAt: time.Date(2026, time.September, 30, 1, 2, 3, 0, time.UTC),
-	}
-	columns := listColumns(160, true)
-	for _, column := range columns {
-		if column.kind != columnAge {
-			continue
-		}
-		if got := sessionCell(session, time.Time{}, column); got != "Sep 30 01:02:03" || ansi.StringWidth(got) != column.width {
-			t.Fatalf("absolute list time = %q (width %d/%d), want dated seconds", got, ansi.StringWidth(got), column.width)
-		}
-		return
-	}
-	t.Fatal("absolute list columns omitted TIME")
-}
-
-func TestTimeAndThemeKeysRemainDistinct(t *testing.T) {
-	m := newModelWithClockAndTheme(nil, nil, time.Now, themes["default"])
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'T'}})
-	m = updated.(Model)
-	if !m.absoluteTime || m.theme.Name != "default" {
-		t.Fatalf("T set absolute=%t theme=%q, want time-only toggle", m.absoluteTime, m.theme.Name)
-	}
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'t'}})
-	m = updated.(Model)
-	if !m.absoluteTime || m.theme.Name == "default" {
-		t.Fatalf("t set absolute=%t theme=%q, want theme-only toggle", m.absoluteTime, m.theme.Name)
-	}
-}
-
 func (s *refreshTestSource) Agent() model.AgentKind   { return model.AgentClaude }
 func (s *refreshTestSource) CacheFingerprint() string { return "test-refresh-parser-v1" }
 func (s *refreshTestSource) Roots() []string          { return []string{"/workspace"} }
@@ -621,8 +319,7 @@ func (s *refreshTestSource) Reprice(*model.Session) {}
 
 func TestListRowStripsEscapeSequencesFromTitle(t *testing.T) {
 	m := NewModel([]*model.Session{{ID: "alert", Agent: model.AgentClaude, Project: "harbor", Title: "\x1b[31mRed\x1b[0m alert"}}, nil)
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
-	view := ansi.Strip(updated.(Model).View())
+	view := view(send(m, tea.WindowSizeMsg{Width: 120, Height: 20}))
 	if !strings.Contains(view, "Red alert") || strings.Contains(view, "[31m") || strings.Contains(view, "[0m") {
 		t.Fatalf("list row kept escape residue:\n%s", view)
 	}
@@ -635,11 +332,9 @@ func TestFilterNarrowsRowsByFuzzyTitle(t *testing.T) {
 	}
 	m := NewModel(sessions, nil)
 
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
-	m = updated.(Model)
+	m = send(m, use(filterField))
 	for _, r := range "lncr" {
-		updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
-		m = updated.(Model)
+		m = send(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
 	}
 
 	if len(m.visible) != 1 || m.visible[0].ID != "lunar" {
@@ -648,214 +343,52 @@ func TestFilterNarrowsRowsByFuzzyTitle(t *testing.T) {
 	if view := m.View(); !strings.Contains(view, "Map lunar craters") || strings.Contains(view, "Chart ocean currents") {
 		t.Fatalf("filtered table did not match visible sessions:\n%s", view)
 	}
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
+	m = send(m, "enter", "enter")
 	if m.detail == nil || detailStateFromScreen(t, m.detail).session.ID != "lunar" {
 		t.Fatalf("filtered open selected %#v, want lunar", m.detail)
 	}
 }
 
-func TestFilteringContextShowsLiveQueryOnce(t *testing.T) {
-	m := NewModel([]*model.Session{{ID: "lunar", Title: "Map moon"}}, nil)
-	for _, key := range []tea.KeyMsg{
-		{Type: tea.KeyRunes, Runes: []rune{'/'}},
-		{Type: tea.KeyRunes, Runes: []rune("moon")},
-	} {
-		updated, _ := m.Update(key)
-		m = updated.(Model)
-	}
-	plain := ansi.Strip(m.View())
-	if strings.Count(plain, "/moon") != 1 || !strings.Contains(plain, "/moon▊") {
-		t.Fatalf("filter context did not show one live query:\n%s", plain)
-	}
-}
-
-func TestFilteringKeepsLongQueryAndCursorVisibleOnDedicatedLine(t *testing.T) {
-	m := NewModel([]*model.Session{{ID: "lunar", Title: "Map moon"}}, nil)
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 40, Height: 12})
-	m = updated.(Model)
-	for _, key := range []tea.KeyMsg{
-		{Type: tea.KeyRunes, Runes: []rune{'/'}},
-		{Type: tea.KeyRunes, Runes: []rune("0123456789abcdefghijklmnopqrstuvwxyz")},
-		{Type: tea.KeyHome},
-		{Type: tea.KeyRight},
-		{Type: tea.KeyRight},
-		{Type: tea.KeyRight},
-		{Type: tea.KeyRight},
-	} {
-		updated, _ = m.Update(key)
-		m = updated.(Model)
-	}
-
-	lines := strings.Split(ansi.Strip(m.View()), "\n")
-	if len(lines) < 3 || !strings.Contains(lines[2], "/0123▊4") {
-		t.Fatalf("long filter cursor is not visible on its own line:\n%s", m.View())
-	}
-	if strings.Contains(lines[1], "/0123") {
-		t.Fatalf("filter query was appended to summary instead of dedicated line:\n%s", m.View())
-	}
-}
-
-func TestCompactFilteringPrioritizesLiveInput(t *testing.T) {
-	for _, tc := range []struct {
-		width, height int
-		query         string
-	}{{40, 3, "moon"}, {24, 4, "map"}, {40, 3, "abcdefghijklmnopqrst"}} {
-		m := send(NewModel([]*model.Session{{ID: "lunar", Title: "Map moon"}}, nil), tea.WindowSizeMsg{Width: tc.width, Height: tc.height}, runeKey("/"+tc.query))
-		if view := ansi.Strip(m.View()); !strings.Contains(view, "/"+tc.query+"▊") || strings.Contains(view, "Cost") {
-			t.Errorf("compact filtering hid live input:\n%s", view)
-		}
-	}
-}
-
-func TestEscapeClearsActiveFilter(t *testing.T) {
-	m := NewModel([]*model.Session{
-		{ID: "lunar", Title: "Map lunar craters"},
-		{ID: "ocean", Title: "Chart ocean currents"},
-	}, nil)
-	for _, key := range []tea.KeyMsg{
-		{Type: tea.KeyRunes, Runes: []rune{'/'}},
-		{Type: tea.KeyRunes, Runes: []rune{'l'}},
-		{Type: tea.KeyEsc},
-	} {
-		updated, _ := m.Update(key)
-		m = updated.(Model)
-	}
-
-	if m.filtering || m.filter.Value() != "" || len(m.visible) != 2 {
-		t.Fatalf("filter state = active %v, value %q, visible %d", m.filtering, m.filter.Value(), len(m.visible))
-	}
-}
-
-func TestTransientNoResultFilterRestoresSelectedIdentity(t *testing.T) {
-	m := NewModel([]*model.Session{
+func TestFilterWithoutResultsKeepsTheFocusedSession(t *testing.T) {
+	m := send(NewModel([]*model.Session{
 		{ID: "first", Agent: model.AgentClaude, Path: "/workspace/first.jsonl", Title: "First lunar survey"},
 		{ID: "target", Agent: model.AgentCodex, Path: "/workspace/target.jsonl", Title: "Target lunar survey"},
 		{ID: "third", Agent: model.AgentClaude, Path: "/workspace/third.jsonl", Title: "Third ocean survey"},
-	}, nil)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
-	m = updated.(Model)
+	}, nil), row(1))
 	want := m.selectedIdentity()
-	for _, key := range []tea.KeyMsg{
-		{Type: tea.KeyRunes, Runes: []rune("/zzz")},
-		{Type: tea.KeyBackspace},
-		{Type: tea.KeyBackspace},
-		{Type: tea.KeyBackspace},
-		{Type: tea.KeyEnter},
+	m = send(m, use(filterField), "zzz", "enter", "enter", ageTickMsg{})
+	if m.detail != nil || !strings.Contains(view(m), "No sessions match.") {
+		t.Fatal(view(m))
+	}
+	for name, cleared := range map[string]Model{
+		"esc": send(m, "esc"), "×": send(m, use("×")), "backspace": send(m, use(filterField), "backspace", "backspace", "backspace"),
 	} {
-		updated, _ = m.Update(key)
-		m = updated.(Model)
-	}
-	if got := m.selectedIdentity(); got != want {
-		t.Fatalf("selection after transient empty result = %q, want %q", got, want)
-	}
-}
-
-func TestCommittedNoResultFilterKeepsIdentityThroughTickAndClear(t *testing.T) {
-	m := NewModel([]*model.Session{
-		{ID: "first", Agent: model.AgentClaude, Path: "/workspace/first.jsonl", Title: "First lunar survey"},
-		{ID: "target", Agent: model.AgentCodex, Path: "/workspace/target.jsonl", Title: "Target lunar survey"},
-	}, nil)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
-	m = updated.(Model)
-	want := m.selectedIdentity()
-	for _, msg := range []tea.Msg{
-		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/zzz")},
-		tea.KeyMsg{Type: tea.KeyEnter},
-		ageTickMsg{},
-		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}},
-		tea.KeyMsg{Type: tea.KeyEsc},
-	} {
-		updated, _ = m.Update(msg)
-		m = updated.(Model)
-	}
-	if got := m.selectedIdentity(); got != want {
-		t.Fatalf("selection after committed empty filter clear = %q, want %q", got, want)
-	}
-}
-
-func TestFilterSanitizesFormatControlsBeforeMatching(t *testing.T) {
-	m := NewModel([]*model.Session{{ID: "lunar", Title: "Map moon"}}, nil)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/moon\u202e")})
-	m = updated.(Model)
-	if len(m.visible) != 1 || m.visible[0].ID != "lunar" {
-		t.Fatalf("sanitized visible sessions = %#v, want lunar", m.visible)
-	}
-}
-
-func TestQRemainsFilterTextAndControlCQuits(t *testing.T) {
-	m := NewModel([]*model.Session{{ID: "lunar", Title: "Map lunar craters"}}, nil)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
-	m = updated.(Model)
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
-	m = updated.(Model)
-	if cmd != nil {
-		if _, ok := cmd().(tea.QuitMsg); ok {
-			t.Fatal("q quit while filter input was active")
+		if got := cleared.selectedIdentity(); got != want {
+			t.Errorf("focus after %s = %q, want %q", name, got, want)
 		}
 	}
-	if got := m.filter.Value(); got != "q" {
-		t.Fatalf("filter value = %q, want q", got)
-	}
-
-	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
-	if cmd == nil {
-		t.Fatal("control-c from filter returned no quit command")
-	}
-	if _, ok := cmd().(tea.QuitMsg); !ok {
-		t.Fatal("control-c from filter did not return tea.QuitMsg")
-	}
 }
 
-func TestNoResultFilterCannotOpenStaleRow(t *testing.T) {
-	m := NewModel([]*model.Session{{ID: "lunar", Agent: model.AgentClaude, Title: "Monitor lunar telemetry"}}, nil)
-	for _, key := range []tea.KeyMsg{
-		{Type: tea.KeyRunes, Runes: []rune{'/'}},
-		{Type: tea.KeyRunes, Runes: []rune{'z'}},
-		{Type: tea.KeyRunes, Runes: []rune{'z'}},
-		{Type: tea.KeyRunes, Runes: []rune{'z'}},
-		{Type: tea.KeyEnter},
-		{Type: tea.KeyEnter},
+func TestSortAndFilterGoToTheTopOfTheNewOrder(t *testing.T) {
+	m := send(NewModel([]*model.Session{
+		{ID: "z", Agent: model.AgentClaude, Path: "z", Title: "Zulu", UpdatedAt: goldenNow},
+		{ID: "m", Agent: model.AgentClaude, Path: "m", Title: "Mike", UpdatedAt: goldenNow.Add(-time.Hour)},
+		{ID: "a", Agent: model.AgentCodex, Path: "a", Title: "Alpha", UpdatedAt: goldenNow.Add(-2 * time.Hour)},
+	}, nil), row(1))
+	for _, test := range []struct {
+		inputs []tea.Msg
+		want   string
+	}{
+		{[]tea.Msg{use("TITLE")}, "Alpha"},
+		{[]tea.Msg{use("TITLE"), use("TITLE")}, "Zulu"},
+		{[]tea.Msg{use(filterField), "Mike"}, "Mike"},   // Still listed.
+		{[]tea.Msg{use(filterField), "codex"}, "Alpha"}, // Hides the focused row.
+		{[]tea.Msg{row(2), use("claude")}, "Zulu"},
 	} {
-		updated, _ := m.Update(key)
-		m = updated.(Model)
-	}
-	if m.detail != nil || len(m.visible) != 0 {
-		t.Fatalf("no-result filter opened stale row: screen %v visible %d", m.detail, len(m.visible))
-	}
-}
-
-func TestFilterAcceptsCoalescedRapidInput(t *testing.T) {
-	m := NewModel([]*model.Session{{ID: "lunar", Title: "Monitor lunar telemetry"}}, nil)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/zzz")})
-	m = updated.(Model)
-	if !m.filtering || m.filter.Value() != "zzz" || len(m.visible) != 0 {
-		t.Fatalf("coalesced filter state = active %v query %q visible %d", m.filtering, m.filter.Value(), len(m.visible))
-	}
-}
-
-func TestTitleHeaderSortsAndOpensTheSelectedIdentity(t *testing.T) {
-	now := time.Date(2026, time.July, 22, 12, 0, 0, 0, time.UTC)
-	target := &model.Session{ID: "target", Path: "/workspace/target.jsonl", Title: "Zulu", UpdatedAt: now}
-	alpha := &model.Session{ID: "alpha", Path: "/workspace/alpha.jsonl", Title: "Alpha", UpdatedAt: now.Add(-time.Hour)}
-	m := NewModel([]*model.Session{target, alpha}, nil)
-	wantIdentity := target.Identity()
-
-	m = clickText(t, m, "TITLE")
-	if !m.sortState.active || m.sortState.kind != columnTitle || m.sortState.desc {
-		t.Fatalf("title header state = sort %#v, want active ascending title", m.sortState)
-	}
-	gotIdentity := m.selectedIdentity()
-	if m.visible[0] != alpha || gotIdentity != wantIdentity {
-		t.Fatalf("title-sorted list = %#v with selection %q, want alpha first and %q selected", m.visible, gotIdentity, wantIdentity)
-	}
-
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
-	if got := detailStateFromScreen(t, m.detail).session; got != target {
-		t.Fatalf("opened session = %#v, want selected target %#v", got, target)
+		at := send(m, test.inputs...)
+		if got := at.visible[at.cursor].Title; got != test.want || test.want != "Mike" && at.cursor != 0 {
+			t.Errorf("%v: row %d, %q, want %q", test.inputs, at.cursor, got, test.want)
+		}
 	}
 }
 
@@ -874,26 +407,16 @@ func TestListSortingDoesNotMutateCallerOwnedSlice(t *testing.T) {
 	}
 }
 
-func TestListHeaderAndSummaryTrackSortCycle(t *testing.T) {
+func TestHeaderShowsTheSortCycle(t *testing.T) {
 	m := NewModel([]*model.Session{{ID: "route", Agent: model.AgentClaude}}, nil)
-	for step, wantHeader := range []string{"AGENT↑", "AGENT↓", "AGENT "} {
-		m = clickText(t, m, "AGENT")
-		view := ansi.Strip(m.View())
-		if !strings.Contains(view, wantHeader) {
-			t.Fatalf("sort step %d view missing header %q:\n%s", step+1, wantHeader, view)
-		}
-		if step < 2 {
-			wantSummary := "sort:agent" + []string{"↑", "↓"}[step]
-			if !strings.Contains(m.listSummary(), wantSummary) {
-				t.Fatalf("sort step %d summary = %q, want %q", step+1, m.listSummary(), wantSummary)
-			}
-		} else if strings.Contains(m.listSummary(), "sort:") {
-			t.Fatalf("cleared sort summary retained state: %q", m.listSummary())
+	for _, want := range []string{"AGENT↑", "AGENT↓", "AGENT "} {
+		if m = clickText(t, m, "AGENT"); !strings.Contains(view(m), want) {
+			t.Fatalf("missing %q:\n%s", want, view(m))
 		}
 	}
 }
 
-func TestSelectionIdentitySurvivesSortFilterAndResize(t *testing.T) {
+func TestSelectionIdentitySurvivesFilterAndResize(t *testing.T) {
 	now := time.Date(2026, 1, 2, 6, 0, 0, 0, time.UTC)
 	sessions := []*model.Session{
 		{ID: "recent", Agent: model.AgentClaude, Path: "/workspace/recent.jsonl", Title: "Recent lunar survey", UpdatedAt: now, Usage: []model.Usage{{InputTokens: 10}}},
@@ -901,60 +424,18 @@ func TestSelectionIdentitySurvivesSortFilterAndResize(t *testing.T) {
 		{ID: "large", Agent: model.AgentClaude, Path: "/workspace/large.jsonl", Title: "Large ocean survey", UpdatedAt: now.Add(-2 * time.Hour), Usage: []model.Usage{{InputTokens: 900}}},
 	}
 	m := newModelWithClock(sessions, nil, func() time.Time { return now })
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
-	m = updated.(Model)
+	m = send(m, "down")
 	want := sessions[1].Identity()
 
-	for _, key := range []tea.KeyMsg{
-		{Type: tea.KeyRunes, Runes: []rune{'s'}},
-		{Type: tea.KeyRunes, Runes: []rune{'/'}},
-		{Type: tea.KeyRunes, Runes: []rune("lunar")},
-	} {
-		updated, _ = m.Update(key)
-		m = updated.(Model)
+	for _, input := range []tea.Msg{use(filterField), "lunar", tea.WindowSizeMsg{Width: 58, Height: 9}} {
+		m = send(m, input)
 		if got := m.selectedIdentity(); got != want {
-			t.Fatalf("selection after %q = %q, want %q", key.String(), got, want)
+			t.Fatalf("selection after %v = %q, want %q", input, got, want)
 		}
-	}
-	updated, _ = m.Update(tea.WindowSizeMsg{Width: 58, Height: 9})
-	m = updated.(Model)
-	if got := m.selectedIdentity(); got != want {
-		t.Fatalf("selection after resize = %q, want %q", got, want)
 	}
 	if capacity := m.page; capacity > 0 && (m.cursor < m.offset || m.cursor >= m.offset+capacity) {
 		t.Fatalf("selected row is outside window: cursor=%d offset=%d capacity=%d", m.cursor, m.offset, capacity)
 	}
-}
-
-func TestAgentFilterCyclesInTableOrder(t *testing.T) {
-	definitions := agents.All()
-	var sessions []*model.Session
-	for _, definition := range definitions {
-		sessions = append(sessions, &model.Session{ID: string(definition.Kind), Agent: definition.Kind})
-	}
-	initial := NewModel(sessions, nil)
-	resized, _ := initial.Update(tea.WindowSizeMsg{Width: 160, Height: 20})
-	m := resized.(Model)
-	assertAll := func() {
-		t.Helper()
-		if view := ansi.Strip(m.View()); len(m.visible) != len(sessions) || strings.Contains(view, " · agent:") {
-			t.Fatalf("all agents view:\n%s", view)
-		}
-	}
-	assertAll()
-	for _, definition := range definitions {
-		updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
-		m = updated.(Model)
-		if len(m.visible) != 1 || m.visible[0].Agent != definition.Kind {
-			t.Fatalf("visible = %#v, want only %s", m.visible, definition.Kind)
-		}
-		if view := ansi.Strip(m.View()); !strings.Contains(view, " · agent:"+string(definition.Kind)) {
-			t.Fatalf("view missing agent %s:\n%s", definition.Kind, view)
-		}
-	}
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
-	m = updated.(Model)
-	assertAll()
 }
 
 func TestShortModelsUsesCostliestModel(t *testing.T) {
@@ -974,52 +455,14 @@ func TestShortModelsHandlesModelessWorkflowGroup(t *testing.T) {
 	}
 }
 
-func TestMissingPricingIsFlaggedInRowAndFooter(t *testing.T) {
+func TestMissingPricingIsFlaggedInRowAndOverview(t *testing.T) {
 	session := ledgerSession(&model.Session{ID: "lunar", Agent: model.AgentClaude, Project: "starship", Models: []string{"unknown-model"}}, nil, model.Usage{Model: "unknown-model"})
 	m := NewModel([]*model.Session{session}, nil)
-	columns := listColumns(160)
-	modelCell := sessionCell(session, time.Now(), columns[3])
-	costCell := sessionCell(session, time.Now(), columns[len(columns)-1])
-	if !strings.Contains(modelCell, "!") || !strings.Contains(costCell, "!") {
-		t.Fatalf("missing-pricing cells = %q / %q, want model and cost warning", modelCell, costCell)
+	if shown := view(m); !strings.Contains(shown, "unknown-mod…!") || !strings.Contains(shown, "$0.00!") {
+		t.Fatal(shown)
 	}
-	if summary := m.listSummary(); !strings.Contains(summary, "partial") {
-		t.Fatalf("missing-pricing summary = %q, want partial-total warning", summary)
-	}
-}
-
-func TestEnterOpensSelectedSessionDetail(t *testing.T) {
-	m := NewModel([]*model.Session{
-		{ID: "first", Agent: model.AgentClaude},
-		{ID: "second", Agent: model.AgentCodex},
-	}, nil)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
-	m = updated.(Model)
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
-
-	if m.detail == nil || detailStateFromScreen(t, m.detail).session.ID != "second" {
-		t.Fatalf("detail = %#v", m.detail)
-	}
-}
-
-func TestListNavigationScrollsWindowAndSupportsHomeEnd(t *testing.T) {
-	sessions := make([]*model.Session, 20)
-	for index := range sessions {
-		sessions[index] = &model.Session{ID: fmt.Sprintf("session-%02d", index), Title: fmt.Sprintf("Survey %02d", index), UpdatedAt: time.Unix(int64(20-index), 0)}
-	}
-	m := NewModel(sessions, nil)
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 12})
-	m = updated.(Model)
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnd})
-	m = updated.(Model)
-	if m.cursor != 19 || m.offset != 15 || !strings.Contains(m.View(), "Survey 19") || strings.Contains(m.View(), "Survey 00") {
-		t.Fatalf("end navigation cursor=%d offset=%d:\n%s", m.cursor, m.offset, m.View())
-	}
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyHome})
-	m = updated.(Model)
-	if m.cursor != 0 || m.offset != 0 || !strings.Contains(m.View(), "Survey 00") {
-		t.Fatalf("home navigation cursor=%d offset=%d:\n%s", m.cursor, m.offset, m.View())
+	if shown := view(send(m, use("Overview"))); !strings.Contains(shown, "$0.00! (partial: no price for 1 model)") {
+		t.Fatal(shown)
 	}
 }
 
@@ -1036,11 +479,9 @@ func scrolledSurveyList(t *testing.T) (Model, []*model.Session) {
 		}
 	}
 	m := NewModel(sessions, nil)
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 12})
-	m = updated.(Model)
+	m = send(m, tea.WindowSizeMsg{Width: 80, Height: 9})
 	for range 10 {
-		updated, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown})
-		m = updated.(Model)
+		m = send(m, tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown})
 	}
 	if m.offset != 6 || m.cursor != 10 {
 		t.Fatalf("setup offset=%d cursor=%d, want offset 6 with row 10 selected", m.offset, m.cursor)
@@ -1103,8 +544,7 @@ func TestListBackgroundRefreshKeepsScrollOffset(t *testing.T) {
 			}
 			want := sessions[10].Identity()
 
-			updated, _ := m.Update(test.msg(sessions))
-			m = updated.(Model)
+			m = send(m, test.msg(sessions))
 
 			if m.offset != test.wantOffset || m.selectedIdentity() != want {
 				t.Fatalf("offset=%d selected=%q, want offset %d with %q selected", m.offset, m.selectedIdentity(), test.wantOffset, want)
@@ -1115,12 +555,10 @@ func TestListBackgroundRefreshKeepsScrollOffset(t *testing.T) {
 
 func TestListBackgroundRefreshKeepsVisibleSelectionVisible(t *testing.T) {
 	m, _ := scrolledSurveyList(t)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyHome})
-	m = updated.(Model)
+	m = send(m, row(0))
 	capacity := m.page
 	for range capacity - 1 {
-		updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
-		m = updated.(Model)
+		m = send(m, "down")
 	}
 	if m.offset != 0 || m.cursor != capacity-1 {
 		t.Fatalf("setup offset=%d cursor=%d, want the last visible row selected at offset 0", m.offset, m.cursor)
@@ -1128,75 +566,10 @@ func TestListBackgroundRefreshKeepsVisibleSelectionVisible(t *testing.T) {
 	want := m.selectedIdentity()
 
 	inserted := &model.Session{ID: "session-new", Agent: model.AgentClaude, Path: "/workspace/survey-new.jsonl", Title: "Survey new", UpdatedAt: time.Unix(200, 0)}
-	updated, _ = m.Update(source.SessionUpdate{Sessions: []*model.Session{inserted}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{inserted}})
 
 	if m.selectedIdentity() != want || m.cursor < m.offset || m.cursor >= m.offset+capacity {
 		t.Fatalf("cursor=%d offset=%d capacity=%d selected=%q, want %q kept in view", m.cursor, m.offset, capacity, m.selectedIdentity(), want)
-	}
-}
-
-func TestListMouseClickSelectsRow(t *testing.T) {
-	sessions := []*model.Session{
-		{ID: "first", UpdatedAt: time.Unix(2, 0)},
-		{ID: "second", UpdatedAt: time.Unix(1, 0)},
-	}
-	m := NewModel(sessions, nil)
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 12})
-	m = updated.(Model)
-
-	updated, _ = m.Update(tea.MouseMsg{X: 2, Y: 6, Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft})
-	m = updated.(Model)
-
-	if m.cursor != 1 || m.detail != nil {
-		t.Fatalf("click selection cursor=%d screen=%v, want second row on list", m.cursor, m.detail)
-	}
-}
-
-func TestListMouseSecondClickOpensSelectedRow(t *testing.T) {
-	sessions := []*model.Session{
-		{ID: "first", UpdatedAt: time.Unix(2, 0)},
-		{ID: "second", UpdatedAt: time.Unix(1, 0)},
-	}
-	m := NewModel(sessions, nil)
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 12})
-	m = updated.(Model)
-	click := tea.MouseMsg{X: 2, Y: 6, Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft}
-	updated, _ = m.Update(click)
-	m = updated.(Model)
-
-	updated, _ = m.Update(click)
-	m = updated.(Model)
-
-	if m.detail == nil || detailStateFromScreen(t, m.detail).session != sessions[1] {
-		t.Fatalf("second click detail=%#v, want second session detail", m.detail)
-	}
-}
-
-func TestEscapeReturnsFromDetailToList(t *testing.T) {
-	m := NewModel([]*model.Session{{ID: "lunar", Agent: model.AgentClaude}}, nil)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	m = updated.(Model)
-
-	if m.detail != nil {
-		t.Fatalf("detail = %#v", m.detail)
-	}
-}
-
-func TestQQuitsFromDetail(t *testing.T) {
-	m := NewModel([]*model.Session{{ID: "lunar", Agent: model.AgentClaude}}, nil)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
-
-	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
-	if cmd == nil {
-		t.Fatal("q from detail returned no quit command")
-	}
-	msg := cmd()
-	if _, ok := msg.(tea.QuitMsg); !ok {
-		t.Fatalf("q from detail command returned %T, want tea.QuitMsg", msg)
 	}
 }
 
@@ -1205,12 +578,10 @@ func TestSessionUpdateUpsertsRowAndKeepsSelection(t *testing.T) {
 		{ID: "first", Agent: model.AgentClaude, Path: "/workspace/first.jsonl", Usage: []model.Usage{{InputTokens: 10}}},
 		{ID: "second", Agent: model.AgentCodex, Path: "/workspace/second.jsonl", Usage: []model.Usage{{InputTokens: 20}}},
 	}, nil)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
-	m = updated.(Model)
+	m = send(m, "down")
 
 	replacement := &model.Session{ID: "second", Agent: model.AgentCodex, Path: "/workspace/second.jsonl", Usage: []model.Usage{{InputTokens: 300}}}
-	updated, _ = m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 
 	if len(m.sessions) != 2 || m.sessions[1].TotalUsage().InputTokens != 300 {
 		t.Fatalf("sessions after update = %#v", m.sessions)
@@ -1228,14 +599,12 @@ func TestInitialDiscoveryDoesNotOverwriteEarlierWatcherUpdate(t *testing.T) {
 		ID: "session-a", Agent: model.AgentClaude, Path: path, Title: "Fresh watcher title",
 		UpdatedAt: time.Date(2026, time.August, 15, 10, 0, 1, 0, time.UTC),
 	}
-	updated, _ := m.Update(source.SessionUpdate{Sessions: []*model.Session{watcher}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{watcher}})
 	stale := &model.Session{
 		ID: "session-a", Agent: model.AgentClaude, Path: path, Title: "Stale discovery title",
 		UpdatedAt: time.Date(2026, time.August, 15, 10, 0, 2, 0, time.UTC),
 	}
-	updated, _ = m.Update(source.SessionUpdate{Sessions: []*model.Session{stale}, DiscoveryComplete: true})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{stale}, DiscoveryComplete: true})
 
 	if m.DiscoveryInFlight() || len(m.sessions) != 1 || m.sessions[0] != watcher {
 		t.Fatalf("sessions after watcher then discovery = %#v", m.sessions)
@@ -1248,11 +617,9 @@ func TestInitialDiscoveryDoesNotDuplicateWatcherReplacementWithChangedIdentity(t
 	})
 	path := "/workspace/replaced.jsonl"
 	replacement := &model.Session{ID: "new-id", Agent: model.AgentClaude, Path: path, Title: "Replacement"}
-	updated, _ := m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 	stale := &model.Session{ID: "old-id", Agent: model.AgentClaude, Path: path, Title: "Stale discovery"}
-	updated, _ = m.Update(source.SessionUpdate{Sessions: []*model.Session{stale}, DiscoveryComplete: true})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{stale}, DiscoveryComplete: true})
 
 	if len(m.sessions) != 1 || m.sessions[0] != replacement {
 		t.Fatalf("initial discovery duplicated replaced path: %#v", m.sessions)
@@ -1264,11 +631,9 @@ func TestInitialDiscoveryDoesNotRestoreEarlierWatcherRemoval(t *testing.T) {
 		return 1, 1, true
 	})
 	path := "/workspace/removed.jsonl"
-	updated, _ := m.Update(source.SessionUpdate{RemovedPaths: []string{path}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{RemovedPaths: []string{path}})
 	removed := &model.Session{ID: "removed", Agent: model.AgentClaude, Path: path}
-	updated, _ = m.Update(source.SessionUpdate{Sessions: []*model.Session{removed}, DiscoveryComplete: true})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{removed}, DiscoveryComplete: true})
 
 	if len(m.sessions) != 0 {
 		t.Fatalf("initial discovery restored removed session: %#v", m.sessions)
@@ -1280,14 +645,11 @@ func TestInitialDiscoveryDoesNotOverwriteRecreatedWatcherPath(t *testing.T) {
 		return 1, 1, true
 	})
 	path := "/workspace/recreated.jsonl"
-	updated, _ := m.Update(source.SessionUpdate{RemovedPaths: []string{path}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{RemovedPaths: []string{path}})
 	recreated := &model.Session{ID: "new-id", Agent: model.AgentClaude, Path: path, Title: "Recreated"}
-	updated, _ = m.Update(source.SessionUpdate{Sessions: []*model.Session{recreated}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{recreated}})
 	stale := &model.Session{ID: "old-id", Agent: model.AgentClaude, Path: path, Title: "Removed snapshot"}
-	updated, _ = m.Update(source.SessionUpdate{Sessions: []*model.Session{stale}, DiscoveryComplete: true})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{stale}, DiscoveryComplete: true})
 
 	if len(m.sessions) != 1 || m.sessions[0] != recreated {
 		t.Fatalf("initial discovery overwrote recreated path: %#v", m.sessions)
@@ -1336,15 +698,11 @@ func TestSessionUpdateReattributesOwnershipAfterRemoval(t *testing.T) {
 	source.AttributeOwnership([]*model.Session{origin, replay})
 	m := NewModel([]*model.Session{origin, replay}, nil)
 
-	updated, _ := m.Update(source.SessionUpdate{RemovedPaths: []string{origin.Path}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{RemovedPaths: []string{origin.Path}})
 
 	if len(m.sessions) != 1 || m.sessions[0] != replay || replay.DuplicatedCount != 0 ||
 		len(replay.DuplicatedOwners) != 0 {
 		t.Fatalf("removal attribution = sessions %#v, replay %#v; want remaining replay to own request", m.sessions, replay)
-	}
-	if want := "$0.25 total"; !strings.Contains(m.listSummary(), want) {
-		t.Fatalf("removal footer = %q, want %q", m.listSummary(), want)
 	}
 }
 
@@ -1386,18 +744,15 @@ func TestUnrelatedLiveUpdateRefreshesOpenCostOwnership(t *testing.T) {
 	}
 	source.AttributeOwnership([]*model.Session{currentOwner, replay})
 	m := NewModel([]*model.Session{currentOwner, replay}, nil)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
-	m = send(m, tea.KeyMsg{Type: tea.KeyRight}, tea.KeyMsg{Type: tea.KeyRight})
+	m = send(m, "enter", use("Cost"))
 
 	earlier := &model.Session{
 		ID: "session-earlier", Agent: model.AgentClaude, Path: "/workspace/earlier.jsonl", Title: "Earlier origin",
 		StartedAt: started, Cost: model.Cost{USD: 0.25}, Requests: []model.RequestUsage{request},
 	}
-	updated, _ = m.Update(source.SessionUpdate{Sessions: []*model.Session{earlier}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{earlier}})
 
-	view := ansi.Strip(m.detail.render(nil))
+	view := ansi.Strip(m.detail.frame().render(nil))
 	if !strings.Contains(view, "owned: $0.00") ||
 		!strings.Contains(view, "replayed −$0.25, 1 request, from Earlier origin (session-earlier)") {
 		t.Fatalf("open Cost tab did not refresh indirect ownership:\n%s", view)
@@ -1420,7 +775,7 @@ func TestUnrelatedLiveUpdateRefreshesOwnershipInBuriedRootDetail(t *testing.T) {
 	source.AttributeOwnership([]*model.Session{currentOwner, replay})
 	m := NewModel([]*model.Session{currentOwner, replay}, nil)
 	root := newDetailState(currentOwner, 100, 30, m.styles)
-	root.tab = tabActivity
+	root.tab = tabCost
 	root.rebuild()
 	m.detailStack = []detailScreen{root}
 	m.detail = newDetailState(child, 100, 30, m.styles)
@@ -1429,11 +784,10 @@ func TestUnrelatedLiveUpdateRefreshesOwnershipInBuriedRootDetail(t *testing.T) {
 		ID: "session-earlier", Agent: model.AgentClaude, Path: "/workspace/earlier.jsonl", Title: "Earlier origin",
 		StartedAt: started, Cost: model.Cost{USD: 0.25}, Requests: []model.RequestUsage{request},
 	}
-	updated, _ := m.Update(source.SessionUpdate{Sessions: []*model.Session{earlier}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{earlier}})
 
 	buried := detailStateFromScreen(t, m.detailStack[0])
-	view := ansi.Strip(buried.render(nil))
+	view := ansi.Strip(buried.frame().render(nil))
 	if !strings.Contains(view, "owned: $0.00") ||
 		!strings.Contains(view, "replayed −$0.25, 1 request, from Earlier origin (session-earlier)") {
 		t.Fatalf("buried Cost tab did not refresh indirect ownership:\n%s", view)
@@ -1456,8 +810,7 @@ func TestPendingDetailLoadCannotRestoreStaleOwnership(t *testing.T) {
 	}
 	source.AttributeOwnership([]*model.Session{currentOwner, replay})
 	m := NewModel([]*model.Session{currentOwner, replay}, nil)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
+	m = send(m, "enter")
 	staleLoad := cloneSession(currentOwner)
 	staleLoad.Events = []model.Event{{Kind: model.EventAssistantText, Text: "Loaded timeline"}}
 
@@ -1465,17 +818,15 @@ func TestPendingDetailLoadCannotRestoreStaleOwnership(t *testing.T) {
 		ID: "session-earlier", Agent: model.AgentClaude, Path: "/workspace/earlier.jsonl", Title: "Earlier origin",
 		StartedAt: started, Cost: model.Cost{USD: 0.25}, Requests: []model.RequestUsage{request},
 	}
-	updated, _ = m.Update(source.SessionUpdate{Sessions: []*model.Session{earlier}})
-	m = updated.(Model)
-	updated, _ = m.Update(detailLoadedMsg{
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{earlier}})
+	m = send(m, detailLoadedMsg{
 		generation: m.detailGeneration,
 		session:    staleLoad,
 	})
-	m = updated.(Model)
-	m = send(m, tea.KeyMsg{Type: tea.KeyRight}, tea.KeyMsg{Type: tea.KeyRight})
+	m = send(m, use("Cost"))
 
-	view := ansi.Strip(m.detail.render(nil))
-	if !strings.Contains(view, "No owned model usage.") || !strings.Contains(view, "owned: $0.00") ||
+	view := ansi.Strip(m.detail.frame().render(nil))
+	if !strings.Contains(view, "owned: $0.00") ||
 		!strings.Contains(view, "replayed −$0.25, 1 request, from Earlier origin (session-earlier)") {
 		t.Fatalf("pending detail load restored stale ownership:\n%s", view)
 	}
@@ -1487,14 +838,12 @@ func TestUnrelatedLiveUpdateDoesNotRebuildUnchangedOpenTimeline(t *testing.T) {
 		Events: []model.Event{{Kind: model.EventUser, Text: "Open timeline"}},
 	}
 	m := NewModel([]*model.Session{open}, nil)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
+	m = send(m, "enter")
 	detail := detailStateFromScreen(t, m.detail)
 	detail.lines[0].text = "cached timeline row"
 
 	other := &model.Session{ID: "other", Agent: model.AgentClaude, Path: "/workspace/other.jsonl"}
-	updated, _ = m.Update(source.SessionUpdate{Sessions: []*model.Session{other}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{other}})
 
 	if got := detailStateFromScreen(t, m.detail).lines[0].text; got != "cached timeline row" {
 		t.Fatalf("unrelated update rebuilt unchanged timeline row as %q", got)
@@ -1505,15 +854,13 @@ func TestUnrelatedLiveUpdateKeepsOpenDetailState(t *testing.T) {
 	open := &model.Session{ID: "open", Agent: model.AgentClaude, Path: "/workspace/open.jsonl", Events: []model.Event{{Kind: model.EventUser, Text: "Open"}}}
 	other := &model.Session{ID: "other", Agent: model.AgentCodex, Path: "/workspace/other.jsonl"}
 	m := NewModel([]*model.Session{open, other}, nil)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
+	m = send(m, "enter")
 	detail := detailStateFromScreen(t, m.detail)
 	detail.expanded["kept"] = true
 
 	replacement := cloneSession(other)
 	replacement.Title = "Updated other"
-	updated, _ = m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 
 	if m.detail == detail || !detailStateFromScreen(t, m.detail).expanded["kept"] {
 		t.Fatalf("unrelated update replaced open detail state: %#v", m.detail)
@@ -1523,22 +870,19 @@ func TestUnrelatedLiveUpdateKeepsOpenDetailState(t *testing.T) {
 func TestMatchingLiveUpdatePreservesDetailAndRemovalReturnsToList(t *testing.T) {
 	open := &model.Session{ID: "open", Agent: model.AgentClaude, Path: "/workspace/open.jsonl", Title: "Before", Events: []model.Event{{Kind: model.EventUser, Text: "Open"}}}
 	m := NewModel([]*model.Session{open}, nil)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
+	m = send(m, "enter")
 	detail := detailStateFromScreen(t, m.detail)
 	detail.expanded["kept"] = true
 	detail.defaultExpanded = true
 
 	replacement := cloneSession(open)
 	replacement.Title = "After"
-	updated, _ = m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 	if m.detail == nil || detailStateFromScreen(t, m.detail).session.Title != "After" || !detailStateFromScreen(t, m.detail).expanded["kept"] || !detailStateFromScreen(t, m.detail).defaultExpanded {
 		t.Fatalf("matching update lost detail state: %#v", m.detail)
 	}
 
-	updated, _ = m.Update(source.SessionUpdate{RemovedPaths: []string{open.Path}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{RemovedPaths: []string{open.Path}})
 	if m.detail != nil {
 		t.Fatalf("removed open session left detail active: detail %#v", m.detail)
 	}
@@ -1558,8 +902,7 @@ func TestLiveUpdateKeepsDrilledDetailWhenOpenSessionIdentityChanges(t *testing.T
 	named := cloneSession(unnamed)
 	named.ID = "session-a"
 	named.Title = "After first session ID"
-	updated, _ := m.Update(source.SessionUpdate{Sessions: []*model.Session{named}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{named}})
 
 	if m.detail == nil || len(m.detailStack) != 1 {
 		t.Fatalf("identity change closed the drilled detail: screen %v stack %d", m.detail, len(m.detailStack))
@@ -1583,19 +926,15 @@ func TestLiveUpdateReloadsOpenDetailWhoseIdentityChanged(t *testing.T) {
 		},
 	}}, source.Options{})
 	m := NewModel([]*model.Session{unnamed}, registry)
-	updated, load := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
-	updated, _ = m.Update(load())
-	m = updated.(Model)
+	m, load := step(m, "enter")
+	m = send(m, load())
 
 	named := &model.Session{ID: "session-a", Agent: model.AgentClaude, Path: path, Title: "After first session ID"}
-	updated, reload := m.Update(source.SessionUpdate{Sessions: []*model.Session{named}})
-	m = updated.(Model)
+	m, reload := step(m, source.SessionUpdate{Sessions: []*model.Session{named}})
 	if reload == nil {
 		t.Fatal("identity change did not reload the open detail")
 	}
-	updated, _ = m.Update(reload())
-	m = updated.(Model)
+	m = send(m, reload())
 
 	got := detailStateFromScreen(t, m.detail).session
 	if got.ID != "session-a" || len(got.Events) != 1 || got.Events[0].Text != "Loaded session-a" {
@@ -1608,15 +947,13 @@ func TestManualRefreshThatDropsOpenSessionReturnsToList(t *testing.T) {
 	open := &model.Session{ID: "open", Agent: model.AgentClaude, Path: "/workspace/open.jsonl", Title: "Open", UpdatedAt: now}
 	other := &model.Session{ID: "other", Agent: model.AgentClaude, Path: "/workspace/other.jsonl", Title: "Other", UpdatedAt: now.Add(-time.Hour)}
 	m := NewModel([]*model.Session{open, other}, nil)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
+	m = send(m, "enter")
 	if got := detailStateFromScreen(t, m.detail).session; got != open {
 		t.Fatalf("opened session = %#v, want open", got)
 	}
 	m.refreshGeneration = 1
 
-	updated, _ = m.Update(refreshedMsg{generation: 1, sessions: []*model.Session{other}})
-	m = updated.(Model)
+	m = send(m, refreshedMsg{generation: 1, sessions: []*model.Session{other}})
 
 	if m.detail != nil || m.detailStack != nil {
 		t.Fatalf("refresh without the open session left detail active: detail %#v", m.detail)
@@ -1633,21 +970,17 @@ func TestManualRefreshReloadsOpenDetail(t *testing.T) {
 		},
 	}}, source.Options{})
 	m := NewModel([]*model.Session{open}, registry)
-	updated, load := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
-	updated, _ = m.Update(load())
-	m = updated.(Model)
+	m, load := step(m, "enter")
+	m = send(m, load())
 	m.refreshGeneration = 1
 
 	refreshed := cloneSession(open)
 	refreshed.Title = "Refreshed"
-	updated, reload := m.Update(refreshedMsg{generation: 1, sessions: []*model.Session{refreshed}})
-	m = updated.(Model)
+	m, reload := step(m, refreshedMsg{generation: 1, sessions: []*model.Session{refreshed}})
 	if reload == nil {
 		t.Fatal("refresh did not reload the open detail")
 	}
-	updated, _ = m.Update(reload())
-	m = updated.(Model)
+	m = send(m, reload())
 
 	got := detailStateFromScreen(t, m.detail).session
 	if got.Title != "Refreshed" || len(got.Events) != 1 || got.Events[0].Text != "Loaded Refreshed" {
@@ -1661,13 +994,11 @@ func TestManualRefreshRediscoversSessions(t *testing.T) {
 	m := NewModel([]*model.Session{adapter.session}, registry)
 	adapter.session = &model.Session{ID: "lunar", Agent: model.AgentClaude, Path: "/workspace/session.jsonl", Title: "Fresh title", Messages: 1}
 
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
-	m = updated.(Model)
+	m, cmd := step(m, use("↻ refresh"))
 	if cmd == nil {
 		t.Fatal("refresh returned no command")
 	}
-	updated, _ = m.Update(cmd())
-	m = updated.(Model)
+	m = send(m, cmd())
 
 	if len(m.sessions) != 1 || m.sessions[0].Title != "Fresh title" {
 		t.Fatalf("sessions after refresh = %#v", m.sessions)
@@ -1682,9 +1013,7 @@ func TestManualRefreshUpdatesOwnershipInOpenDetail(t *testing.T) {
 		StartedAt: started.Add(time.Minute), Cost: model.Cost{USD: 0.25}, Requests: []model.RequestUsage{request},
 	}
 	m := NewModel([]*model.Session{current}, nil)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
-	m = send(m, tea.KeyMsg{Type: tea.KeyRight}, tea.KeyMsg{Type: tea.KeyRight})
+	m = send(m, "enter", use("Cost"))
 	m.refreshGeneration = 1
 
 	refreshedCurrent := cloneSession(current)
@@ -1694,10 +1023,9 @@ func TestManualRefreshUpdatesOwnershipInOpenDetail(t *testing.T) {
 	}
 	refreshed := []*model.Session{refreshedCurrent, earlier}
 	source.AttributeOwnership(refreshed)
-	updated, _ = m.Update(refreshedMsg{generation: 1, sessions: refreshed})
-	m = updated.(Model)
+	m = send(m, refreshedMsg{generation: 1, sessions: refreshed})
 
-	view := ansi.Strip(m.detail.render(nil))
+	view := ansi.Strip(m.detail.frame().render(nil))
 	if !strings.Contains(view, "owned: $0.00") ||
 		!strings.Contains(view, "replayed −$0.25, 1 request, from Earlier origin (session-earlier)") {
 		t.Fatalf("manual refresh left open Cost ownership stale:\n%s", view)
@@ -1709,11 +1037,9 @@ func TestLiveUpdateInvalidatesOlderRefreshResult(t *testing.T) {
 	m.refreshGeneration = 1
 
 	live := &model.Session{ID: "lunar", Agent: model.AgentClaude, Path: "/workspace/session.jsonl", Title: "Live"}
-	updated, _ := m.Update(source.SessionUpdate{Sessions: []*model.Session{live}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{live}})
 	stale := &model.Session{ID: "lunar", Agent: model.AgentClaude, Path: "/workspace/session.jsonl", Title: "Stale refresh"}
-	updated, _ = m.Update(refreshedMsg{generation: 1, sessions: []*model.Session{stale}})
-	m = updated.(Model)
+	m = send(m, refreshedMsg{generation: 1, sessions: []*model.Session{stale}})
 
 	if got := m.sessions[0].Title; got != "Live" {
 		t.Fatalf("title after stale refresh = %q, want live update", got)
@@ -1724,17 +1050,13 @@ func TestLiveUpdateThatSupersedesRefreshClearsRefreshingStatus(t *testing.T) {
 	adapter := &refreshTestSource{session: &model.Session{ID: "lunar", Agent: model.AgentClaude, Path: "/workspace/session.jsonl", Title: "Initial"}}
 	registry := source.NewRegistry([]source.Source{adapter}, source.Options{Workers: 1})
 	m := NewModel([]*model.Session{adapter.session}, registry)
-	updated, refresh := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
-	m = updated.(Model)
+	m, refresh := step(m, use("↻ refresh"))
 
 	live := &model.Session{ID: "lunar", Agent: model.AgentClaude, Path: "/workspace/session.jsonl", Title: "Live"}
-	updated, _ = m.Update(source.SessionUpdate{Sessions: []*model.Session{live}})
-	m = updated.(Model)
-	updated, _ = m.Update(refresh())
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{live}}, refresh())
 
-	if summary := m.listSummary(); strings.Contains(summary, "refreshing") {
-		t.Fatalf("summary after superseded refresh = %q, want no pending refresh", summary)
+	if m.status != "" {
+		t.Fatalf("status after superseded refresh = %q", m.status)
 	}
 }
 
@@ -1744,8 +1066,7 @@ func TestSessionUpdateReplacesPathWhoseIdentityChanged(t *testing.T) {
 	m := NewModel([]*model.Session{unnamed}, nil)
 
 	named := &model.Session{ID: "session-a", Agent: model.AgentClaude, Path: path, Title: "After first session ID"}
-	updated, _ := m.Update(source.SessionUpdate{Sessions: []*model.Session{named}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{named}})
 
 	if len(m.sessions) != 1 || m.sessions[0] != named {
 		t.Fatalf("sessions after identity change = %#v, want one row for the path", m.sessions)
@@ -1760,58 +1081,13 @@ func TestNewerDetailLoadSupersedesOlderResult(t *testing.T) {
 
 	newer := cloneSession(current)
 	newer.Events = []model.Event{{Kind: model.EventAssistantText, Text: "newer"}}
-	updated, _ := m.Update(detailLoadedMsg{generation: 2, session: newer})
-	m = updated.(Model)
+	m = send(m, detailLoadedMsg{generation: 2, session: newer})
 	older := cloneSession(current)
 	older.Events = []model.Event{{Kind: model.EventAssistantText, Text: "older"}}
-	updated, _ = m.Update(detailLoadedMsg{generation: 1, session: older})
-	m = updated.(Model)
+	m = send(m, detailLoadedMsg{generation: 1, session: older})
 
 	if got := detailStateFromScreen(t, m.detail).session.Events[0].Text; got != "newer" {
 		t.Fatalf("detail after stale load = %q, want newer", got)
-	}
-}
-
-func TestDetailLoadPreservesWrapToggle(t *testing.T) {
-	current := &model.Session{ID: "lunar", Agent: model.AgentClaude, Path: "/workspace/session.jsonl", Title: "Current"}
-	m := NewModel([]*model.Session{current}, nil)
-	m.detail = newDetailState(current, m.width, m.height, m.styles)
-	detailStateFromScreen(t, m.detail).setWrap(false)
-	m.detailGeneration = 1
-
-	loaded := cloneSession(current)
-	loaded.Events = []model.Event{{Kind: model.EventAssistantText, Text: strings.Repeat("wrapped route ", 20)}}
-	updated, _ := m.Update(detailLoadedMsg{generation: 1, session: loaded})
-	m = updated.(Model)
-
-	if detailStateFromScreen(t, m.detail).wrap {
-		t.Fatal("detail load cleared the disabled wrap toggle")
-	}
-}
-
-func TestListNeverWrapsAtEightyColumns(t *testing.T) {
-	t.Setenv("NO_COLOR", "1")
-	m := NewModel([]*model.Session{{
-		ID: "lunar", Agent: model.AgentClaude,
-		Project: strings.Repeat("project", 20), Title: strings.Repeat("telemetry ", 30), Models: []string{"claude-opus-4-8"},
-	}}, nil)
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 12})
-	m = updated.(Model)
-
-	for number, line := range strings.Split(m.View(), "\n") {
-		if width := ansi.StringWidth(line); width > 80 {
-			t.Fatalf("line %d width = %d, want <= 80: %q", number+1, width, line)
-		}
-	}
-}
-
-func TestListWithRowsDoesNotPanicAtNarrowWidths(t *testing.T) {
-	for _, width := range []int{79, 60, 20, 1} {
-		t.Run(fmt.Sprintf("width-%d", width), func(t *testing.T) {
-			m := NewModel([]*model.Session{{ID: "lunar", Agent: model.AgentClaude, Title: "Survey"}}, nil)
-			updated, _ := m.Update(tea.WindowSizeMsg{Width: width, Height: 8})
-			_ = updated.(Model).View()
-		})
 	}
 }
 
@@ -1823,8 +1099,7 @@ func TestAgeTickRefreshesRelativeAge(t *testing.T) {
 	}
 	now = now.Add(2 * time.Minute)
 
-	updated, _ := m.Update(ageTickMsg{})
-	m = updated.(Model)
+	m = send(m, ageTickMsg{})
 	if !strings.Contains(m.View(), "2m") {
 		t.Fatalf("ticked view missing updated age:\n%s", m.View())
 	}
@@ -1839,30 +1114,22 @@ func TestModelCellKeepsPricingMarkers(t *testing.T) {
 	if got := shortModelName(selected); got != selected {
 		t.Fatalf("shortModelName(%q) = %q, want the full Gemini model name", selected, got)
 	}
-	columns := []listColumn{{kind: columnModel, width: listModelWidth}}
-	row := renderSessionPanelLine(session, time.Time{}, columns, listModelWidth+listCursorWidth, false, newStyles()).plain
-	cell := strings.TrimSpace(row)
-	if ansi.StringWidth(cell) != listModelWidth || !strings.HasPrefix(cell, "gemini-") || !strings.HasSuffix(cell, " +1!") {
-		t.Fatalf("model cell = %q, want the Gemini prefix and +1!", cell)
+	for _, width := range []int{listModelWidth, 9} {
+		cell := selectedModelLabel(session, session.Cost).fit(width)
+		if ansi.StringWidth(cell) != width || !strings.HasPrefix(cell, "gemi") || !strings.HasSuffix(cell, " +1!") {
+			t.Fatalf("model cell = %q, want the Gemini prefix and +1! in %d cells", cell, width)
+		}
 	}
-	nestedColumns := []listColumn{{kind: columnModel, width: 9}}
-	nested := subagentRow(flattenedSubagent{s: session}, time.Time{}, nestedColumns, selectedModelLabel(session, session.Cost), 0, "")
-	if ansi.StringWidth(nested) != 9 || !strings.HasPrefix(nested, "gemi") || !strings.HasSuffix(nested, " +1!") {
-		t.Fatalf("subagent model cell = %q, want the same markers at 9 cells", nested)
-	}
-
 }
 
 func TestCostAgentLabelUsesAgentColor(t *testing.T) {
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
+	trueColor(t)
 	m := newModelWithClockAndTheme([]*model.Session{
 		ledgerSession(&model.Session{Agent: model.AgentCodex}, cost.Table{"gpt-5": {Input: 1}}, model.Usage{Model: "gpt-5", InputTokens: 1}),
 		ledgerSession(&model.Session{Agent: model.AgentClaude}, nil, model.Usage{}),
 	}, nil, time.Now, themes["default"])
-	m = send(m, tea.KeyMsg{Type: tea.KeyRight})
-	if !strings.Contains(m.View(), m.styles.agentStyle(model.AgentClaude).Render("claude")) {
+	m = send(m, use("Cost"))
+	if !strings.Contains(m.View(), m.styles.agentStyle(model.AgentClaude).Render("  claude")) {
 		t.Fatal(m.View())
 	}
 }

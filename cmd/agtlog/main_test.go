@@ -17,11 +17,13 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/motoki317/agtlog/internal/agents"
 	machinecli "github.com/motoki317/agtlog/internal/cli"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
 	"github.com/motoki317/agtlog/internal/tui"
+	"github.com/muesli/termenv"
 )
 
 func TestApplicationContextCancelsOnInterrupt(t *testing.T) {
@@ -432,7 +434,7 @@ func TestMirroredCodexSidecarsStayOneGraphAcrossFrontends(t *testing.T) {
 		t.Fatalf("mirrored TUI cost = %f, want one-home cost %f", mirroredTUISessions[0].OwnedCost().USD, oneTUISessions[0].OwnedCost().USD)
 	}
 	for label, view := range map[string]string{"one-home TUI": oneTUIView, "mirrored TUI": mirroredTUIView} {
-		if !strings.Contains(view, "1 sessions") || !strings.Contains(view, "Orbit survey") || strings.Contains(view, "Scout mirror") {
+		if !strings.Contains(view, " 1/1 ") || !strings.Contains(view, "Orbit survey") || strings.Contains(view, "Scout mirror") {
 			t.Fatalf("%s view does not show one parent-only row:\n%s", label, view)
 		}
 	}
@@ -1010,12 +1012,15 @@ func TestExecuteApplicationPassesSelectedThemeToTUI(t *testing.T) {
 			_ = os.Setenv("NO_COLOR", noColor)
 		}
 	})
+	profile := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
 	factory := func(context.Context, cliOptions) (*source.Registry, error) {
 		return source.NewRegistry(nil, source.Options{}), nil
 	}
 	runner := func(_ context.Context, _ io.Reader, _ io.Writer, initial tui.Model, _ <-chan source.SessionUpdate) error {
-		if got := initial.ThemeName(); got != "nord" {
-			t.Fatalf("TUI theme = %q, want nord", got)
+		if nord := "48;2;46;52;64"; !strings.Contains(initial.View(), nord) {
+			t.Fatalf("the TUI does not use the background of nord, %s:\n%q", nord, initial.View())
 		}
 		return nil
 	}
@@ -1082,22 +1087,27 @@ func TestExecuteTUIWatchedRootCountUsesFilteredRegistryRoots(t *testing.T) {
 				staticSource{session: &model.Session{ID: "claude-session", Agent: model.AgentClaude}, roots: []string{claudeRoot}},
 				staticSource{session: &model.Session{ID: "codex-session", Agent: model.AgentCodex}, roots: []string{codexRoot}},
 			},
-			want: "watching 2 roots",
+			want: "on, watching 2 folders",
 		},
 		{
 			name: "Claude filter excludes Codex root",
 			sources: []source.Source{
 				staticSource{session: &model.Session{ID: "claude-session", Agent: model.AgentClaude}, roots: []string{claudeRoot}},
 			},
-			want: "watching 1 root",
+			want: "on, watching 1 folder",
 		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			registry := source.NewRegistry(test.sources, source.Options{Workers: 1})
-			runner := func(_ context.Context, _ io.Reader, _ io.Writer, initial tui.Model, _ <-chan source.SessionUpdate) error {
-				if view := initial.View(); !strings.Contains(view, test.want) {
-					t.Fatalf("initial view = %q, want %q", view, test.want)
+			runner := func(_ context.Context, _ io.Reader, _ io.Writer, initial tui.Model, updates <-chan source.SessionUpdate) error {
+				var m tea.Model = initial
+				for m.(tui.Model).DiscoveryInFlight() {
+					m, _ = m.Update(<-updates)
+				}
+				m, _ = m.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
+				if !strings.Contains(m.View(), test.want) {
+					t.Fatalf("Overview misses %q:\n%s", test.want, m.View())
 				}
 				return nil
 			}
@@ -1306,8 +1316,14 @@ func TestListQueryMatchesLikeTheTUIFilter(t *testing.T) {
 
 			var m tea.Model = staticModel(t, []*model.Session{session})
 			m, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
-			m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/" + test.query)})
+			// Above the first row stand the column titles, then the filter.
+			for _, key := range []tea.KeyMsg{{Type: tea.KeyUp}, {Type: tea.KeyUp}, {Type: tea.KeyRunes, Runes: []rune(test.query)}} {
+				m, _ = m.Update(key)
+			}
 			tuiMatched := strings.Contains(m.View(), test.shown)
+			if !strings.Contains(m.View(), "filter "+test.query) {
+				t.Fatalf("the filter did not get the query:\n%s", m.View())
+			}
 
 			if cliMatched != test.want || tuiMatched != test.want {
 				t.Fatalf("list --query %q matched = %t, TUI filter matched = %t, want %t", test.query, cliMatched, tuiMatched, test.want)

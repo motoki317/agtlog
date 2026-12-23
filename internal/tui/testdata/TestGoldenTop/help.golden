@@ -1,0 +1,24 @@
+╭─ ‹ back  Help ───────────────────────────────────────────────────────────────╮
+│  Keys                                                                        │
+│  ↑ ↓          Move. ↑ on the first row goes to the controls above it.        │
+│  ← →          Fold or unfold an event, or move along the controls. ← on      │
+│               another row goes to the control used last.                     │
+│  tab          Next tab. shift+tab goes to the previous one.                  │
+│  enter        Do what a click on the focused thing does.                     │
+│  esc          One step back. On the first screen, clear the filter, then     │
+│               quit.                                                          │
+│  ?            Open or close this help.                                       │
+│                                                                              │
+│  Pointer                                                                     │
+│  wheel        Move one row.                                                  │
+│  click        Use a control, or focus a row.                                 │
+│  click again  Open the focused row.                                          │
+│  shift+drag   Select text. In iTerm2, option+drag.                           │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰───────────────────────────────────────────────────────────────────── ? help ─╯

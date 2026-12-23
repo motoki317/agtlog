@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
@@ -22,11 +21,9 @@ const (
 	listTitlePreferred = 40
 	listModelWidth     = 13
 	listAgeWidth       = 4
-	listTimeWidth      = 15
 	listStepsWidth     = 5
 	listSubagentsWidth = 4
 	listCostWidth      = 7
-	listCursorWidth    = 2
 )
 
 var listAgentWidth = func() int {
@@ -59,11 +56,10 @@ const (
 )
 
 type listColumn struct {
-	kind         listColumnKind
-	title        string
-	width        int
-	right        bool
-	absoluteTime bool
+	kind  listColumnKind
+	title string
+	width int
+	right bool
 }
 
 var sessionListColumnOrder = []listColumnKind{
@@ -79,7 +75,6 @@ var sessionListColumnOrder = []listColumnKind{
 
 type sessionPresentation struct {
 	subagent      *flattenedSubagent
-	subagentCost  string
 	cost          model.Cost
 	subagentCount int
 	steps         int
@@ -94,31 +89,8 @@ func newSessionPresentation(session *model.Session) sessionPresentation {
 	}
 }
 
-type listLayout struct {
-	contextHeight, sessionsHeight, rowCapacity int
-	pins
-}
-
-func (m Model) listLayout() listLayout {
-	contextHeight := 3
-	if m.filtering {
-		contextHeight++
-	}
-	if m.height < contextHeight+5 {
-		contextHeight = 0
-	}
-	height := panelHeight(m.height) - contextHeight
-
-	available := height - 2
-	if contextHeight == 0 && m.filtering && available > 1 {
-		available--
-	}
-	p := pinned(available, topViews[m.tab], true)
-	return listLayout{contextHeight, height, available - p.height(), p}
-}
-
-func listColumns(width int, absolute ...bool) []listColumn {
-	return tableColumns(width, len(absolute) > 0 && absolute[0], sessionListColumnOrder, []columnLimit{
+func listColumns(width int) []listColumn {
+	return fitColumns(width, columnSpecs(sessionListColumnOrder), []columnLimit{
 		{columnModel, 0}, {columnSteps, 0}, {columnSubagents, 0}, {columnProject, 0}, {columnAge, 0},
 		{columnTitle, 1}, {columnCost, 0}, {columnAgent, 0},
 	})
@@ -129,11 +101,7 @@ type columnLimit struct {
 	minimum int
 }
 
-func tableColumns(width int, absolute bool, order []listColumnKind, shrink []columnLimit) []listColumn {
-	return fitColumns(width, columnSpecs(absolute, order), shrink)
-}
-
-func columnSpecs(absolute bool, order []listColumnKind) []listColumn {
+func columnSpecs(order []listColumnKind) []listColumn {
 	specs := [...]listColumn{
 		columnAgent:     {title: "AGENT", width: listAgentWidth},
 		columnProject:   {title: "PROJECT", width: listProjectWidth},
@@ -143,9 +111,6 @@ func columnSpecs(absolute bool, order []listColumnKind) []listColumn {
 		columnSteps:     {title: "STEPS", width: listStepsWidth, right: true},
 		columnSubagents: {title: "SUBS", width: listSubagentsWidth, right: true},
 		columnCost:      {title: "COST", width: listCostWidth, right: true},
-	}
-	if absolute {
-		specs[columnAge] = listColumn{title: "TIME", width: listTimeWidth, right: true, absoluteTime: true}
 	}
 	columns := make([]listColumn, len(order))
 	for i, kind := range order {
@@ -204,11 +169,7 @@ func listColumnsWidth(columns []listColumn) int {
 	return total
 }
 
-func (m Model) visibleListColumns() []listColumn {
-	return listColumns(max(0, m.width-2-listCursorWidth), m.absoluteTime)
-}
-
-func sessionCellWithPresentation(session *model.Session, presentation sessionPresentation, now time.Time, column listColumn) string {
+func sessionCell(session *model.Session, presentation sessionPresentation, now time.Time, column listColumn) string {
 	switch column.kind {
 	case columnAgent:
 		return model.TerminalLine(string(session.Agent), 32)
@@ -222,12 +183,6 @@ func sessionCellWithPresentation(session *model.Session, presentation sessionPre
 	case columnModel:
 		return presentation.model.fit(column.width)
 	case columnAge:
-		if column.absoluteTime {
-			return formatDetailTime(session.UpdatedAt, sessionSpansMultipleDates(session))
-		}
-		if presentation.subagent != nil && now.IsZero() {
-			return ""
-		}
 		return formatAge(now, session.UpdatedAt)
 	case columnSteps:
 		return compactCount(int64(presentation.steps), column.width)
@@ -237,9 +192,6 @@ func sessionCellWithPresentation(session *model.Session, presentation sessionPre
 		}
 		return compactCount(int64(presentation.subagentCount), column.width)
 	case columnCost:
-		if presentation.subagent != nil {
-			return presentation.subagentCost
-		}
 		return formatCostWidth(presentation.cost, column.width)
 	default:
 		return ""
@@ -421,392 +373,189 @@ func compactDollars(usd float64, maxWidth int) string {
 	return strings.Repeat("9", max(1, maxWidth))
 }
 
-func (m Model) listView(h *hit) string {
-	layout := m.listLayout()
-	innerWidth := max(0, m.width-2)
-	var context, content []panelLine
-	if layout.contextHeight > 0 {
-		summary := fitPlain(m.listSummary(), innerWidth, false)
-		context = append(context, panelLine{plain: summary})
-	}
-	if m.filtering {
-		line := m.filterInputLine(innerWidth)
-		filter := panelLine{plain: line, styled: m.styles.accent.Render(line)}
-		if layout.contextHeight > 0 {
-			context = append(context, filter)
-		} else if layout.sessionsHeight > 3 {
-			content = append(content, filter)
+// tableLine fills width with one row of cells.
+func (s styles) tableLine(columns []listColumn, width int, agent model.AgentKind, cost model.Cost, value func(listColumn) string) panelLine {
+	var plain, styled strings.Builder
+	for i, column := range columns {
+		if i > 0 {
+			plain.WriteString(" ")
+			styled.WriteString(s.row.Render(" "))
 		}
+		cell := fitPlain(value(column), column.width, column.right)
+		plain.WriteString(cell)
+		styled.WriteString(s.cell(column.kind, agent, cost).Render(cell))
 	}
-	var panels []string
-	if len(context) > 0 {
-		panels = append(panels, renderPanel("agtlog", "", context, m.width, layout.contextHeight, m.styles))
-	}
-	nav := panelNav{views: topViews[:], active: m.tab, scroll: m.scroll, pins: layout.pins, jumpTop: "↑ latest · home"}
-	switch m.tab {
-	case tabSessions:
-		if m.sortState.active && !(m.sortState.kind == columnAge && m.sortState.desc) {
-			nav.jumpTop = "↑ top · home"
-		}
-	case tabSessionCosts:
-		nav.jumpTop = "↑ top · home"
-	default:
-		nav.jumpTop = ""
-	}
-	if m.filtering && layout.sessionsHeight == 3 && layout.contextHeight == 0 {
-		nav.views, nav.active = topViews[m.tab:m.tab+1], 0
-		nav.jumpTop = ""
-		remaining := m.width - 5 - ansi.StringWidth("["+topViews[m.tab].title+"]"+panelSeparator)
-		nav.suffix = strings.TrimSpace(m.filterInputLine(remaining))
-	} else if m.filter.Value() != "" || m.agent != "" {
-		nav.suffix = "filtered"
-	}
-	var columns []listColumn
-	if m.tab == tabSessions {
-		columns = m.visibleListColumns()
-	} else {
-		columns = costColumns(m.width-4, topViews[m.tab], true, m.costs)
-	}
-	content = append(content, nav.pinnedLines(h, layout.contextHeight+1+len(content), innerWidth, columns, m.sortState, m.styles)...)
-	rowCapacity := layout.rowCapacity
-	if m.discoveryLoading {
-		plain := fitPlain(m.discoveryLoadingLabel(), innerWidth, false)
-		content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
-	} else if m.discoveryErr != nil {
-		plain := fitPlain("Session discovery failed.", innerWidth, false)
-		content = append(content, panelLine{plain: plain, styled: m.styles.warning.Render(plain)})
-		if rowCapacity > 1 {
-			plain = fitPlain(model.TerminalLine(m.discoveryErr.Error(), 160), innerWidth, false)
-			content = append(content, panelLine{plain: plain, styled: m.styles.warning.Render(plain)})
-		}
-		if rowCapacity > 2 {
-			plain = fitPlain("Press r to retry; press ? for keys.", innerWidth, false)
-			content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
-		}
-	} else if m.count == 0 && len(m.visible) > 0 {
-		content = append(content, panelLine{plain: "No owned model usage."})
-	} else {
-		for index := m.offset; index < min(m.count, m.offset+m.page); index++ {
-			h.bind(1, layout.contextHeight+1+len(content), innerWidth, "row", index)
-			if m.tab == tabSessions {
-				content = append(content, renderSessionPanelLine(m.visible[index], m.now(), columns, innerWidth, index == m.cursor, m.styles))
-			} else {
-				g := m.costs[index]
-				row, cells := costRow(g, columns, m.visibleCost.USD)
-				content = append(content, renderTableLine(row, cells, g.Agent, g.Cost, columns, innerWidth, index == m.cursor, m.styles))
-			}
-		}
-	}
-	if !m.discoveryLoading && m.discoveryErr == nil && len(m.visible) == 0 {
-		plain := fitPlain("No sessions found.", innerWidth, false)
-		content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
-		if len(m.sessions) == 0 && rowCapacity > 1 {
-			if rowCapacity > 2 {
-				var homes []string
-				for _, definition := range agents.All() {
-					homes = append(homes, "~/"+definition.DefaultHome)
-				}
-				plain := fitPlain("Default homes: "+strings.Join(homes, ", ")+".", innerWidth, false)
-				content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
-			}
-			plain := fitPlain("Add homes with --<agent>-dir or AGTLOG_<AGENT>_DIRS. Press ? for keys.", innerWidth, false)
-			content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
-		}
-	}
-	panels = append(panels, nav.panel(h, layout.contextHeight, m.width, layout.sessionsHeight, content, m.styles))
-	return strings.Join(panels, "\n")
+	padding := strings.Repeat(" ", max(0, width-listColumnsWidth(columns)))
+	return panelLine{plain: plain.String() + padding, styled: styled.String() + s.row.Render(padding)}
 }
 
-func (m Model) filterInputLine(width int) string {
-	if width <= 0 {
-		return ""
-	}
-	runes := []rune(m.filter.Value())
-	// Replace rather than drop, so the filter position, a rune index, still
-	// points at the same rune.
-	for index, r := range runes {
-		if unicode.IsControl(r) || unicode.In(r, unicode.Cf) {
-			runes[index] = ' '
-		}
-	}
-	position := max(0, min(m.filter.Position(), len(runes)))
-	before, after := string(runes[:position]), string(runes[position:])
-	available := max(0, width-1)
-	input := before + "▊" + after
-	if ansi.StringWidth(input) <= available {
-		return fitPlain("/"+input, width, false)
-	}
-	cursorColumn := ansi.StringWidth(before)
-	start := max(0, cursorColumn-max(0, available-2))
-	visible := ansi.Cut(input, start, start+available)
-	if start > 0 && available > 0 {
-		visible = "…" + ansi.Cut(input, start+1, start+available)
-	}
-	return fitPlain("/"+visible, width, false)
-}
-
-func renderListHeaderLine(columns []listColumn, width int, state sortState, styles styles, h *hit, y int) panelLine {
-	markerWidth := min(listCursorWidth, max(0, width))
-	marker := strings.Repeat(" ", markerWidth)
-	if len(columns) == 0 {
-		plain := strings.Repeat(" ", width)
-		return panelLine{plain: plain, styled: styles.header.Render(plain)}
-	}
-	header := tableHeader(columns, state, styles, h, y)
-	padding := strings.Repeat(" ", max(0, width-markerWidth-listColumnsWidth(columns)))
-	return panelLine{plain: marker + header.plain + padding, styled: styles.header.Render(marker) + header.styled + styles.header.Render(padding)}
-}
-
-func tableHeader(columns []listColumn, state sortState, styles styles, h *hit, y int) panelLine {
-	plainCells := make([]string, len(columns))
-	styledCells := make([]string, len(columns))
-	x := 1 + listCursorWidth
-	for index, column := range columns {
-		h.bind(x, y, column.width, "sort", int(column.kind))
-		x += column.width + 1
-		cell := renderHeaderCell(column, state, styles)
-		plainCells[index] = cell.plain
-		styledCells[index] = cell.styled
-	}
-	return panelLine{
-		plain:  strings.Join(plainCells, " "),
-		styled: strings.Join(styledCells, styles.header.Render(" ")),
-	}
-}
-
-func renderHeaderCell(column listColumn, state sortState, styles styles) panelLine {
-	if column.width <= 0 {
-		return panelLine{}
-	}
-	plain := ""
-	if state.active && state.kind == column.kind {
-		titleWidth := column.width - 1
-		title := ansi.Truncate(column.title, titleWidth, "")
-		if column.right {
-			plain = fitPlain(title, titleWidth, true) + sortArrow(state)
-		} else {
-			plain = fitPlain(title+sortArrow(state), column.width, false)
-		}
-	} else {
-		plain = fitPlain(column.title, column.width, column.right)
-	}
-	style := styles.header
-	return panelLine{plain: plain, styled: style.Render(plain)}
-}
-
-func sessionRow(session *model.Session, presentation sessionPresentation, now time.Time, columns []listColumn) (string, []string) {
-	return tableRow(columns, func(c listColumn) string { return sessionCellWithPresentation(session, presentation, now, c) })
-}
-
-func tableRow(columns []listColumn, value func(listColumn) string) (string, []string) {
-	plainCells := make([]string, len(columns))
-	for index, column := range columns {
-		plainCells[index] = fitPlain(value(column), column.width, column.right)
-	}
-	return strings.Join(plainCells, " "), plainCells
-}
-
-func renderSessionPanelLine(session *model.Session, now time.Time, columns []listColumn, width int, selected bool, styles styles) panelLine {
-	presentation := newSessionPresentation(session)
-	body, plainCells := sessionRow(session, presentation, now, columns)
-	return renderTableLine(body, plainCells, session.Agent, presentation.cost, columns, width, selected, styles)
-}
-
-func renderTableLine(body string, plainCells []string, agent model.AgentKind, cost model.Cost, columns []listColumn, width int, selected bool, styles styles) panelLine {
-	markerWidth := min(listCursorWidth, max(0, width))
-	bodyWidth := width - markerWidth
-	marker := fitPlain("  ", markerWidth, false)
-	if selected {
-		marker = fitPlain("› ", markerWidth, false)
-	}
-	plainBody := fitPlain(body, bodyWidth, false)
-	plainRow := marker + plainBody
-	if selected {
-		return panelLine{plain: plainRow, styled: styles.selected.Render(plainRow)}
-	}
-	slack := bodyWidth - listColumnsWidth(columns)
-	if slack < 0 {
-		return panelLine{plain: plainRow}
-	}
-	styledCells := make([]string, len(columns))
-	for index, column := range columns {
-		if (column.kind == columnGroup || column.kind == columnBar) && columns[0].kind == columnGroup && agent != "" {
-			styledCells[index] = styles.agentStyle(agent).Render(plainCells[index])
-			continue
-		}
-		styledCells[index] = styleSessionCell(plainCells[index], agent, cost, column, styles)
-	}
-	padding := strings.Repeat(" ", slack)
-	return panelLine{plain: plainRow, styled: styles.row.Render(marker) + strings.Join(styledCells, styles.row.Render(" ")) + styles.row.Render(padding)}
-}
-
-func styleSessionCell(cell string, agent model.AgentKind, cost model.Cost, column listColumn, styles styles) string {
-	switch column.kind {
+func (s styles) cell(kind listColumnKind, agent model.AgentKind, cost model.Cost) lipgloss.Style {
+	switch kind {
 	case columnAgent:
-		return styles.agentStyle(agent).Render(cell)
+		return s.agentStyle(agent)
+	case columnGroup:
+		if agent != "" {
+			return s.agentStyle(agent)
+		}
+	case columnBar:
+		if agent != "" {
+			return s.agentStyle(agent)
+		}
+		return s.accent
 	case columnAge, columnSteps:
-		return styles.muted.Render(cell)
-	case columnBar, columnSubagents:
-		return styles.accent.Render(cell)
+		return s.muted
+	case columnSubagents:
+		return s.accent
 	case columnCost:
 		if cost.Estimated {
-			return styles.estimated.Render(cell)
+			return s.estimated
 		}
 	case columnModel:
 		if len(cost.MissingPricingModels) > 0 {
-			return styles.warning.Render(cell)
+			return s.warning
 		}
 	}
-	return styles.row.Render(cell)
+	return s.row
 }
 
-func (m Model) listSummary() string {
-	if m.discoveryLoading {
-		state := fmt.Sprintf("Discovering sessions · watching %d roots", m.watchedRootCount())
-		if m.styles.mono {
-			state += " · theme:mono"
+// headers is the row of column titles. With an order, a title sorts by its column.
+func (s styles) headers(columns []listColumn, order *viewState) controlRow {
+	var row controlRow
+	for i, column := range columns {
+		if order == nil {
+			text := fitPlain(column.title, column.width, column.right)
+			row = append(row, control{text: text, styled: s.header.Render(text)})
+		} else {
+			style := s.header.Foreground(s.keyHint.GetForeground())
+			row = append(row, newControl(column.title, column.sortTitle(order.sort), style, func(m *Model) {
+				order.sort = order.sort.press(column.kind)
+				m.rebuild()
+				order.place(0)
+			}))
 		}
-		return state
+		row[i].gap = 1
 	}
-	totalLabel := formatCost(m.visibleCost)
-	if len(m.visibleCost.MissingPricingModels) > 0 {
-		totalLabel += " partial"
+	if len(row) > 0 {
+		row[0].gap = cursorWidth
 	}
-	state := fmt.Sprintf("%d sessions · %d projects · %s total · watching %d roots", len(m.visible), m.visibleProjects, totalLabel, m.watchedRootCount())
-	if query := model.TerminalLine(m.filter.Value(), 24); query != "" && !m.filtering {
-		state += " · /" + query
+	return row
+}
+
+func (column listColumn) sortTitle(order sortState) string {
+	if !order.active || order.kind != column.kind {
+		return fitPlain(column.title, column.width, column.right)
 	}
-	if m.tab == tabSessions && m.sortState.active {
-		state += " · sort:" + sortColumnLabel(m.sortState.kind) + sortArrow(m.sortState)
+	title := ansi.Truncate(column.title, column.width-1, "")
+	if column.right {
+		return fitPlain(title, column.width-1, true) + sortArrow(order)
 	}
-	if m.agent != "" {
-		state += " · agent:" + string(m.agent)
+	return fitPlain(title+sortArrow(order), column.width, false)
+}
+
+const (
+	topOverview = iota
+	topSessions
+	topCost
+)
+
+func (m *Model) topFrame() frame {
+	st, width := m.styles, contentWidth(m.width)
+	f := frame{
+		width: m.width, height: m.height, styles: st, view: &m.viewState,
+		tabs: st.tabs(m.tab, "Overview", "Sessions", "Cost"),
+		rows: []controlRow{m.filterRow()},
+		open: (*Model).openListSelection,
 	}
 	if m.status != "" {
-		state += " · " + m.status
+		f.path = []string{m.status}
 	}
-	if m.styles.mono {
-		state += " · theme:mono"
+	first := "↑ top"
+	if m.tab == topCost {
+		f.rows = append(f.rows, st.dimensions(&m.viewState, topDimensions))
 	}
-	return state
-}
-
-func (m Model) discoveryLoadingLabel() string {
-	if m.discoveryTotalKnown {
-		return fmt.Sprintf("Loading sessions… %d/%d", m.discoveryCompleted, m.discoveryTotal)
-	}
-	return "Loading sessions…"
-}
-
-func (m Model) watchedRootCount() int {
-	return m.watchingRoots
-}
-
-// panelLine pairs a row's plain text with its styled rendering. A panel uses
-// styled only when plain already fills the inner width exactly. Otherwise it
-// renders the fitted plain text in the row style.
-type panelLine struct {
-	plain  string
-	styled string
-}
-
-type panelLabel struct {
-	jump   string
-	plain  string
-	styled string
-}
-
-func renderPanel(title, bottomHint string, content []panelLine, width, height int, styles styles) string {
-	return renderPanelWithLabel(panelLabel{plain: title}, panelLabel{plain: bottomHint}, content, width, height, styles, nil, 0)
-}
-
-func renderPanelWithLabel(title, bottom panelLabel, content []panelLine, width, height int, styles styles, h *hit, y int) string {
-	width, height = max(1, width), max(1, height)
-	if width == 1 {
-		return strings.TrimSuffix(strings.Repeat("|\n", height), "\n")
-	}
-	if height == 1 {
-		return ansi.Truncate(title.plain, width, "…")
-	}
-	border := widthSafeBorder(lipgloss.RoundedBorder())
-	innerWidth := width - 2
-	lines := make([]string, 0, height)
-	top := panelRule(border.Top, title, innerWidth, false, styles, h, y)
-	lines = append(lines, styles.border.Render(border.TopLeft)+top+styles.border.Render(border.TopRight))
-	for index := 0; index < height-2; index++ {
-		line := panelLine{}
-		if index < len(content) {
-			line = content[index]
+	if m.passive {
+		f.rows = append(f.rows, controlRow{{}}) // Sets the text off from the controls.
+		f.line = func(i int) panelLine { return st.line(m.text[i]) }
+	} else if m.tab == topCost {
+		columns := costColumns(width, m.by, true, m.costs)
+		f.rows = append(f.rows, st.headers(columns, nil))
+		f.line = func(i int) panelLine { return st.costLine(columns, width, m.costs[i], m.costs[0].Cost.USD) }
+	} else {
+		columns := listColumns(width)
+		f.rows = append(f.rows, st.headers(columns, &m.viewState))
+		f.line = func(i int) panelLine {
+			session := m.visible[i]
+			p := newSessionPresentation(session)
+			return st.tableLine(columns, width, session.Agent, p.cost, func(c listColumn) string {
+				return sessionCell(session, p, m.now(), c)
+			})
 		}
-		fitted := fitPlain(line.plain, innerWidth, false)
-		rendered := line.styled
-		if rendered == "" || fitted != line.plain {
-			rendered = styles.row.Render(fitted)
-		}
-		lines = append(lines, styles.border.Render(border.Left)+rendered+styles.border.Render(border.Right))
-	}
-	lines = append(lines, styles.border.Render(border.BottomLeft)+panelRule(border.Bottom, bottom, innerWidth, true, styles, h, y+height-1)+styles.border.Render(border.BottomRight))
-	return strings.Join(lines, "\n")
-}
-
-func widthSafeBorder(candidate lipgloss.Border) lipgloss.Border {
-	glyphs := []string{
-		candidate.Top, candidate.Bottom, candidate.Left, candidate.Right,
-		candidate.TopLeft, candidate.TopRight, candidate.BottomLeft, candidate.BottomRight,
-	}
-	for _, glyph := range glyphs {
-		if ansi.StringWidth(glyph) != 1 {
-			return lipgloss.Border{
-				Top: "-", Bottom: "-", Left: "|", Right: "|",
-				TopLeft: "+", TopRight: "+", BottomLeft: "+", BottomRight: "+",
-				MiddleLeft: "+", MiddleRight: "+", Middle: "+", MiddleTop: "+", MiddleBottom: "+",
-			}
+		if !m.sort.active || m.sort.kind == columnAge && m.sort.desc {
+			first = "↑ latest"
 		}
 	}
-	return candidate
+	f.jumps = m.jumps(st, first, "")
+	return f.fit()
 }
 
-func panelRule(rule string, label panelLabel, width int, right bool, st styles, h *hit, y int) string {
-	if width < 4 {
-		return st.border.Render(strings.Repeat(rule, width))
+// filterRow narrows every tab of the top screen.
+func (m *Model) filterRow() controlRow {
+	st := m.styles
+	row := pinned(m.filterControl())
+	if m.filter != "" {
+		row = append(row, st.button("×", func(m *Model) { m.setFilter("") }))
+		row[1].gap = 1
 	}
-	plain := ansi.Truncate(strings.TrimSpace(model.TerminalText(label.plain)), width-3, "…")
-	styled := label.styled
-	if plain != label.plain || styled == "" {
-		styled = st.title.Render(plain)
-	}
-	left, end := "", ""
-	if plain != "" {
-		padded := st.title.Render(" ") + styled + st.title.Render(" ")
-		if right {
-			end = padded
-		} else {
-			left = st.border.Render(rule) + padded
+	if len(m.agents) > 1 {
+		choose := func(name string, kind model.AgentKind) {
+			row = append(row, st.choice(name, m.agent == kind, func(m *Model) {
+				m.agent = kind
+				m.narrow()
+			}))
+		}
+		label := st.label("agent")
+		if m.filter == "" {
+			label.gap += 2 // The place of the ×.
+		}
+		row = append(row, label)
+		choose("all", "")
+		for _, kind := range m.agents {
+			choose(string(kind), kind)
 		}
 	}
-	if label.jump != "" {
-		button := st.selected.Render(" " + label.jump + " ")
-		key := "home"
-		if right {
-			key = "end"
-		}
-		end = button + end
-		h.bind(1+width-ansi.StringWidth(end), y, ansi.StringWidth(button), key, 0)
+	if m.watchingRoots == 0 && !m.discoveryLoading {
+		refresh := st.button("↻ refresh", nil)
+		refresh.run = (*Model).refresh
+		row = append(row, refresh)
 	}
-	if right && h != nil && h.compact != nil {
-		left = st.keyHint.Render(keyBar(h.compact, h, 1, y, width-ansi.StringWidth(end)))
-	}
-	return left + st.border.Render(strings.Repeat(rule, max(0, width-ansi.StringWidth(left+end)))) + end
+	return row
 }
 
-func fitPlain(value string, width int, right bool) string {
-	if width <= 0 {
-		return ""
+// filterControl has no caret: typing appends to the text, and a long text shows
+// its end.
+func (m *Model) filterControl() control {
+	const label, placeholder = "filter ", "agent, project, or title"
+	inner := m.width - 2
+	width := max(2, min(inner-len(label)-3, max(len(placeholder), min(inner/4, 40))))
+	st := m.styles
+	field, cursor := st.row.Underline(true), st.row.Reverse(true)
+	text, style := m.filter, field
+	if text == "" {
+		text, style = placeholder, st.muted.Underline(true)
+	} else if over := ansi.StringWidth(text) - (width - 1); over > 0 {
+		text = ansi.TruncateLeft(text, over+1, "…")
 	}
-	value = ansi.Truncate(value, width, "…")
-	padding := strings.Repeat(" ", max(0, width-ansi.StringWidth(value)))
-	if right {
-		return padding + value
+	at := ansi.StringWidth(text)
+	if m.filter == "" {
+		at = 0
 	}
-	return value + padding
+	text = fitPlain(text, width, false)
+	styled := style.Render(text)
+	if m.focuses(filterField) {
+		styled = style.Render(ansi.Truncate(text, at, "")) + cursor.Render(ansi.Cut(text, at, at+1)) + style.Render(ansi.Cut(text, at+1, width))
+	}
+	return control{
+		name: filterField, text: label + text, styled: st.muted.Render(label) + styled,
+		run: act(func(m *Model) { m.control, m.onControl = filterField, true }),
+	}
 }

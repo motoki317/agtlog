@@ -1,11 +1,10 @@
 package tui
 
 import (
-	"context"
 	"crypto/sha256"
-	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,12 +14,21 @@ import (
 	"github.com/charmbracelet/x/exp/teatest"
 	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/model"
-	"github.com/motoki317/agtlog/internal/source"
 )
 
 var goldenNow = time.Date(2026, 1, 2, 6, 4, 0, 0, time.UTC)
 
-func TestGoldenListFrame(t *testing.T) {
+func goldenModel(width, height int, sessions ...*model.Session) Model {
+	m := newModelWithClock(sessions, nil, func() time.Time { return goldenNow }).WithWatchingRoots(4)
+	return send(m, tea.WindowSizeMsg{Width: width, Height: height})
+}
+
+func requireGolden(t *testing.T, m Model) {
+	t.Helper()
+	teatest.RequireEqualOutput(t, []byte(normalizeGolden(m.View())))
+}
+
+func TestGoldenTop(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	subagent := ledgerSession(&model.Session{
 		ID: "builder", Messages: 3, ToolCalls: 4, Agent: model.AgentClaude, Models: []string{"claude-opus-4-8"},
@@ -44,32 +52,26 @@ func TestGoldenListFrame(t *testing.T) {
 			Models: []string{"gpt-6.1-sol"}, UpdatedAt: goldenNow.Add(-time.Hour), Messages: 2, ToolCalls: 1,
 		}, nil, model.Usage{CostUSD: new(0.02)}),
 	}
-	m := newModelWithClock(sessions, nil, func() time.Time { return goldenNow })
-	tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(80, 16))
-	tm.Send(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
-	final := tm.FinalModel(t, teatest.WithFinalTimeout(2*time.Second)).(Model)
-
-	teatest.RequireEqualOutput(t, []byte(normalizeGolden(final.View())))
-}
-
-func TestGoldenLoadingFrame(t *testing.T) {
-	t.Setenv("NO_COLOR", "1")
-	m := newModelWithClock(nil, nil, func() time.Time { return goldenNow }).WithDiscoveryProgress(func() (int, int, bool) {
-		return 37, 128, true
-	})
-	tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(80, 16))
-	teatest.WaitFor(t, tm.Output(), func(output []byte) bool {
-		return strings.Contains(string(output), "Loading sessions… 37/128")
-	}, teatest.WithDuration(time.Second))
-	if err := tm.Quit(); err != nil {
-		t.Fatal(err)
+	route, survey := goldenCostSession(t), goldenCodexSession()
+	survey.ID, survey.Project, survey.Title, survey.Path = "map", "lunar", "Survey the crater", "/workspace/lunar/map.jsonl"
+	for _, width := range []int{80, 120} {
+		for name, m := range map[string]Model{
+			"sessions":  goldenModel(width, 12, sessions...),
+			"overview":  send(goldenModel(width, 12, sessions...), use("Overview")),
+			"filter":    send(goldenModel(width, 12, sessions...), use(filterField), "relay"),
+			"cost":      send(goldenModel(width, 12, route, survey), use("Cost")),
+			"cost-tree": send(goldenModel(width, 14, route, survey), use("Cost"), use("month"), use("model")),
+		} {
+			t.Run(name+strconv.Itoa(width), func(t *testing.T) { requireGolden(t, m) })
+		}
 	}
-	final := tm.FinalModel(t, teatest.WithFinalTimeout(2*time.Second)).(Model)
-
-	teatest.RequireEqualOutput(t, []byte(normalizeGolden(final.View())))
+	t.Run("loading", func(t *testing.T) {
+		requireGolden(t, goldenModel(80, 8).WithDiscoveryProgress(func() (int, int, bool) { return 37, 128, true }))
+	})
+	t.Run("help", func(t *testing.T) { requireGolden(t, send(goldenModel(80, 24), "?")) })
 }
 
-func TestGoldenDetailFrame(t *testing.T) {
+func TestGoldenDetail(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	child := &model.Session{
 		ID: "scout", Agent: model.AgentClaude, Title: "Scout terrain", Models: []string{"claude-opus-4-8"},
@@ -93,90 +95,22 @@ func TestGoldenDetailFrame(t *testing.T) {
 			{Timestamp: goldenNow.Add(-10 * time.Minute), Kind: model.EventSubagent, ToolName: "Agent", Subagent: child},
 		},
 	}
-	m := newModelWithClock([]*model.Session{parent}, nil, func() time.Time { return goldenNow })
-	tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(80, 18))
-	for _, key := range []tea.KeyMsg{
-		{Type: tea.KeyEnter},
-		{Type: tea.KeyRunes, Runes: []rune{'e'}},
-		{Type: tea.KeyDown},
-		{Type: tea.KeyRunes, Runes: []rune{'J'}},
-	} {
-		tm.Send(key)
-	}
-	teatest.WaitFor(t, tm.Output(), func(output []byte) bool { return strings.Contains(string(output), "Task(Scout terrain)") }, teatest.WithDuration(time.Second))
-	if err := tm.Quit(); err != nil {
-		t.Fatal(err)
-	}
-	final := tm.FinalModel(t, teatest.WithFinalTimeout(2*time.Second)).(Model)
-
-	teatest.RequireEqualOutput(t, []byte(normalizeGolden(final.View())))
-}
-
-func TestGoldenLazySubagentFrame(t *testing.T) {
-	t.Setenv("NO_COLOR", "1")
-	child := &model.Session{
-		ID: "scout", Agent: model.AgentClaude, Path: "/workspace/starship/scout.jsonl", Project: "starship", Title: "Scout terrain",
-		Models: []string{"claude-opus-4-8"}, UpdatedAt: goldenNow.Add(-2 * time.Minute),
-		Usage: []model.Usage{{InputTokens: 42_000, OutputTokens: 3_000}}, Cost: model.Cost{USD: 0.32},
-	}
-	root := &model.Session{
-		ID: "route", Agent: model.AgentClaude, Path: "/workspace/starship/route.jsonl", Project: "starship", Title: "Plan route",
-		Models: []string{"claude-opus-4-8"}, UpdatedAt: goldenNow, Subagents: []*model.Session{child},
-	}
-	childGate := make(chan struct{})
-	defer func() {
-		select {
-		case <-childGate:
-		default:
-			close(childGate)
+	costs, unattributed := goldenCostSession(t), goldenCodexSession()
+	for _, width := range []int{80, 120} {
+		for name, m := range map[string]Model{
+			"timeline":     send(goldenModel(width, 18, parent), "enter", use("expand all"), row(0)),
+			"overview":     send(goldenModel(width, 18, costs), "enter", use("Overview")),
+			"subagents":    send(goldenModel(width, 10, costs), "enter", use("Subagents (2)")),
+			"cost":         send(goldenModel(width, 14, costs), "enter", use("Cost")),
+			"cost-tree":    send(goldenModel(width, 14, costs), "enter", use("Cost"), use("day")),
+			"unattributed": send(goldenModel(width, 14, unattributed), "enter", use("Cost")),
+		} {
+			t.Run(name+strconv.Itoa(width), func(t *testing.T) { requireGolden(t, m) })
 		}
-	}()
-	registry := source.NewRegistry([]source.Source{detailTestSource{
-		session: root,
-		loadNodeEvents: func(ctx context.Context, loaded *model.Session) error {
-			switch loaded.ID {
-			case root.ID:
-				loaded.Events = []model.Event{
-					{Kind: model.EventUser, Text: "Delegate the survey"},
-					{Kind: model.EventSubagent, ToolName: "Agent", Subagent: loaded.Subagents[0]},
-				}
-			case child.ID:
-				select {
-				case <-ctx.Done():
-					return ctx.Err()
-				case <-childGate:
-				}
-				loaded.Events = []model.Event{
-					{Kind: model.EventUser, Text: "Inspect the ridge"},
-					{Kind: model.EventAssistantText, Text: "The ridge is clear"},
-				}
-			}
-			return nil
-		},
-	}}, source.Options{})
-	m := newModelWithClock([]*model.Session{root}, registry, func() time.Time { return goldenNow })
-	tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(80, 18))
-	tm.Send(tea.KeyMsg{Type: tea.KeyEnter})
-	teatest.WaitFor(t, tm.Output(), func(output []byte) bool {
-		return strings.Contains(string(output), "Delegate the survey")
-	}, teatest.WithDuration(time.Second))
-	tm.Send(tea.KeyMsg{Type: tea.KeyEnter})
-	teatest.WaitFor(t, tm.Output(), func(output []byte) bool {
-		return strings.Contains(string(output), "Loading timeline…")
-	}, teatest.WithDuration(time.Second))
-	close(childGate)
-	teatest.WaitFor(t, tm.Output(), func(output []byte) bool {
-		return strings.Contains(string(output), "The ridge is clear")
-	}, teatest.WithDuration(time.Second))
-	if err := tm.Quit(); err != nil {
-		t.Fatal(err)
 	}
-	final := tm.FinalModel(t, teatest.WithFinalTimeout(2*time.Second)).(Model)
-
-	teatest.RequireEqualOutput(t, []byte(normalizeGolden(final.View())))
 }
 
-func TestGoldenItemFrame(t *testing.T) {
+func TestGoldenItem(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	raw := []byte(`{"type":"assistant","message":{"model":"claude-opus-4-8","content":[{"type":"tool_use","id":"call-route","name":"Edit"}]}}`)
 	toolUsage := model.Usage{Model: "claude-opus-4-8", InputTokens: 32_000, OutputTokens: 4_000, CacheReadTokens: 32_000}
@@ -203,22 +137,8 @@ func TestGoldenItemFrame(t *testing.T) {
 			{Kind: model.EventAssistantText, Text: "The lunar route is ready"},
 		},
 	}
-	m := newModelWithClock([]*model.Session{session}, nil, func() time.Time { return goldenNow })
-	tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(80, 48))
-	for _, key := range []tea.KeyMsg{
-		{Type: tea.KeyEnter},
-		{Type: tea.KeyUp},
-		{Type: tea.KeyEnter},
-	} {
-		tm.Send(key)
-	}
-	teatest.WaitFor(t, tm.Output(), func(output []byte) bool { return strings.Contains(string(output), `"type": "assistant"`) }, teatest.WithDuration(time.Second))
-	if err := tm.Quit(); err != nil {
-		t.Fatal(err)
-	}
-	final := tm.FinalModel(t, teatest.WithFinalTimeout(2*time.Second)).(Model)
-
-	teatest.RequireEqualOutput(t, []byte(normalizeGolden(final.View())))
+	m, load := step(send(goldenModel(80, 48, session), "enter", "up"), "enter")
+	requireGolden(t, send(m, load()))
 }
 
 func goldenCostSession(t *testing.T) *model.Session {
@@ -234,7 +154,8 @@ func goldenCostSession(t *testing.T) *model.Session {
 		ID: "scout", Messages: 3, ToolCalls: 5, Agent: model.AgentClaude, Title: "Scout the ridge", Models: []string{"claude-opus-4-8"},
 		Subagents: []*model.Session{mapper},
 	}, cost.Table{"claude-opus-4-8": {Input: 0.000005, Output: 0.000024}}, model.Usage{Model: "claude-opus-4-8", InputTokens: 40_000, OutputTokens: 5_000})
-	return ledgerSession(&model.Session{
+	mapper.Requests[0].Unix, scout.Requests[0].Unix = goldenNow.Unix(), goldenNow.Unix()
+	route := ledgerSession(&model.Session{
 		ID: "route", Messages: 5, ToolCalls: 7, Agent: model.AgentClaude, Path: "/workspace/starship/route.jsonl", CWD: "/workspace/starship", Project: "starship", Title: "Plan route",
 		Models: []string{"claude-opus-4-8"}, GitBranch: "orbit/alpha", StartedAt: goldenNow.Add(-20 * time.Minute), UpdatedAt: goldenNow,
 		Subagents: []*model.Session{scout},
@@ -242,6 +163,8 @@ func goldenCostSession(t *testing.T) *model.Session {
 		Model: "claude-opus-4-8", InputTokens: 120_000, OutputTokens: 8_000,
 		CacheCreation5mTokens: 4_000, CacheReadTokens: 30_000,
 	})
+	route.Requests[0].Unix = goldenNow.AddDate(0, 0, -3).Unix()
+	return route
 }
 
 func normalizeGolden(view string) string {
@@ -260,40 +183,4 @@ func goldenCodexSession() *model.Session {
 		model.Usage{Model: "gpt-5.6", InputTokens: 120_000, CacheReadTokens: 80_000, OutputTokens: 8_000, InputIncludesCacheRead: true})
 	session.Requests[0].Offset = -1
 	return session
-}
-
-func TestGoldenCost(t *testing.T) {
-	t.Setenv("NO_COLOR", "1")
-	root := goldenCostSession(t)
-	other := goldenCodexSession()
-	other.ID, other.Project, other.Title, other.Path = "map", "lunar", "Survey the crater", "/workspace/lunar/map.jsonl"
-	for _, width := range []int{80, 120} {
-		for _, tc := range []struct {
-			name        string
-			detail      bool
-			tab, height int
-		}{
-			{"agent", false, tabAgents, 12}, {"session", false, tabSessionCosts, 12}, {"model", false, tabModels, 13},
-			{"rates", true, tabModelCosts, 21}, {"activity", true, tabActivity, 14}, {"subagents", true, tabSubagents, 14},
-		} {
-			t.Run(fmt.Sprintf("%s%d", tc.name, width), func(t *testing.T) {
-				m := newModelWithClock([]*model.Session{root, other}, nil, func() time.Time { return goldenNow })
-				m = send(m, tea.WindowSizeMsg{Width: width, Height: tc.height})
-				if tc.detail {
-					m = send(m, tea.KeyMsg{Type: tea.KeyEnter})
-				}
-				for range tc.tab {
-					m = send(m, tea.KeyMsg{Type: tea.KeyRight})
-				}
-				teatest.RequireEqualOutput(t, []byte(normalizeGolden(m.View())))
-			})
-		}
-	}
-}
-
-func TestGoldenUnattributedFrame(t *testing.T) {
-	t.Setenv("NO_COLOR", "1")
-	m := newModelWithClock([]*model.Session{goldenCodexSession()}, nil, func() time.Time { return goldenNow })
-	m = send(m, tea.WindowSizeMsg{Width: 120, Height: 15}, tea.KeyMsg{Type: tea.KeyEnter}, tea.KeyMsg{Type: tea.KeyRight}, tea.KeyMsg{Type: tea.KeyRight})
-	teatest.RequireEqualOutput(t, []byte(normalizeGolden(m.View())))
 }

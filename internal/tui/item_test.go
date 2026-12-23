@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"fmt"
@@ -22,8 +21,8 @@ import (
 	"github.com/motoki317/agtlog/internal/source/jsonl"
 )
 
-func newItemView(event model.Event, agent model.AgentKind, crumbs []string, width, height int, styles styles) *itemView {
-	return newItemViewWithState(event, agent, crumbs, width, height, styles, event.Timestamp, true)
+func newTestItem(event model.Event, agent model.AgentKind, path []string, width, height int, styles styles) *itemView {
+	return newItemView(event, agent, path, width, height, styles, event.Timestamp)
 }
 
 func TestOpenItemFollowsRootLiveUpdate(t *testing.T) {
@@ -38,19 +37,13 @@ func TestOpenItemFollowsRootLiveUpdate(t *testing.T) {
 		},
 	}
 	m := newModelWithClock([]*model.Session{root}, nil, func() time.Time { return now })
-	for _, msg := range []tea.Msg{tea.WindowSizeMsg{Width: 80, Height: 10}, tea.KeyMsg{Type: tea.KeyEnter}, tea.KeyMsg{Type: tea.KeyDown}, tea.KeyMsg{Type: tea.KeyDown}, tea.KeyMsg{Type: tea.KeyEnter}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'w'}}, tea.KeyMsg{Type: tea.KeyEnd}} {
-		updated, cmd := m.Update(msg)
-		m = updated.(Model)
-		if cmd != nil {
-			updated, _ = m.Update(cmd())
-			m = updated.(Model)
-		}
-	}
+	m, raw := step(send(m, tea.WindowSizeMsg{Width: 80, Height: 10}, "enter"), "enter")
+	m = send(m, raw(), row(last))
 	before := m.detail.(*itemView)
 	oldOffset := before.offset
 	oldGeneration := before.generation
-	if before.wrap || oldOffset == 0 {
-		t.Fatalf("pre-update item state wrap=%t offset=%d", before.wrap, oldOffset)
+	if oldOffset == 0 {
+		t.Fatal("the fixture must scroll")
 	}
 
 	finished := []byte(`{"status":"finished","padding":"` + strings.Repeat("y", 300) + `"}`)
@@ -65,71 +58,42 @@ func TestOpenItemFollowsRootLiveUpdate(t *testing.T) {
 			{Timestamp: now.Add(-7 * time.Minute), Kind: model.EventToolCall, CallID: "call-route", ToolName: "Bash", ToolInput: "check-route", RecordRef: finishedRef, Detail: &model.ToolDetail{Input: "check-route", Output: "finished"}},
 		},
 	}
-	updated, cmd := m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
-	m = updated.(Model)
+	m, cmd := step(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 	if cmd == nil {
 		t.Fatal("live refresh did not re-request the visible raw record")
 	}
 	firstRawCmd := cmd
-	updated, cmd = m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
-	m = updated.(Model)
+	m, cmd = step(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 	if cmd == nil {
 		t.Fatal("second live refresh did not re-request the visible raw record")
 	}
-	updated, _ = m.Update(firstRawCmd())
-	m = updated.(Model)
-	if item := m.detail.(*itemView); !item.rawLoading || len(item.raw) != 0 {
+	m = send(m, firstRawCmd())
+	if item := m.detail.(*itemView); !item.rawLoading || strings.Contains(itemLinesText(item.lines()), "finished\",") {
 		t.Fatalf("refreshed item accepted generation %d into generation %d", oldGeneration+1, item.generation)
 	}
-	updated, _ = m.Update(cmd())
-	m = updated.(Model)
+	m = send(m, cmd())
 
 	view := ansi.Strip(m.View())
 	item, ok := m.detail.(*itemView)
 	if !ok || len(m.detailStack) != 1 {
 		t.Fatalf("live update left screen=%T stack=%d, want refreshed item", m.detail, len(m.detailStack))
 	}
-	if item.wrap || item.offset != oldOffset {
-		t.Fatalf("refreshed item state wrap=%t offset=%d, want wrap=false offset=%d", item.wrap, item.offset, oldOffset)
+	if item.offset != oldOffset {
+		t.Fatalf("refreshed item offset = %d, want %d", item.offset, oldOffset)
 	}
-	for _, want := range []string{"voyage › Plan updated route › Bash", "Raw"} {
+	for _, want := range []string{"‹ back  Bash ─", "─ voyage › Plan updated route ─"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("refreshed item missing %q:\n%s", want, view)
 		}
 	}
-	var refreshedLines []string
-	for _, line := range item.lines {
-		refreshedLines = append(refreshedLines, line.text)
-	}
-	content := strings.Join(refreshedLines, "\n")
-	for _, want := range []string{"finished", "relative time  7m", `"status": "finished"`} {
+	content := itemLinesText(item.lines())
+	for _, want := range []string{"finished", "\nRaw\n", "relative time  7m", `"status": "finished"`} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("refreshed item content missing %q:\n%s", want, content)
 		}
 	}
 	if strings.Contains(content, "running") {
 		t.Fatalf("refreshed item retained stale output:\n%s", content)
-	}
-}
-
-func TestItemNavigationDuringRawRefreshKeepsLatestOffset(t *testing.T) {
-	item := newItemView(model.Event{
-		Kind:      model.EventSystem,
-		Text:      strings.Repeat("route status\n", 24),
-		RecordRef: model.RecordRef{Path: "/fictional/session.jsonl", Length: 18},
-	}, model.AgentCodex, nil, 80, 8, newStyles())
-	if cmd := item.requestRaw(); cmd == nil {
-		t.Fatal("raw request did not enter the loading state")
-	}
-	item.offset = 5
-	restoreOffset := 9
-	item.restoreYOffset = &restoreOffset
-
-	item.press(tea.KeyMsg{Type: tea.KeyHome})
-	item.update(rawRecordLoadedMsg{record: []byte(`{"status":"ready"}`)})
-
-	if item.offset != 0 {
-		t.Fatalf("raw completion restored offset %d after navigation, want latest offset 0", item.offset)
 	}
 }
 
@@ -142,54 +106,16 @@ func TestOpenItemFallsBackWhenEventDisappears(t *testing.T) {
 		},
 	}
 	m := NewModel([]*model.Session{root}, nil)
-	for _, key := range []tea.KeyMsg{{Type: tea.KeyEnter}, {Type: tea.KeyDown}, {Type: tea.KeyDown}, {Type: tea.KeyEnter}} {
-		updated, _ := m.Update(key)
-		m = updated.(Model)
-	}
+	m = send(m, "enter", "down", "down", "enter")
 
 	replacement := &model.Session{
 		ID: "route", Agent: model.AgentClaude, Path: "/workspace/route.jsonl",
 		Events: []model.Event{{Kind: model.EventUser, Text: "Check the route"}},
 	}
-	updated, _ := m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
-	m = updated.(Model)
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 
 	if detailStateFromScreen(t, m.detail).session != replacement || len(m.detailStack) != 0 {
 		t.Fatalf("removed item event left screen=%T stack=%d, want refreshed root detail", m.detail, len(m.detailStack))
-	}
-}
-
-func TestItemMouseWheelScrollsAndClicksDoNothing(t *testing.T) {
-	item := newItemView(model.Event{Kind: model.EventThinking, Text: "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine"}, model.AgentCodex, nil, 80, 8, newStyles())
-	m := NewModel(nil, nil)
-	m.detail = item
-
-	updated, _ := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown})
-	m = updated.(Model)
-	if got := m.detail.(*itemView).offset; got != 1 {
-		t.Fatalf("item wheel down offset = %d, want %d", got, 1)
-	}
-	updated, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft, X: 2, Y: 2})
-	m = updated.(Model)
-	if _, ok := m.detail.(*itemView); !ok || m.detail.(*itemView).offset != 1 {
-		t.Fatalf("item click detail=%T offset=%d, want unchanged item", m.detail, m.detail.(*itemView).offset)
-	}
-	updated, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelUp})
-	m = updated.(Model)
-	if got := m.detail.(*itemView).offset; got != 0 {
-		t.Fatalf("item wheel up offset = %d, want 0", got)
-	}
-}
-
-func TestItemShiftWheelStillScrollsVertically(t *testing.T) {
-	item := newItemView(model.Event{Kind: model.EventThinking, Text: "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine"}, model.AgentCodex, nil, 80, 8, newStyles())
-	m := NewModel(nil, nil)
-	m.detail = item
-
-	updated, _ := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, Shift: true})
-	m = updated.(Model)
-	if got := m.detail.(*itemView).offset; got != 1 {
-		t.Fatalf("shift+wheel item offset = %d, want %d", got, 1)
 	}
 }
 
@@ -212,20 +138,13 @@ func TestEnterOnToolOpensFullItemView(t *testing.T) {
 		},
 	}
 	m := NewModel([]*model.Session{session}, nil)
-	for _, msg := range []tea.Msg{
-		tea.WindowSizeMsg{Width: 80, Height: 140},
-		tea.KeyMsg{Type: tea.KeyEnter},
-		tea.KeyMsg{Type: tea.KeyEnter},
-	} {
-		updated, _ := m.Update(msg)
-		m = updated.(Model)
-	}
+	m = send(m, tea.WindowSizeMsg{Width: 80, Height: 140}, "enter", "enter")
 
 	view := ansi.Strip(m.View())
 	if len(m.detailStack) != 1 {
 		t.Fatalf("tool open stack depth = %d, want 1:\n%s", len(m.detailStack), view)
 	}
-	for _, want := range []string{"starship › Plan route › Bash", "Input", "command-41", "+route-41", "Output", "result-41"} {
+	for _, want := range []string{"‹ back  Bash ─", "─ starship › Plan route ─", "Input", "command-41", "+route-41", "Output", "result-41"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("tool item view missing %q:\n%s", want, view)
 		}
@@ -299,10 +218,10 @@ func TestItemViewStartsWithPresentMetadataAndOmitsEmptyFields(t *testing.T) {
 		CallID: "call-route", AgentID: "agent-scout", Duration: 1250 * time.Millisecond,
 		ToolInput: "check route",
 	}
-	item := newItemView(event, model.AgentCodex, nil, 80, 18, newStyles())
+	item := newTestItem(event, model.AgentCodex, nil, 80, 18, newStyles())
 
 	var lines []string
-	for _, line := range item.lines {
+	for _, line := range item.lines() {
 		lines = append(lines, line.text)
 	}
 	for _, want := range []string{
@@ -328,13 +247,13 @@ func TestItemViewStartsWithPresentMetadataAndOmitsEmptyFields(t *testing.T) {
 }
 
 func TestItemViewUsesOrderedDetailSections(t *testing.T) {
-	item := newItemView(model.Event{
+	item := newTestItem(model.Event{
 		Kind: model.EventToolCall, ToolName: "exec_command",
 		Detail: &model.ToolDetail{Input: "check route", Diff: "+route ready", Output: "checks passed"},
 	}, model.AgentCodex, nil, 80, 18, newStyles())
 
 	var headers []string
-	for _, line := range item.lines {
+	for _, line := range item.lines() {
 		if line.role == detailHeader {
 			headers = append(headers, line.text)
 		}
@@ -355,21 +274,22 @@ func TestItemViewSeparatesToolContentFromPrecedingSections(t *testing.T) {
 		{name: "request", usage: &usage},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			item := newItemView(model.Event{
+			item := newTestItem(model.Event{
 				Kind: model.EventToolCall, ToolName: "exec_command", Usage: test.usage,
 				ToolInput: "check route",
 			}, model.AgentCodex, nil, 80, 18, newStyles())
 
-			for index, line := range item.lines {
+			lines := item.lines()
+			for index, line := range lines {
 				if line.role != detailHeader || line.text != "Input" {
 					continue
 				}
-				if index == 0 || item.lines[index-1].text != "" {
-					t.Fatalf("Input section is not separated:\n%s", itemLinesText(item.lines))
+				if index == 0 || lines[index-1].text != "" {
+					t.Fatalf("Input section is not separated:\n%s", itemLinesText(lines))
 				}
 				return
 			}
-			t.Fatalf("Input section missing:\n%s", itemLinesText(item.lines))
+			t.Fatalf("Input section missing:\n%s", itemLinesText(lines))
 		})
 	}
 }
@@ -379,7 +299,7 @@ func TestItemRequestSectionShowsAuditableRateArithmetic(t *testing.T) {
 		Model: "model-a", InputTokens: 1_200, OutputTokens: 20,
 		CacheReadTokens: 1_000, InputIncludesCacheRead: true,
 	}
-	item := newItemView(model.Event{
+	item := newTestItem(model.Event{
 		Kind: model.EventAssistantText, Model: "model-a", Usage: &usage, Priced: true,
 		Cost: model.CostBreakdown{
 			Input:     model.CostBuckets{{RatePerToken: 0.000005, Tokens: 200}},
@@ -389,7 +309,7 @@ func TestItemRequestSectionShowsAuditableRateArithmetic(t *testing.T) {
 	}, model.AgentCodex, nil, 80, 18, newStyles())
 
 	text := ""
-	for _, line := range item.lines {
+	for _, line := range item.lines() {
 		text += line.text + "\n"
 	}
 	for _, want := range []string{
@@ -424,42 +344,42 @@ func TestItemRequestSectionShowsAuditableRateArithmetic(t *testing.T) {
 
 func TestItemRequestSectionShowsUnavailablePriceAndRequiresUsage(t *testing.T) {
 	usage := model.Usage{Model: "future-model", InputTokens: 25}
-	withUsage := newItemView(model.Event{
+	withUsage := newTestItem(model.Event{
 		Kind: model.EventUsage, Model: "future-model", Usage: &usage,
 	}, model.AgentCodex, nil, 80, 14, newStyles())
-	withoutUsage := newItemView(model.Event{
+	withoutUsage := newTestItem(model.Event{
 		Kind: model.EventAssistantText, Model: "future-model",
 	}, model.AgentCodex, nil, 80, 14, newStyles())
 
-	withText := itemLinesText(withUsage.lines)
+	withText := itemLinesText(withUsage.lines())
 	if !strings.Contains(withText, "Request") || !strings.Contains(withText, "price unavailable for future-model") {
 		t.Fatalf("unpriced request did not name unavailable model:\n%s", withText)
 	}
-	if strings.Contains(itemLinesText(withoutUsage.lines), "Request") {
-		t.Fatalf("event without usage rendered a Request section:\n%s", itemLinesText(withoutUsage.lines))
+	if strings.Contains(itemLinesText(withoutUsage.lines()), "Request") {
+		t.Fatalf("event without usage rendered a Request section:\n%s", itemLinesText(withoutUsage.lines()))
 	}
 }
 
 func TestItemRequestNamesSubstitutionOnlyWhenApplied(t *testing.T) {
 	usage := model.Usage{Model: "agents-a1", InputTokens: 10}
 	breakdown := model.CostBreakdown{Input: model.CostBuckets{{RatePerToken: 0.000005, Tokens: 10}}}
-	substituted := newItemView(model.Event{
+	substituted := newTestItem(model.Event{
 		Kind: model.EventAssistantText, Model: "agents-a1", Usage: &usage,
 		Cost: breakdown, Priced: true, CostEstimated: true, PricingModel: "gpt-5",
 	}, model.AgentCodex, nil, 80, 14, newStyles())
 	exactUsage := usage
 	exactUsage.Model = "gpt-5"
-	exact := newItemView(model.Event{
+	exact := newTestItem(model.Event{
 		Kind: model.EventAssistantText, Model: "gpt-5", Usage: &exactUsage,
 		Cost: breakdown, Priced: true,
 	}, model.AgentCodex, nil, 80, 14, newStyles())
 
-	substitutedText := itemLinesText(substituted.lines)
+	substitutedText := itemLinesText(substituted.lines())
 	if !strings.Contains(substitutedText, "rate  priced as gpt-5 — no published rate for agents-a1") ||
 		!strings.Contains(substitutedText, "~$0.00005") {
 		t.Fatalf("substituted request did not disclose its rate:\n%s", substitutedText)
 	}
-	exactText := itemLinesText(exact.lines)
+	exactText := itemLinesText(exact.lines())
 	if strings.Contains(exactText, "priced as") || strings.Contains(exactText, "published rate") || strings.Contains(exactText, "~$") {
 		t.Fatalf("exact request contained estimate language:\n%s", exactText)
 	}
@@ -470,7 +390,7 @@ func TestItemRequestWrapsWithinFortyColumns(t *testing.T) {
 		Model: "agents-a1", InputTokens: 450_000, OutputTokens: 20_000,
 		CacheReadTokens: 300_000, InputIncludesCacheRead: true,
 	}
-	item := newItemView(model.Event{
+	item := newTestItem(model.Event{
 		Kind: model.EventAssistantText, Model: "agents-a1", Usage: &usage,
 		Cost: model.CostBreakdown{
 			Input: model.CostBuckets{
@@ -483,7 +403,7 @@ func TestItemRequestWrapsWithinFortyColumns(t *testing.T) {
 		Priced: true, CostEstimated: true, PricingModel: "gpt-5",
 	}, model.AgentCodex, nil, 40, 18, newStyles())
 
-	view := ansi.Strip(item.render(nil))
+	view := ansi.Strip(item.frame().render(nil))
 	for number, line := range strings.Split(view, "\n") {
 		if width := ansi.StringWidth(line); width > 40 {
 			t.Fatalf("40-column item line %d width = %d: %q", number+1, width, line)
@@ -492,24 +412,11 @@ func TestItemRequestWrapsWithinFortyColumns(t *testing.T) {
 	var wrappedBody strings.Builder
 	for _, line := range strings.Split(view, "\n") {
 		if strings.HasPrefix(line, "│") && strings.HasSuffix(line, "│") {
-			wrappedBody.WriteString(strings.TrimRight(strings.TrimSuffix(strings.TrimPrefix(line, "│"), "│"), " "))
+			wrappedBody.WriteString(strings.TrimRight(strings.TrimSuffix(strings.TrimPrefix(line, "│  "), "│"), " "))
 		}
 	}
 	if !strings.Contains(wrappedBody.String(), "rate  priced as gpt-5 — no published rate for agents-a1") {
 		t.Fatalf("40-column wrapped view lost rate substitution:\n%s", view)
-	}
-	item.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'w'}})
-	unwrapped := ansi.Strip(item.render(nil))
-	for number, line := range strings.Split(unwrapped, "\n") {
-		if width := ansi.StringWidth(line); width > 40 {
-			t.Fatalf("40-column unwrapped item line %d width = %d: %q", number+1, width, line)
-		}
-	}
-	if !strings.Contains(unwrapped, "rate  priced as gpt-5") {
-		t.Fatalf("40-column unwrapped view lost visible substitution prefix:\n%s", unwrapped)
-	}
-	if !strings.Contains(itemLinesText(item.lines), "rate  priced as gpt-5 — no published rate for agents-a1") {
-		t.Fatalf("40-column source lines lost rate substitution:\n%s", itemLinesText(item.lines))
 	}
 }
 
@@ -530,20 +437,17 @@ func TestOpeningItemLoadsTerminalSafePrettyRawRecord(t *testing.T) {
 		}},
 	}
 	m := NewModel([]*model.Session{session}, nil)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
+	m = send(m, "enter")
+	m, cmd := step(m, "enter")
 
 	if cmd == nil {
 		t.Fatal("opening an item with a record did not request raw")
 	}
-	if content := itemLinesText(m.detail.(*itemView).lines); !strings.HasSuffix(content, "Raw\nloading raw…") {
+	if content := itemLinesText(m.detail.(*itemView).lines()); !strings.HasSuffix(content, "Raw\nloading raw…") {
 		t.Fatalf("opening item content did not end with the loading Raw section:\n%s", content)
 	}
 
-	updated, _ = m.Update(cmd())
-	item := updated.(Model).detail.(*itemView)
+	item := send(m, cmd()).detail.(*itemView)
 	want := "{\n" +
 		`  "type": "system",` + "\n" +
 		`  "message": {` + "\n" +
@@ -551,10 +455,10 @@ func TestOpeningItemLoadsTerminalSafePrettyRawRecord(t *testing.T) {
 		"  },\n" +
 		`  "ready": true` + "\n" +
 		"}"
-	if content := itemLinesText(item.lines); !strings.HasSuffix(content, "Raw\n"+want) {
+	if content := itemLinesText(item.lines()); !strings.HasSuffix(content, "Raw\n"+want) {
 		t.Fatalf("loaded item content did not end with terminal-safe pretty raw:\n%s", content)
 	}
-	if strings.Contains(itemLinesText(item.lines), "\u202e") {
+	if strings.Contains(itemLinesText(item.lines()), "\u202e") {
 		t.Fatal("loaded item content retained a terminal-unsafe format rune")
 	}
 }
@@ -566,10 +470,10 @@ func TestItemViewShowsBothTimesAndLoadsRawRecordAsynchronously(t *testing.T) {
 		Timestamp: now.Add(-5 * time.Minute), Kind: model.EventUser, Text: "Inspect the route",
 		RecordRef: writeRawRecord(t, raw),
 	}
-	item := newItemView(event, model.AgentClaude, nil, 80, 18, newStyles())
+	item := newTestItem(event, model.AgentClaude, nil, 80, 18, newStyles())
 	item.setNow(now)
 
-	plain := ansi.Strip(item.render(nil))
+	plain := ansi.Strip(item.frame().render(nil))
 	for _, want := range []string{"relative time  5m", "absolute time  Jan 2 11:55:00"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("item view missing %q before raw load:\n%s", want, plain)
@@ -577,11 +481,11 @@ func TestItemViewShowsBothTimesAndLoadsRawRecordAsynchronously(t *testing.T) {
 	}
 
 	cmd := item.requestRaw()
-	if cmd == nil || !strings.Contains(ansi.Strip(item.render(nil)), "loading raw…") {
-		t.Fatalf("raw request did not start an asynchronous load:\n%s", ansi.Strip(item.render(nil)))
+	if cmd == nil || !strings.Contains(ansi.Strip(item.frame().render(nil)), "loading raw…") {
+		t.Fatalf("raw request did not start an asynchronous load:\n%s", ansi.Strip(item.frame().render(nil)))
 	}
 	item.update(cmd())
-	plain = ansi.Strip(item.render(nil))
+	plain = ansi.Strip(item.frame().render(nil))
 	for _, want := range []string{"Raw", `"type": "user"`, `"message": {`, `"content": "Inspect the route"`} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("item view missing %q after raw load:\n%s", want, plain)
@@ -598,11 +502,11 @@ func TestItemWithoutReadableRecordOmitsRawSection(t *testing.T) {
 		"unmatched offset":  {Path: "/fictional/session.jsonl", Offset: 42},
 	} {
 		t.Run(name, func(t *testing.T) {
-			item := newItemView(model.Event{
+			item := newTestItem(model.Event{
 				Kind: model.EventUsage, Text: "unattributed usage", RecordRef: ref,
 			}, model.AgentCodex, nil, 80, 12, newStyles())
 
-			if content := itemLinesText(item.lines); strings.Contains(content, "\nRaw\n") {
+			if content := itemLinesText(item.lines()); strings.Contains(content, "\nRaw\n") {
 				t.Fatalf("usage item rendered unavailable Raw section:\n%s", content)
 			}
 		})
@@ -611,7 +515,7 @@ func TestItemWithoutReadableRecordOmitsRawSection(t *testing.T) {
 
 func TestItemRawRequestReusesInFlightRead(t *testing.T) {
 	raw := []byte(`{"status":"ready"}`)
-	item := newItemView(model.Event{
+	item := newTestItem(model.Event{
 		Kind: model.EventSystem, RecordRef: writeRawRecord(t, raw),
 	}, model.AgentCodex, nil, 80, 12, newStyles())
 
@@ -623,37 +527,11 @@ func TestItemRawRequestReusesInFlightRead(t *testing.T) {
 		t.Fatal("second raw request duplicated the in-flight load")
 	}
 	item.update(cmd())
-	if item.rawLoading || !bytes.Equal(item.raw, raw) {
-		t.Fatal("raw completion did not cache the complete record")
+	if item.rawLoading {
+		t.Fatal("raw completion left the item loading")
 	}
-	if duplicate := item.requestRaw(); duplicate != nil {
-		t.Fatal("loaded raw request scheduled another read")
-	}
-	if !strings.Contains(itemLinesText(item.lines), `"status": "ready"`) {
+	if !strings.Contains(itemLinesText(item.lines()), `"status": "ready"`) {
 		t.Fatal("cached raw record was not visible after loading")
-	}
-}
-
-func TestItemViewIgnoresRawKey(t *testing.T) {
-	event := model.Event{
-		Kind: model.EventSystem, RecordRef: writeRawRecord(t, []byte(`{"status":"ready"}`)),
-	}
-	m := NewModel([]*model.Session{{ID: "route", Agent: model.AgentCodex, Events: []model.Event{event}}}, nil)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
-	updated, _ = m.Update(cmd())
-	m = updated.(Model)
-	before := m.View()
-
-	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'R'}})
-	m = updated.(Model)
-	if cmd != nil {
-		t.Fatal("R returned a command in the item view")
-	}
-	if after := m.View(); after != before {
-		t.Fatalf("R changed the item view:\nbefore:\n%s\nafter:\n%s", ansi.Strip(before), ansi.Strip(after))
 	}
 }
 
@@ -662,12 +540,12 @@ func TestItemConstructorDoesNotClaimUnscheduledRawLoad(t *testing.T) {
 		Kind:      model.EventSystem,
 		RecordRef: model.RecordRef{Path: "/fictional/session.jsonl", Length: 24},
 	}
-	item := newItemViewWithState(event, model.AgentCodex, nil, 80, 12, newStyles(), time.Time{}, true)
+	item := newTestItem(event, model.AgentCodex, nil, 80, 12, newStyles())
 
 	if item.rawLoading {
 		t.Fatal("state-preserving constructor marked raw loading without returning a command")
 	}
-	if content := itemLinesText(item.lines); !strings.HasSuffix(content, "\nRaw\n") {
+	if content := itemLinesText(item.lines()); !strings.HasSuffix(content, "\nRaw\n") {
 		t.Fatalf("valid record reference did not render an unconditional Raw section:\n%s", content)
 	}
 	if cmd := item.requestRaw(); cmd == nil || !item.rawLoading {
@@ -711,7 +589,7 @@ func TestItemViewReportsRawReadFailuresWithoutFallback(t *testing.T) {
 			raw := []byte(`{"status":"authoritative"}`)
 			ref := writeRawRecord(t, raw)
 			test.replace(t, ref.Path)
-			item := newItemView(model.Event{
+			item := newTestItem(model.Event{
 				Kind: model.EventSystem, Text: "derived fallback", RecordRef: ref,
 			}, model.AgentCodex, nil, 80, 12, newStyles())
 
@@ -720,13 +598,8 @@ func TestItemViewReportsRawReadFailuresWithoutFallback(t *testing.T) {
 				t.Fatal("raw request did not schedule the failing read")
 			}
 			item.update(cmd())
-			texts := make([]string, 0, len(item.lines))
-			for _, line := range item.lines {
-				texts = append(texts, line.text)
-			}
-			content := strings.Join(texts, "\n")
-			rawIndex := slices.Index(texts, "Raw")
-			if rawIndex < 0 || rawIndex+1 >= len(texts) || texts[rawIndex+1] != "raw unavailable: read failed" {
+			content := itemLinesText(item.lines())
+			if !strings.HasSuffix(content, "\nRaw\nraw unavailable: read failed") {
 				t.Fatalf("item content did not name the read failure:\n%s", content)
 			}
 			if strings.Contains(content, string(raw)) {
@@ -743,16 +616,12 @@ func TestItemViewReportsChangedRawWithoutFallback(t *testing.T) {
 	if err := os.WriteFile(ref.Path, append(changed, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	item := newItemView(model.Event{Kind: model.EventSystem, RecordRef: ref}, model.AgentClaude, nil, 80, 12, newStyles())
+	item := newTestItem(model.Event{Kind: model.EventSystem, RecordRef: ref}, model.AgentClaude, nil, 80, 12, newStyles())
 
 	cmd := item.requestRaw()
 	item.update(cmd())
 
-	content := make([]string, 0, len(item.lines))
-	for _, line := range item.lines {
-		content = append(content, line.text)
-	}
-	rendered := strings.Join(content, "\n")
+	rendered := itemLinesText(item.lines())
 	if !strings.Contains(rendered, "raw unavailable: source changed") || strings.Contains(rendered, "original") || strings.Contains(rendered, "modified") {
 		t.Fatalf("changed raw rendered a fallback body:\n%s", rendered)
 	}
@@ -760,14 +629,14 @@ func TestItemViewReportsChangedRawWithoutFallback(t *testing.T) {
 
 func TestCurrentItemDiscardsPreviousItemsRawResult(t *testing.T) {
 	rawA := []byte(`{"item":"a"}`)
-	itemA := newItemView(model.Event{
+	itemA := newTestItem(model.Event{
 		Kind: model.EventSystem, RecordRef: writeRawRecord(t, rawA),
 	}, model.AgentCodex, nil, 80, 12, newStyles())
 	itemA.generation = 1
 	cmdA := itemA.requestRaw()
 
 	rawB := []byte(`{"item":"b"}`)
-	itemB := newItemView(model.Event{
+	itemB := newTestItem(model.Event{
 		Kind: model.EventSystem, RecordRef: writeRawRecord(t, rawB),
 	}, model.AgentCodex, nil, 80, 12, newStyles())
 	itemB.generation = 2
@@ -775,17 +644,15 @@ func TestCurrentItemDiscardsPreviousItemsRawResult(t *testing.T) {
 	m := NewModel(nil, nil)
 	m.detail = itemB
 
-	updated, _ := m.Update(cmdA())
-	m = updated.(Model)
+	m = send(m, cmdA())
 	current := m.detail.(*itemView)
-	if !current.rawLoading || len(current.raw) != 0 {
+	if !current.rawLoading || current.rawLines != nil {
 		t.Fatalf("current item accepted generation 1 while generation %d was loading", current.generation)
 	}
 
-	updated, _ = m.Update(cmdB())
-	current = updated.(Model).detail.(*itemView)
-	if current.rawLoading || !bytes.Equal(current.raw, rawB) {
-		t.Fatalf("current item raw = %q loading=%t, want item B", current.raw, current.rawLoading)
+	current = send(m, cmdB()).detail.(*itemView)
+	if text := itemLinesText(current.lines()); current.rawLoading || !strings.Contains(text, `"item": "b"`) {
+		t.Fatalf("current item loading=%t, want item B:\n%s", current.rawLoading, text)
 	}
 }
 
@@ -807,7 +674,7 @@ func TestFullFidelityCompactionSummaryAcrossParserTimelineAndItem(t *testing.T) 
 	}
 	bounded := string([]rune(summary)[:detailPreviewRuneCap-1]) + "…"
 	detail := newDetailState(session, 80, 12, newStyles())
-	detail.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	detail.press(use("expand all"))
 	foundBounded := false
 	for _, timelineLine := range detail.lines {
 		foundBounded = foundBounded || strings.Contains(timelineLine.text, bounded)
@@ -819,9 +686,9 @@ func TestFullFidelityCompactionSummaryAcrossParserTimelineAndItem(t *testing.T) 
 		t.Fatal("timeline did not render the 4096-rune trailing-ellipsis form")
 	}
 
-	item := newItemView(session.Events[0], model.AgentClaude, nil, 80, 12, newStyles())
+	item := newTestItem(session.Events[0], model.AgentClaude, nil, 80, 12, newStyles())
 	foundFull := false
-	for _, itemLine := range item.lines {
+	for _, itemLine := range item.lines() {
 		foundFull = foundFull || itemLine.text == summary
 	}
 	if !foundFull {
@@ -829,8 +696,8 @@ func TestFullFidelityCompactionSummaryAcrossParserTimelineAndItem(t *testing.T) 
 	}
 	cmd := item.requestRaw()
 	item.update(cmd())
-	if string(item.raw) != line {
-		t.Fatalf("raw item bytes differ from fixture line: got %d bytes, want %d", len(item.raw), len(line))
+	if !strings.Contains(itemLinesText(item.lines()), `"content": `+strconv.Quote(summary)) {
+		t.Fatal("the raw record lost a part of the summary")
 	}
 
 	changed := []byte(line)
@@ -838,14 +705,10 @@ func TestFullFidelityCompactionSummaryAcrossParserTimelineAndItem(t *testing.T) 
 	if err := os.WriteFile(path, append(changed, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	changedItem := newItemView(session.Events[0], model.AgentClaude, nil, 80, 12, newStyles())
+	changedItem := newTestItem(session.Events[0], model.AgentClaude, nil, 80, 12, newStyles())
 	cmd = changedItem.requestRaw()
 	changedItem.update(cmd())
-	content := make([]string, 0, len(changedItem.lines))
-	for _, itemLine := range changedItem.lines {
-		content = append(content, itemLine.text)
-	}
-	if got := strings.Join(content, "\n"); !strings.Contains(got, "raw unavailable: source changed") || strings.Contains(got, line) {
+	if got := itemLinesText(changedItem.lines()); !strings.Contains(got, "raw unavailable: source changed") || strings.Contains(got, line) {
 		t.Fatalf("rewritten fixture rendered stale raw content:\n%s", got)
 	}
 }
@@ -855,17 +718,12 @@ func TestItemViewDiscardsRawResultAfterBackNavigation(t *testing.T) {
 	event := model.Event{Kind: model.EventSystem, Text: "Derived", RecordRef: writeRawRecord(t, raw)}
 	session := &model.Session{ID: "route", Agent: model.AgentClaude, Events: []model.Event{event}}
 	m := NewModel([]*model.Session{session}, nil)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(Model)
+	m = send(m, "enter")
+	m, cmd := step(m, "enter")
 	if cmd == nil {
 		t.Fatal("opening the item did not return a load command")
 	}
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	m = updated.(Model)
-	updated, _ = m.Update(cmd())
-	m = updated.(Model)
+	m = send(m, "esc", cmd())
 
 	if _, itemOpen := m.detail.(*itemView); itemOpen {
 		t.Fatal("late raw result reopened or mutated the item after back navigation")
@@ -875,28 +733,27 @@ func TestItemViewDiscardsRawResultAfterBackNavigation(t *testing.T) {
 func TestItemRawPanelKeepsEncryptedTokensSourceExact(t *testing.T) {
 	token := "gAAAA" + strings.Repeat("A", 70)
 	raw := []byte(`{"secret":` + strconv.Quote(token) + `}`)
-	item := newItemView(model.Event{
+	item := newTestItem(model.Event{
 		Kind: model.EventSystem, RecordRef: writeRawRecord(t, raw),
 	}, model.AgentCodex, nil, 80, 12, newStyles())
 	cmd := item.requestRaw()
 	item.update(cmd())
 
-	plain := ansi.Strip(item.render(nil))
-	if string(item.raw) != string(raw) || strings.Contains(plain, "<encrypted 75 chars>") {
-		t.Fatalf("raw panel did not keep the encrypted token source-exact:\n%s", plain)
+	if text := itemLinesText(item.lines()); !strings.Contains(text, token) {
+		t.Fatalf("raw panel did not keep the encrypted token source-exact:\n%s", text)
 	}
 }
 
 func TestItemRawPanelSanitizesMalformedTerminalText(t *testing.T) {
 	raw := []byte("malformed\x1b[2J\u202erecord")
-	item := newItemView(model.Event{
+	item := newTestItem(model.Event{
 		Kind: model.EventSystem, RecordRef: writeRawRecord(t, raw),
 	}, model.AgentCodex, nil, 40, 10, newStyles())
 	cmd := item.requestRaw()
 	item.update(cmd())
 
-	view := item.render(nil)
-	lines := item.lines
+	view := item.frame().render(nil)
+	lines := item.lines()
 	if len(lines) < 2 || lines[len(lines)-2].text != "Raw" || lines[len(lines)-1].text != `malformed\x1b[2J\u202erecord` {
 		t.Fatalf("malformed raw did not render as one sanitized line: %#v", lines)
 	}
@@ -1039,9 +896,9 @@ func TestItemContentSectionTitlesReflectKind(t *testing.T) {
 	}
 	for _, test := range tests {
 		test.event.Text = "section body"
-		item := newItemView(test.event, model.AgentCodex, nil, 80, 12, newStyles())
+		item := newTestItem(test.event, model.AgentCodex, nil, 80, 12, newStyles())
 		var headers []string
-		for _, line := range item.lines {
+		for _, line := range item.lines() {
 			if line.role == detailHeader {
 				headers = append(headers, line.text)
 			}
@@ -1053,32 +910,24 @@ func TestItemContentSectionTitlesReflectKind(t *testing.T) {
 }
 
 func TestItemViewContentIsPlainTerminalTextAndWidthBounded(t *testing.T) {
-	item := newItemView(model.Event{
+	item := newTestItem(model.Event{
 		Kind: model.EventToolCall, ToolName: "Bash\x1b[2J", ToolInput: "fallback",
 		Detail: &model.ToolDetail{
 			Input:  "route\tinput\u202e\nsecond line",
 			Diff:   "\x1b[31m-old\x1b[0m\n context\n\x1b[32m+new\x1b[0m",
 			Output: "route\rready\x1b]8;;https://invalid.example\a link\x1b]8;;\a 航路🚀",
 		},
-	}, model.AgentClaude, []string{"starship\x1b[2J", "Plan\u202e route"}, 20, 10, newStyles())
-	item.setWrap(true)
+	}, model.AgentClaude, []string{"starship", "Plan route"}, 20, 10, newStyles())
 
 	for name, value := range map[string]string{
-		"title": item.title(),
-		"lines": func() string {
-			lines := make([]string, len(item.lines))
-			for index, line := range item.lines {
-				lines[index] = line.text
-			}
-			return strings.Join(lines, "\n")
-		}(),
-		"view": item.render(nil),
+		"title": item.frame().tabs[0].text,
+		"view":  item.frame().render(nil),
 	} {
 		if strings.ContainsAny(value, "\r\t\x1b\a") || strings.ContainsRune(value, '\u202e') {
 			t.Fatalf("item %s retained unsafe terminal data %q", name, value)
 		}
 	}
-	for number, line := range strings.Split(item.render(nil), "\n") {
+	for number, line := range strings.Split(item.frame().render(nil), "\n") {
 		if width := ansi.StringWidth(line); width > 20 {
 			t.Fatalf("item line %d width = %d, want <= 20: %q", number+1, width, line)
 		}
@@ -1095,17 +944,10 @@ func TestEnterOnTextRowOpensFullItemView(t *testing.T) {
 		Events: []model.Event{{Kind: model.EventAssistantText, Text: strings.Join(text, "\n")}},
 	}
 	m := NewModel([]*model.Session{session}, nil)
-	for _, msg := range []tea.Msg{
-		tea.WindowSizeMsg{Width: 80, Height: 50},
-		tea.KeyMsg{Type: tea.KeyEnter},
-		tea.KeyMsg{Type: tea.KeyEnter},
-	} {
-		updated, _ := m.Update(msg)
-		m = updated.(Model)
-	}
+	m = send(m, tea.WindowSizeMsg{Width: 80, Height: 50}, "enter", "enter")
 
 	view := ansi.Strip(m.View())
-	for _, want := range []string{"starship › Survey ridge › claude message", "observation-00", "observation-41"} {
+	for _, want := range []string{"‹ back  claude message ─", "─ starship › Survey ridge ─", "observation-00", "observation-41"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("text item view missing %q:\n%s", want, view)
 		}
@@ -1115,192 +957,30 @@ func TestEnterOnTextRowOpensFullItemView(t *testing.T) {
 	}
 }
 
-func TestItemViewScrollsWithStepAndEdgeKeys(t *testing.T) {
-	lines := make([]string, 12)
-	for index := range lines {
-		lines[index] = fmt.Sprintf("observation-%02d", index)
-	}
-	item := newItemView(model.Event{Kind: model.EventThinking, Text: strings.Join(lines, "\n")}, model.AgentClaude, nil, 40, 7, newStyles())
-
-	item.press(tea.KeyMsg{Type: tea.KeyDown})
-	if item.offset != 1 {
-		t.Fatalf("down offset = %d, want 1", item.offset)
-	}
-	item.press(tea.KeyMsg{Type: tea.KeyUp})
-	if item.offset != 0 {
-		t.Fatalf("up offset = %d, want 0", item.offset)
-	}
-	item.press(tea.KeyMsg{Type: tea.KeyEnd})
-	if item.offset == 0 || !strings.Contains(ansi.Strip(item.render(nil)), "observation-11") {
-		t.Fatalf("end did not reveal the final item row at offset %d:\n%s", item.offset, ansi.Strip(item.render(nil)))
-	}
-	item.press(tea.KeyMsg{Type: tea.KeyHome})
-	if item.offset != 0 || !strings.Contains(ansi.Strip(item.render(nil)), "Event") {
-		t.Fatalf("home did not restore the first item section at offset %d:\n%s", item.offset, ansi.Strip(item.render(nil)))
-	}
-}
-
-func TestItemViewWrapToggleRebuildsFlatPlainRows(t *testing.T) {
-	text := strings.Repeat("charted route ", 12)
-	item := newItemView(model.Event{Kind: model.EventAssistantText, Text: text}, model.AgentClaude, nil, 24, 8, newStyles())
-	if !item.wrap || len(item.rendered) <= 1 {
-		t.Fatalf("default item state = wrap %t rows %d, want wrapped rows", item.wrap, len(item.rendered))
-	}
-	for index, row := range item.rendered {
-		if strings.Contains(row.text, "\x1b") || ansi.StringWidth(row.text) != (item.width-2) {
-			t.Fatalf("wrapped row %d = %q width %d, want plain width %d", index, row.text, ansi.StringWidth(row.text), (item.width - 2))
+func TestItemViewStaysFilledAcrossResizes(t *testing.T) {
+	item := newTestItem(model.Event{Kind: model.EventThinking, Text: strings.Repeat("observation "+strings.Repeat("route ", 8)+"\n", 12)}, model.AgentClaude, nil, 30, 7, newStyles())
+	for _, size := range []tea.WindowSizeMsg{{Width: 30, Height: 12}, {Width: 80, Height: 7}, {Width: 80, Height: 12}} {
+		item.press(row(last))
+		item.resize(size.Width, size.Height)
+		if want := max(0, item.count-item.page); item.offset > want {
+			t.Fatalf("%v: offset %d leaves empty rows, want at most %d", size, item.offset, want)
 		}
 	}
-
-	item.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'w'}})
-	if item.wrap || len(item.rendered) != len(item.lines) {
-		t.Fatalf("first wrap toggle state = wrap %t rows %d, want one row per source line (%d)", item.wrap, len(item.rendered), len(item.lines))
-	}
-
-	item.press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'w'}})
-	if !item.wrap || len(item.rendered) <= 1 {
-		t.Fatalf("second wrap toggle state = wrap %t rows %d, want wrapped rows", item.wrap, len(item.rendered))
-	}
-}
-
-func TestDetailAndItemWrapByDefault(t *testing.T) {
-	detail := newDetailState(&model.Session{ID: "lunar", Agent: model.AgentCodex}, 80, 12, newStyles())
-	item := newItemView(model.Event{Kind: model.EventAssistantText, Text: "Route ready"}, model.AgentCodex, nil, 80, 12, newStyles())
-
-	if !detail.wrap || !item.wrap {
-		t.Fatalf("default wrap = detail %t, item %t; want both enabled", detail.wrap, item.wrap)
-	}
-}
-
-func TestLoadedItemModelUpdateSharesImmutableRawRecord(t *testing.T) {
-	item := newItemView(model.Event{Kind: model.EventSystem}, model.AgentCodex, nil, 80, 12, newStyles())
-	item.raw = []byte(`{"route":"ready"}`)
-	m := NewModel(nil, nil)
-	m.detail = item
-
-	updated, _ := m.Update(struct{}{})
-	cloned := updated.(Model).detail.(*itemView)
-	if &cloned.raw[0] != &item.raw[0] {
-		t.Fatal("Model.Update copied an immutable loaded raw record")
-	}
-}
-
-func TestItemViewLayoutChangesClampScrollOffset(t *testing.T) {
-	lines := make([]string, 12)
-	for index := range lines {
-		lines[index] = fmt.Sprintf("observation-%02d %s", index, strings.Repeat("route ", 8))
-	}
-
-	t.Run("resize", func(t *testing.T) {
-		item := newItemView(model.Event{Kind: model.EventThinking, Text: strings.Join(lines, "\n")}, model.AgentClaude, nil, 80, 7, newStyles())
-		item.press(tea.KeyMsg{Type: tea.KeyEnd})
-		item.resize(80, 10)
-		maxOffset := max(0, len(item.rendered)-item.page)
-		if item.offset > maxOffset {
-			t.Fatalf("resized item offset = %d, want <= %d", item.offset, maxOffset)
-		}
-	})
-
-	t.Run("disable wrap", func(t *testing.T) {
-		item := newItemView(model.Event{Kind: model.EventThinking, Text: strings.Join(lines[:10], "\n")}, model.AgentClaude, nil, 30, 7, newStyles())
-		item.setWrap(true)
-		item.offset = 8
-		item.setWrap(false)
-		maxOffset := max(0, len(item.rendered)-item.page)
-		if item.offset > maxOffset {
-			t.Fatalf("unwrapped item offset = %d, want <= %d", item.offset, maxOffset)
-		}
-	})
 }
 
 func BenchmarkItemRenderer16MiB(b *testing.B) {
 	const envelope = `{"payload":""}`
 	raw := []byte(`{"payload":"` + strings.Repeat("x", jsonl.MaxLineBytes-len(envelope)) + `"}`)
-	item := newItemView(model.Event{
+	item := newTestItem(model.Event{
 		Kind:      model.EventSystem,
 		RecordRef: model.RecordRef{Path: "/fictional/session.jsonl", Length: int64(len(raw)), Digest: sha256.Sum256(raw)},
 	}, model.AgentCodex, nil, 120, 24, newStyles())
-	item.raw = raw
 	item.rawLines = rawDetailLines(terminalSafePrettyRawRecordLines(raw), item.agent)
-	item.rebuildLines()
 	b.SetBytes(int64(len(raw)))
 	b.ReportAllocs()
 	b.ResetTimer()
 
 	for b.Loop() {
-		item.rebuildLines()
 		item.rebuild()
-	}
-}
-
-func BenchmarkLoadedItemModelUpdate16MiB(b *testing.B) {
-	raw := make([]byte, 16<<20)
-	item := newItemView(model.Event{Kind: model.EventSystem}, model.AgentCodex, nil, 120, 24, newStyles())
-	item.raw = raw
-	m := NewModel(nil, nil)
-	m.detail = item
-	b.SetBytes(int64(len(raw)))
-	b.ReportAllocs()
-	b.ResetTimer()
-
-	for b.Loop() {
-		updated, _ := m.Update(struct{}{})
-		m = updated.(Model)
-	}
-}
-
-func TestItemViewNarrowTitleKeepsItemLabel(t *testing.T) {
-	crumbs := make([]string, 20)
-	for index := range crumbs {
-		crumbs[index] = fmt.Sprintf("fictional-observatory-%02d", index)
-	}
-	item := newItemView(
-		model.Event{Kind: model.EventThinking, Text: "Chart route"},
-		model.AgentClaude,
-		crumbs,
-		32,
-		8,
-		newStyles(),
-	)
-	title := item.title()
-	if !strings.Contains(title, "Thinking") {
-		t.Fatalf("narrow item title hid its label: %q", title)
-	}
-	if width := ansi.StringWidth(title); width > 27 {
-		t.Fatalf("narrow item title width = %d, want <= 27: %q", width, title)
-	}
-}
-
-func TestEscapePopsItemViewToDetail(t *testing.T) {
-	session := &model.Session{
-		ID: "lunar", Agent: model.AgentClaude,
-		Events: []model.Event{{Kind: model.EventUser, Text: "Chart the route"}},
-	}
-	m := NewModel([]*model.Session{session}, nil)
-	for _, key := range []tea.KeyMsg{{Type: tea.KeyEnter}, {Type: tea.KeyEnter}, {Type: tea.KeyEsc}} {
-		updated, _ := m.Update(key)
-		m = updated.(Model)
-	}
-
-	if m.detail == nil || len(m.detailStack) != 0 || detailStateFromScreen(t, m.detail).session != session {
-		t.Fatalf("escape from item restored detail=%T stack=%d, want root detail", m.detail, len(m.detailStack))
-	}
-}
-
-func TestEnterPushesNonSubagentItemView(t *testing.T) {
-	open := tea.KeyMsg{Type: tea.KeyEnter}
-
-	session := &model.Session{
-		ID: "lunar", Agent: model.AgentClaude,
-		Events: []model.Event{{Kind: model.EventUser, Text: "Chart the route"}},
-	}
-	m := NewModel([]*model.Session{session}, nil)
-	for _, key := range []tea.KeyMsg{{Type: tea.KeyEnter}, open} {
-		updated, _ := m.Update(key)
-		m = updated.(Model)
-	}
-
-	if _, ok := m.detail.(*itemView); !ok || len(m.detailStack) != 1 {
-		t.Fatalf("%q opened screen=%T stack=%d, want item over one parent", open.String(), m.detail, len(m.detailStack))
 	}
 }

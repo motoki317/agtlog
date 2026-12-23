@@ -14,45 +14,33 @@ import (
 	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
 )
 
 type itemView struct {
-	event    model.Event
-	agent    model.AgentKind
-	crumbs   []string
-	focusKey string
-	scroll
+	viewState
+	event          model.Event
+	agent          model.AgentKind
+	path           []string
+	focusKey       string
 	width          int
 	height         int
 	styles         styles
-	wrap           bool
 	now            time.Time
 	ctx            context.Context
 	generation     uint64
-	raw            []byte
 	rawLines       []detailLine
 	rawLoading     bool
 	rawUnavailable string
-	restoreYOffset *int
-	lines          []detailLine
 	rendered       []renderedRow
 }
 
-var (
-	_ detailScreen = (*detailState)(nil)
-	_ detailScreen = (*itemView)(nil)
-)
-
-func newItemViewWithState(event model.Event, agent model.AgentKind, crumbs []string, width, height int, styles styles, now time.Time, wrap bool) *itemView {
+func newItemView(event model.Event, agent model.AgentKind, path []string, width, height int, styles styles, now time.Time) *itemView {
 	item := &itemView{
-		event: event, agent: agent, crumbs: append([]string(nil), crumbs...), styles: styles,
-		wrap: wrap, now: now,
-		ctx: context.Background(),
+		viewState: viewState{scroll: scroll{passive: true}},
+		event:     event, agent: agent, path: path, styles: styles, now: now, ctx: context.Background(),
 	}
-	item.rebuildLines()
 	item.resize(width, height)
 	return item
 }
@@ -60,163 +48,78 @@ func newItemViewWithState(event model.Event, agent model.AgentKind, crumbs []str
 func (i itemView) clone() detailScreen { return &i }
 
 func (i *itemView) resize(width, height int) {
-	i.width, i.height = max(1, width), max(3, height)
-	i.rebuild()
-}
-
-func (i *itemView) setWrap(wrap bool) {
-	if i.wrap == wrap {
-		return
-	}
-	i.restoreYOffset = nil
-	i.wrap = wrap
+	i.width, i.height = max(1, width), max(1, height)
 	i.rebuild()
 }
 
 func (i *itemView) setNow(now time.Time) {
-	if i.now.Equal(now) {
-		return
-	}
 	i.now = now
-	i.rebuildLines()
 	i.rebuild()
 }
 
-func (i *itemView) moveTo(offset int) {
-	i.restore(min(offset, max(0, len(i.rendered)-i.page)), 0, len(i.rendered), i.page)
-}
-
-func (i *itemView) intendedYOffset() int {
-	if i.restoreYOffset != nil {
-		return *i.restoreYOffset
-	}
-	return i.offset
-}
-
 func (i *itemView) update(msg tea.Msg) tea.Cmd {
-	if loaded, ok := msg.(rawRecordLoadedMsg); ok {
-		if loaded.generation != i.generation {
-			return nil
-		}
+	if loaded, ok := msg.(rawRecordLoadedMsg); ok && loaded.generation == i.generation {
 		i.rawLoading = false
-		i.raw = loaded.record
 		i.rawLines = rawDetailLines(loaded.safeLines, i.agent)
 		i.rawUnavailable = rawUnavailableMessage(loaded.err)
-		i.rebuildLines()
 		i.rebuild()
-		if i.restoreYOffset != nil {
-			i.moveTo(*i.restoreYOffset)
-			i.restoreYOffset = nil
-		}
 	}
 	return nil
 }
 
 func (i *itemView) requestRaw() tea.Cmd {
-	if !validRecordRef(i.event.RecordRef) || i.raw != nil || i.rawUnavailable != "" || i.rawLoading {
+	if !validRecordRef(i.event.RecordRef) || i.rawLoading {
 		return nil
 	}
 	i.rawLoading = true
-	i.rebuildLines()
 	i.rebuild()
 	return loadRawRecord(i.ctx, i.event.RecordRef, i.generation)
 }
 
 func (i *itemView) rebuild() {
-	width := max(1, i.width-2)
-	i.rendered = make([]renderedRow, 0, len(i.lines))
-	for detailIndex, line := range i.lines {
-		plain := line.text
-		rows := []string{plain}
-		if i.wrap && ansi.StringWidth(plain) > width {
-			rows = strings.Split(ansi.Hardwrap(plain, width, true), "\n")
-		}
-		for rowIndex, row := range rows {
-			row = fitPlain(row, width, false)
-			i.rendered = append(i.rendered, renderedRow{detailIndex: detailIndex, text: row, first: rowIndex == 0})
-		}
-	}
-	i.page = max(1, panelHeight(i.height)-2)
-	i.moveTo(i.offset)
+	i.rendered = layoutLines(i.lines(), contentWidth(i.width))
+	i.restore(i.offset, 0, len(i.rendered), i.height-2)
 }
 
-func (i *itemView) render(h *hit) string {
-	panelHeight := panelHeight(i.height)
-	capacity := max(0, panelHeight-2)
-	visible := make([]panelLine, 0, capacity)
-	for rowIndex := i.offset; len(visible) < capacity && rowIndex < len(i.rendered); rowIndex++ {
-		row := i.rendered[rowIndex]
-		line := i.lines[row.detailIndex]
-		visible = append(visible, panelLine{plain: row.text, styled: i.styleLine(row.text, line)})
-	}
-
-	hint := ""
-	if len(i.rendered) > i.page {
-		hint = fmt.Sprintf("%d/%d", min(len(i.rendered), i.offset+1), len(i.rendered))
-	}
-	return renderPanelWithLabel(panelLabel{plain: i.title()}, panelLabel{plain: hint}, visible, i.width, panelHeight, i.styles, h, 0)
+func (i *itemView) frame() frame {
+	st := i.styles
+	return frame{
+		width: i.width, height: i.height, styles: st, view: &i.viewState, back: true,
+		tabs:  controlRow{st.heading(model.TerminalLine(itemLabel(i.event, i.agent), 96))},
+		jumps: i.jumps(st, "↑ top", ""), path: i.path,
+		line: func(index int) panelLine { return st.line(i.rendered[index]) },
+	}.fit()
 }
 
-func (i *itemView) title() string {
-	label := model.TerminalLine(itemLabel(i.event, i.agent), 96)
-	parts := make([]string, 0, len(i.crumbs)+1)
-	for _, crumb := range i.crumbs {
-		if crumb := model.TerminalLine(crumb, 96); crumb != "" {
-			parts = append(parts, crumb)
-		}
-	}
-	parts = append(parts, label)
-	title := strings.Join(parts, " › ")
-	width := max(1, i.width-5)
-	if ansi.StringWidth(title) <= width {
-		return title
-	}
-	if ansi.StringWidth(label) >= width {
-		return ansi.Truncate(label, width, "…")
-	}
-	removed := ansi.StringWidth(title) - width + ansi.StringWidth("…")
-	return ansi.TruncateLeft(title, removed, "…")
-}
-
-func (i *itemView) styleLine(plain string, line detailLine) string {
-	return styleDetailRole(i.styles, line.role, plain)
-}
-
-func (i *itemView) rebuildLines() {
-	metadata := itemMetadataLines(i.event, i.now, i.agent)
+func (i *itemView) lines() []detailLine {
 	content := itemEventLines(i.event, i.agent)
-	i.lines = nil
-	i.lines = appendItemLinesSection(i.lines, "Event", metadata, i.agent)
-	i.lines = appendItemLinesSection(i.lines, "Request", itemRequestLines(i.event, i.agent), i.agent)
+	lines := appendItemLinesSection(nil, "Event", itemMetadataLines(i.event, i.now), i.agent)
+	lines = appendItemLinesSection(lines, "Request", itemRequestLines(i.event, i.agent), i.agent)
 	if i.event.Kind == model.EventToolCall {
-		if len(content) > 0 && len(i.lines) > 0 {
-			i.lines = append(i.lines, detailLine{text: "", role: detailRow, agent: i.agent})
+		if len(content) > 0 && len(lines) > 0 {
+			lines = append(lines, detailLine{agent: i.agent})
 		}
-		i.lines = append(i.lines, content...)
+		lines = append(lines, content...)
 	} else {
-		i.lines = appendItemLinesSection(i.lines, itemContentTitle(i.event), content, i.agent)
+		lines = appendItemLinesSection(lines, itemContentTitle(i.event), content, i.agent)
 	}
-	if validRecordRef(i.event.RecordRef) {
-		var rawLines []detailLine
-		if i.rawLoading {
-			rawLines = itemTextLines("loading raw…", detailRow, i.agent)
-		} else if i.rawUnavailable != "" {
-			rawLines = itemTextLines(i.rawUnavailable, detailRow, i.agent)
-		} else {
-			rawLines = i.rawLines
-		}
-		if len(rawLines) == 0 {
-			rawLines = []detailLine{{role: detailRow, agent: i.agent}}
-		}
-		i.lines = appendItemLinesSection(i.lines, "Raw", rawLines, i.agent)
+	if !validRecordRef(i.event.RecordRef) {
+		return lines
 	}
+	raw := i.rawLines
+	switch {
+	case i.rawUnavailable != "":
+		raw = itemTextLines(i.rawUnavailable, detailRow, i.agent)
+	case i.rawLoading && raw == nil:
+		raw = itemTextLines("loading raw…", detailRow, i.agent)
+	case len(raw) == 0:
+		raw = []detailLine{{agent: i.agent}}
+	}
+	return appendItemLinesSection(lines, "Raw", raw, i.agent)
 }
 
-func itemMetadataLines(event model.Event, now time.Time, agent model.AgentKind) []detailLine {
-	fields := []struct {
-		label string
-		value string
-	}{
+func itemMetadataLines(event model.Event, now time.Time) []detailLine {
+	fields := []field{
 		{label: "kind", value: string(event.Kind)},
 		{label: "model", value: event.Model},
 		{label: "tool", value: event.ToolName},
@@ -224,37 +127,21 @@ func itemMetadataLines(event model.Event, now time.Time, agent model.AgentKind) 
 		{label: "agent-id", value: event.AgentID},
 	}
 	if event.Duration > 0 {
-		fields = append(fields, struct{ label, value string }{label: "duration", value: formatDuration(event.Duration)})
+		fields = append(fields, field{label: "duration", value: formatDuration(event.Duration)})
 	}
 	if !event.Timestamp.IsZero() {
 		fields = append(fields,
-			struct{ label, value string }{label: "absolute time", value: formatDetailTime(event.Timestamp, true)},
-			struct{ label, value string }{label: "relative time", value: formatAge(now, event.Timestamp)},
+			field{label: "absolute time", value: formatDetailTime(event.Timestamp, true)},
+			field{label: "relative time", value: formatAge(now, event.Timestamp)},
 		)
 	}
 	if event.Kind == model.EventCompact {
-		fields = append(fields, struct{ label, value string }{label: "trigger", value: event.CompactTrigger})
+		fields = append(fields, field{label: "trigger", value: event.CompactTrigger})
 		if event.CompactPostTokens > 0 {
-			fields = append(fields, struct{ label, value string }{label: "post tokens", value: humanTokens(event.CompactPostTokens)})
+			fields = append(fields, field{label: "post tokens", value: humanTokens(event.CompactPostTokens)})
 		}
 	}
-	labelWidth := 0
-	for _, field := range fields {
-		if field.value != "" {
-			labelWidth = max(labelWidth, ansi.StringWidth(field.label))
-		}
-	}
-	lines := make([]detailLine, 0, len(fields))
-	for _, field := range fields {
-		if field.value == "" {
-			continue
-		}
-		lines = append(lines, detailLine{
-			text: model.TerminalText(fmt.Sprintf("%-*s  %s", labelWidth, field.label, field.value)),
-			role: detailRow, agent: agent,
-		})
-	}
-	return lines
+	return fieldLines(fields)
 }
 
 func itemRequestLines(event model.Event, agent model.AgentKind) []detailLine {
@@ -322,7 +209,6 @@ func formatPreciseCost(usd float64, estimated bool) string {
 
 type rawRecordLoadedMsg struct {
 	generation uint64
-	record     []byte
 	safeLines  []string
 	err        error
 }
@@ -334,7 +220,7 @@ func loadRawRecord(ctx context.Context, ref model.RecordRef, generation uint64) 
 		if err == nil {
 			safeLines = terminalSafePrettyRawRecordLines(record)
 		}
-		return rawRecordLoadedMsg{generation: generation, record: record, safeLines: safeLines, err: err}
+		return rawRecordLoadedMsg{generation: generation, safeLines: safeLines, err: err}
 	}
 }
 

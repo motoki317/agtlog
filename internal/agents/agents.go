@@ -69,7 +69,9 @@ func (definition Definition) Roots(home string, extra []string) []string {
 }
 
 func Contains(kind model.AgentKind) bool {
-	return index(kind) >= 0
+	return slices.ContainsFunc(table[:], func(definition Definition) bool {
+		return definition.Kind == kind
+	})
 }
 
 func Kinds(separator string) string {
@@ -78,18 +80,4 @@ func Kinds(separator string) string {
 		kinds = append(kinds, string(definition.Kind))
 	}
 	return strings.Join(kinds, separator)
-}
-
-func Next(kind model.AgentKind) model.AgentKind {
-	next := index(kind) + 1
-	if next == len(table) {
-		return ""
-	}
-	return table[next].Kind
-}
-
-func index(kind model.AgentKind) int {
-	return slices.IndexFunc(table[:], func(definition Definition) bool {
-		return definition.Kind == kind
-	})
 }

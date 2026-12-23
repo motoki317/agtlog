@@ -65,29 +65,6 @@ func normalizedUSD(usd float64) float64 {
 	return usd
 }
 
-func sortColumnLabel(kind listColumnKind) string {
-	switch kind {
-	case columnAgent:
-		return "agent"
-	case columnProject:
-		return "project"
-	case columnTitle:
-		return "title"
-	case columnModel:
-		return "model"
-	case columnAge:
-		return "age"
-	case columnSteps:
-		return "steps"
-	case columnSubagents:
-		return "subs"
-	case columnCost:
-		return "cost"
-	default:
-		return ""
-	}
-}
-
 func sortArrow(state sortState) string {
 	if state.desc {
 		return "↓"
