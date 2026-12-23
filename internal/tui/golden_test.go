@@ -22,31 +22,27 @@ var goldenNow = time.Date(2026, 1, 2, 6, 4, 0, 0, time.UTC)
 
 func TestGoldenListFrame(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
-	subagent := &model.Session{
+	subagent := ledgerSession(&model.Session{
 		ID: "builder", Messages: 3, ToolCalls: 4, Agent: model.AgentClaude, Models: []string{"claude-opus-4-8"},
-		Usage: []model.Usage{{InputTokens: 180_000, OutputTokens: 20_000}}, Cost: model.Cost{USD: 1.02},
-	}
+	}, nil, model.Usage{CostUSD: new(1.02)})
 	sessions := []*model.Session{
-		{
+		ledgerSession(&model.Session{
 			ID: "launch", Agent: model.AgentClaude, Path: "/workspace/starship/launch.jsonl", Project: "starship", Title: "Plan the lunar launch",
 			Models: []string{"claude-opus-4-8"}, UpdatedAt: goldenNow.Add(-10 * time.Minute), Messages: 12, ToolCalls: 8,
-			Usage: []model.Usage{{InputTokens: 900_000, OutputTokens: 100_000}}, Cost: model.Cost{USD: 4.21}, Subagents: []*model.Session{subagent},
-		},
-		{
+			Subagents: []*model.Session{subagent},
+		}, nil, model.Usage{CostUSD: new(4.21)}),
+		ledgerSession(&model.Session{
 			ID: "harbor", Agent: model.AgentCodex, Path: "/workspace/harbor/route.jsonl", Project: "harbor", Title: "Chart autonomous route",
 			Models: []string{"gpt-5.6-sol"}, UpdatedAt: goldenNow.Add(-2 * time.Hour), Messages: 8, ToolCalls: 2,
-			Usage: []model.Usage{{InputTokens: 88_000, OutputTokens: 4_000}}, Cost: model.Cost{USD: 0.76},
-		},
-		{
+		}, cost.Table{"gpt-5.6-sol": {Input: 0.76}}, model.Usage{Model: "gpt-5.6-sol", InputTokens: 1}),
+		ledgerSession(&model.Session{
 			ID: "navigation", Agent: model.AgentAgy, Project: "starship", Title: "Inspect the navigation relay",
 			Models: []string{"gemini-4-hydrogen-tiered-high"}, UpdatedAt: goldenNow.Add(-30 * time.Minute), Messages: 2, ToolCalls: 1,
-			Usage: []model.Usage{{InputTokens: 9_000, OutputTokens: 1_000}}, Cost: model.Cost{USD: 0.02, Estimated: true},
-		},
-		{
+		}, cost.Table{"gemini-4-hydrogen": {Input: 0.02}}, model.Usage{Model: "gemini-4-hydrogen-tiered-high", InputTokens: 1}),
+		ledgerSession(&model.Session{
 			ID: "relay", Agent: model.AgentFreeHand, Project: "harbor", Title: "Test the relay",
 			Models: []string{"gpt-6.1-sol"}, UpdatedAt: goldenNow.Add(-time.Hour), Messages: 2, ToolCalls: 1,
-			Usage: []model.Usage{{InputTokens: 3_000, OutputTokens: 100}}, Cost: model.Cost{USD: 0.02},
-		},
+		}, nil, model.Usage{CostUSD: new(0.02)}),
 	}
 	m := newModelWithClock(sessions, nil, func() time.Time { return goldenNow })
 	tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(80, 16))
@@ -231,28 +227,21 @@ func goldenCostSession(t *testing.T) *model.Session {
 	if err != nil {
 		t.Fatal(err)
 	}
-	calculator := cost.NewCalculator(pricing)
-	rootUsage := model.Usage{
-		Model: "claude-opus-4-8", InputTokens: 120_000, OutputTokens: 8_000,
-		CacheCreation5mTokens: 4_000, CacheReadTokens: 30_000,
-	}
-	rootCost := calculator.Calculate(rootUsage)
-	mapper := &model.Session{
+	mapper := ledgerSession(&model.Session{
 		ID: "mapper", Messages: 1, ToolCalls: 2, Agent: model.AgentCodex, Title: "Map the cavern", Models: []string{"gpt-5.6-sol"},
-		Usage: []model.Usage{{Model: "gpt-5.6-sol", InputTokens: 8_000, OutputTokens: 2_000}}, ModelCosts: map[string]float64{"gpt-5.6-sol": 0.12},
-		ModelCostBreakdowns: map[string]model.CostBreakdown{"gpt-5.6-sol": {Input: testCostBuckets(8_000, 0.08), Output: testCostBuckets(2_000, 0.04)}}, Cost: model.Cost{USD: 0.12},
-	}
-	scout := &model.Session{
+	}, cost.Table{"gpt-5.6-sol": {Input: 0.00001, Output: 0.00002}}, model.Usage{Model: "gpt-5.6-sol", InputTokens: 8_000, OutputTokens: 2_000})
+	scout := ledgerSession(&model.Session{
 		ID: "scout", Messages: 3, ToolCalls: 5, Agent: model.AgentClaude, Title: "Scout the ridge", Models: []string{"claude-opus-4-8"},
-		Usage: []model.Usage{{Model: "claude-opus-4-8", InputTokens: 40_000, OutputTokens: 5_000}}, ModelCosts: map[string]float64{"claude-opus-4-8": 0.32},
-		ModelCostBreakdowns: map[string]model.CostBreakdown{"claude-opus-4-8": {Input: testCostBuckets(40_000, 0.20), Output: testCostBuckets(5_000, 0.12)}}, Cost: model.Cost{USD: 0.32}, Subagents: []*model.Session{mapper},
-	}
-	return &model.Session{
+		Subagents: []*model.Session{mapper},
+	}, cost.Table{"claude-opus-4-8": {Input: 0.000005, Output: 0.000024}}, model.Usage{Model: "claude-opus-4-8", InputTokens: 40_000, OutputTokens: 5_000})
+	return ledgerSession(&model.Session{
 		ID: "route", Messages: 5, ToolCalls: 7, Agent: model.AgentClaude, Path: "/workspace/starship/route.jsonl", CWD: "/workspace/starship", Project: "starship", Title: "Plan route",
 		Models: []string{"claude-opus-4-8"}, GitBranch: "orbit/alpha", StartedAt: goldenNow.Add(-20 * time.Minute), UpdatedAt: goldenNow,
-		Usage: []model.Usage{rootUsage}, ModelCosts: map[string]float64{"claude-opus-4-8": rootCost.USD},
-		ModelCostBreakdowns: map[string]model.CostBreakdown{"claude-opus-4-8": calculator.Breakdown(rootUsage)}, Cost: rootCost, Subagents: []*model.Session{scout},
-	}
+		Subagents: []*model.Session{scout},
+	}, pricing, model.Usage{
+		Model: "claude-opus-4-8", InputTokens: 120_000, OutputTokens: 8_000,
+		CacheCreation5mTokens: 4_000, CacheReadTokens: 30_000,
+	})
 }
 
 func normalizeGolden(view string) string {
@@ -264,14 +253,13 @@ func normalizeGolden(view string) string {
 }
 
 func goldenCodexSession() *model.Session {
-	usage := model.Usage{Model: "gpt-5.6", InputTokens: 120_000, CacheReadTokens: 80_000, OutputTokens: 8_000, InputIncludesCacheRead: true}
-	return &model.Session{
+	session := ledgerSession(&model.Session{
 		ID: "route", Agent: model.AgentCodex, Path: "/workspace/starship/route.jsonl", CWD: "/workspace/starship", Project: "starship", Title: "Plan route",
 		Models: []string{"gpt-5.6"}, StartedAt: goldenNow.Add(-20 * time.Minute), UpdatedAt: goldenNow,
-		Usage: []model.Usage{usage}, Cost: model.Cost{USD: 0.84, Estimated: true, EstimatedRates: []model.EstimatedRate{{Model: "gpt-5.6", PricingModel: "gpt-5"}}}, ModelCosts: map[string]float64{"gpt-5.6": 0.84},
-		Requests:            []model.RequestUsage{{Offset: -1, Usage: usage, USD: 0.84}},
-		ModelCostBreakdowns: map[string]model.CostBreakdown{"gpt-5.6": {CacheRead: testCostBuckets(80_000, 0.20), Input: testCostBuckets(40_000, 0.40), Output: testCostBuckets(8_000, 0.24)}},
-	}
+	}, cost.Table{"gpt-5": {Input: 0.00001, Output: 0.00003, CacheRead: new(0.0000025)}},
+		model.Usage{Model: "gpt-5.6", InputTokens: 120_000, CacheReadTokens: 80_000, OutputTokens: 8_000, InputIncludesCacheRead: true})
+	session.Requests[0].Offset = -1
+	return session
 }
 
 func TestGoldenCost(t *testing.T) {

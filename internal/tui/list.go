@@ -246,10 +246,6 @@ func sessionCellWithPresentation(session *model.Session, presentation sessionPre
 	}
 }
 
-func sessionIdentity(session *model.Session) string {
-	return string(session.Agent) + "\x00" + session.Path + "\x00" + session.ID
-}
-
 func subagentCount(session *model.Session) int {
 	return session.DescendantAgentCount()
 }
@@ -469,7 +465,7 @@ func (m Model) listView(h *hit) string {
 	if m.tab == tabSessions {
 		columns = m.visibleListColumns()
 	} else {
-		columns = costColumns(m.width-4, topViews[m.tab], true, m.costs[m.tab])
+		columns = costColumns(m.width-4, topViews[m.tab], true, m.costs)
 	}
 	content = append(content, nav.pinnedLines(h, layout.contextHeight+1+len(content), innerWidth, columns, m.sortState, m.styles)...)
 	rowCapacity := layout.rowCapacity
@@ -488,22 +484,16 @@ func (m Model) listView(h *hit) string {
 			content = append(content, panelLine{plain: plain, styled: m.styles.muted.Render(plain)})
 		}
 	} else if m.count == 0 && len(m.visible) > 0 {
-		content = append(content, panelLine{plain: "No model usage."})
+		content = append(content, panelLine{plain: "No owned model usage."})
 	} else {
 		for index := m.offset; index < min(m.count, m.offset+m.page); index++ {
 			h.bind(1, layout.contextHeight+1+len(content), innerWidth, "row", index)
 			if m.tab == tabSessions {
 				content = append(content, renderSessionPanelLine(m.visible[index], m.now(), columns, innerWidth, index == m.cursor, m.styles))
 			} else {
-				g := m.costs[m.tab][index]
+				g := m.costs[index]
 				row, cells := costRow(g, columns, m.visibleCost.USD)
-				var agent model.AgentKind
-				if g.Session != nil {
-					agent = g.Session.Agent
-				} else if m.tab == tabAgents {
-					agent = model.AgentKind(g.Label)
-				}
-				content = append(content, renderTableLine(row, cells, agent, g.Cost, columns, innerWidth, index == m.cursor, m.styles))
+				content = append(content, renderTableLine(row, cells, g.Agent, g.Cost, columns, innerWidth, index == m.cursor, m.styles))
 			}
 		}
 	}

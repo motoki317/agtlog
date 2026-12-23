@@ -25,7 +25,7 @@ type Model struct {
 	visible         []*model.Session
 	visibleProjects int
 	visibleCost     model.Cost
-	costs           [len(topViews)][]model.CostGroup
+	costs           []model.CostGroup
 	filter          textinput.Model
 	filtering       bool
 	sortState       sortState
@@ -402,7 +402,7 @@ func (m *Model) openListSelection() tea.Cmd {
 	m.detailStack = nil
 	session := m.visible[index]
 	if m.tab == tabSessionCosts {
-		session = m.costs[m.tab][index].Session
+		session = m.costs[index].Session
 	}
 	detail := newDetailStateBase(session, m.styles)
 	detail.now = m.now()
@@ -504,7 +504,7 @@ func (m *Model) replaceDetailTree(root *model.Session, reloadChildren bool) tea.
 	sessions := make(map[string]*model.Session)
 	var indexSessions func(*model.Session)
 	indexSessions = func(session *model.Session) {
-		sessions[sessionIdentity(session)] = session
+		sessions[session.Identity()] = session
 		for _, child := range session.Subagents {
 			indexSessions(child)
 		}
@@ -534,7 +534,7 @@ func (m *Model) replaceDetailTree(root *model.Session, reloadChildren bool) tea.
 			}
 			continue
 		}
-		session := sessions[sessionIdentity(state.session)]
+		session := sessions[state.session.Identity()]
 		if state == openRoot {
 			// Callers match the open root by path, so its ID can differ from root's.
 			session = root
@@ -862,7 +862,7 @@ func (m *Model) applyChildDetailLoaded(loaded childDetailLoadedMsg) tea.Cmd {
 		return nil
 	}
 	apply := func(previous *detailState) (*detailState, bool) {
-		if previous.loadStatus != detailStatusLoading || previous.loadGeneration != loaded.loadGeneration || sessionIdentity(previous.session) != loaded.identity {
+		if previous.loadStatus != detailStatusLoading || previous.loadGeneration != loaded.loadGeneration || previous.session.Identity() != loaded.identity {
 			return previous, false
 		}
 		if loaded.err != nil {
@@ -918,7 +918,7 @@ func loadDetail(ctx context.Context, registry *source.Registry, session *model.S
 }
 
 func loadChildDetail(ctx context.Context, registry *source.Registry, session *model.Session, detailGeneration, loadGeneration uint64) tea.Cmd {
-	identity := sessionIdentity(session)
+	identity := session.Identity()
 	copy := cloneSession(session)
 	return func() tea.Msg {
 		err := registry.LoadNodeDetail(ctx, copy)
@@ -985,13 +985,9 @@ func (m Model) listPosition() anchor { return m.anchor(m.selectedIdentity()) }
 
 func (m *Model) listKey(index int) string {
 	if m.tab == tabSessions {
-		return sessionIdentity(m.visible[index])
+		return m.visible[index].Identity()
 	}
-	g := m.costs[m.tab][index]
-	if g.Session != nil {
-		return sessionIdentity(g.Session)
-	}
-	return "group:" + g.Label
+	return m.costs[index].Key
 }
 
 func (m Model) selectedIdentity() string {
@@ -1004,7 +1000,7 @@ func (m Model) selectedIdentity() string {
 func (m *Model) syncList(selected anchor) {
 	count := len(m.visible)
 	if m.tab != tabSessions {
-		count = len(m.costs[m.tab])
+		count = len(m.costs)
 	}
 	cursor := selected.row
 	for i := range count {
@@ -1046,14 +1042,19 @@ func (m *Model) applyFilter() {
 }
 
 func (m *Model) updateVisibleSummary() {
-	groups := model.ListCosts(m.visible)
-	m.costs[tabAgents], m.costs[tabSessionCosts], m.costs[tabModels] = groups.ByAgent, groups.BySession, groups.ByModel
+	m.updateCosts()
 	projects := make(map[string]bool)
 	for _, s := range m.visible {
 		projects[s.Project] = true
 	}
 	m.visibleProjects = len(projects)
-	m.visibleCost = groups.Total
+}
+
+// updateCosts builds only the rows of the current view, because a filter
+// keystroke waits for it.
+func (m *Model) updateCosts() {
+	rows := model.CostTree(m.visible, topViews[m.tab].by, time.Local)
+	m.costs, m.visibleCost = rows[1:], rows[0].Cost
 }
 
 func (m Model) View() string { return m.render(nil) }

@@ -113,6 +113,6 @@ func sortSessions(sessions []*model.Session, state sortState) {
 		if result != 0 {
 			return result
 		}
-		return strings.Compare(sessionIdentity(left), sessionIdentity(right))
+		return strings.Compare(left.Identity(), right.Identity())
 	})
 }

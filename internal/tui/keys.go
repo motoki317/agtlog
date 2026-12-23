@@ -376,6 +376,7 @@ func (m *Model) changeView(index int) {
 	}
 	m.saved[m.tab] = m.listPosition()
 	m.tab = index
+	m.updateCosts()
 	m.syncList(m.saved[index])
 }
 

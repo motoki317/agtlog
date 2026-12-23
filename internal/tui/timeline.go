@@ -183,7 +183,7 @@ func (d *detailState) eventLines(session *model.Session, event model.Event, key 
 		if event.Subagent == nil {
 			return []detailLine{{text: childMarker + glyphSubagent + " subagent unavailable", key: key, subagent: true, role: detailWarning, event: event}}
 		}
-		childKey := key + "/subagent/" + sessionIdentity(event.Subagent)
+		childKey := key + "/subagent/" + event.Subagent.Identity()
 		title := firstLine(event.ToolInput)
 		toolName := "Task"
 		if event.ToolName == "Workflow" {

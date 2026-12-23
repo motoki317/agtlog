@@ -22,7 +22,7 @@ func (d *detailState) subagentLines() []detailLine {
 		totalCost := session.TotalCost()
 		cost := formatCost(totalCost)
 		label := selectedModelLabel(session, totalCost)
-		lines = append(lines, detailLine{text: subagentRow(item, d.now, columns, label, session.TotalSteps(), cost), nowrap: true, key: sessionIdentity(session), subagent: true, subagentSession: session, subagentCost: cost, role: detailRow, agent: session.Agent})
+		lines = append(lines, detailLine{text: subagentRow(item, d.now, columns, label, session.TotalSteps(), cost), nowrap: true, key: session.Identity(), subagent: true, subagentSession: session, subagentCost: cost, role: detailRow, agent: session.Agent})
 	}
 	return lines
 }

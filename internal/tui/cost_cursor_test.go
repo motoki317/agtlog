@@ -11,14 +11,13 @@ import (
 )
 
 func costCursorSession() *model.Session {
-	return &model.Session{ID: "route", Agent: model.AgentClaude, Path: "/workspace/route.jsonl",
-		Usage: []model.Usage{{Model: "model-a", InputTokens: 100, OutputTokens: 20}, {Model: "model-b", InputTokens: 200}},
+	return ledgerSession(&model.Session{ID: "route", Agent: model.AgentClaude, Path: "/workspace/route.jsonl",
 		Subagents: []*model.Session{
 			{ID: "scout-a", Agent: model.AgentClaude, Title: "Zulu"},
 			{ID: "scout-b", Agent: model.AgentClaude, Title: "Alpha"},
 			{ID: "scout-c", Agent: model.AgentClaude, Title: "Bravo"},
 		},
-	}
+	}, nil, model.Usage{Model: "model-a", InputTokens: 100, OutputTokens: 20}, model.Usage{Model: "model-b", InputTokens: 200})
 }
 
 func newCostCursorModel(t *testing.T) Model {
@@ -115,10 +114,10 @@ func TestCostCursorLiveUpdate(t *testing.T) {
 			before.place(line)
 			key := before.focusKey()
 			replacement := cloneSession(before.session)
-			replacement.Usage = append([]model.Usage{{Model: "new-model", InputTokens: 400}}, replacement.Usage...)
+			ledgerSession(replacement, nil, append([]model.Usage{{Model: "new-model", InputTokens: 400}}, replacement.Usage...)...)
 			replacement.Subagents[1].UpdatedAt = m.now()
 			if target == "shrinking metadata" {
-				replacement.Usage = nil
+				ledgerSession(replacement, nil)
 			}
 			if target == "no subagents" {
 				replacement.Subagents = nil

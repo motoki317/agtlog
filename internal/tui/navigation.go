@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/motoki317/agtlog/internal/model"
 )
 
 type scroll struct{ cursor, offset, page, count int }
@@ -60,7 +61,10 @@ func (s scroll) anchor(key string) anchor {
 	return anchor{key: key, row: s.cursor, screenRow: s.cursor - s.offset}
 }
 
-type viewSpec struct{ title, dimension string }
+type viewSpec struct {
+	title, dimension string
+	by               model.Dimensions
+}
 
 const (
 	tabSessions = iota
@@ -77,14 +81,14 @@ const (
 
 var topViews = [...]viewSpec{
 	tabSessions:     {title: "Sessions"},
-	tabAgents:       {"Cost", "agent"},
-	tabSessionCosts: {"Cost", "session"},
-	tabModels:       {"Cost", "model"},
+	tabAgents:       {"Cost", "agent", model.ByAgent},
+	tabSessionCosts: {"Cost", "session", model.BySession},
+	tabModels:       {"Cost", "model", model.ByModel},
 }
 var detailViews = [...]viewSpec{
 	tabTimeline:   {title: "Timeline"},
-	tabModelCosts: {"Cost", "model"},
-	tabActivity:   {"Cost", "own/subagents"},
+	tabModelCosts: {"Cost", "model", model.ByModel},
+	tabActivity:   {"Cost", "own/subagents", model.ByActivity},
 	tabSubagents:  {title: "Subagents"},
 }
 

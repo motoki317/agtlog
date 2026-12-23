@@ -6,12 +6,36 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
 )
 
+// ledgerSession gives session one request per usage and prices them as its adapter
+// does. Only the Claude and FreeHand adapters take a CostUSD over the rates in table.
+func ledgerSession(session *model.Session, table cost.Table, usages ...model.Usage) *model.Session {
+	session.Usage, session.Requests = usages, nil
+	for _, usage := range usages {
+		session.Requests = append(session.Requests, model.RequestUsage{Usage: usage})
+	}
+	// Pricing visits subagents too, but they keep the prices of their own table.
+	subagents := session.Subagents
+	session.Subagents = nil
+	defer func() { session.Subagents = subagents }()
+	calculator := cost.NewCalculator(table)
+	switch session.Agent {
+	case model.AgentCodex:
+		calculator.ApplySessionCodex(session, "gpt-5")
+	case model.AgentAgy:
+		calculator.ApplySessionAgy(session)
+	default:
+		calculator.ApplySession(session)
+	}
+	return session
+}
+
 func TestCostAlwaysShowsFullModelBlocks(t *testing.T) {
-	root := &model.Session{Usage: []model.Usage{{Model: "claude-opus-4-8", InputTokens: 100}}, ModelCosts: map[string]float64{"claude-opus-4-8": 1}, ModelCostBreakdowns: map[string]model.CostBreakdown{"claude-opus-4-8": {Input: model.CostBuckets{{Tokens: 100, RatePerToken: 0.01}}}}, Subagents: []*model.Session{{ID: "child"}}}
+	root := ledgerSession(&model.Session{Subagents: []*model.Session{{ID: "child"}}}, cost.Table{"claude-opus-4-8": {Input: 0.01}}, model.Usage{Model: "claude-opus-4-8", InputTokens: 100})
 	detail := newDetailState(root, 100, 30, newStyles())
 	detail.press(tea.KeyMsg{Type: tea.KeyRight})
 	if detail.focusedSubagent() != nil || detail.focused().expandable {
@@ -48,15 +72,13 @@ func costSessionLines(session *model.Session, tab int) []detailLine {
 }
 
 func TestCostFullModelBlocksRefreshWithoutSubagents(t *testing.T) {
-	root := &model.Session{ID: "root", Agent: model.AgentClaude, Path: "/workspace/root.jsonl", Usage: []model.Usage{{Model: "model-a", InputTokens: 100}}}
+	root := ledgerSession(&model.Session{ID: "root", Agent: model.AgentClaude, Path: "/workspace/root.jsonl"}, nil, model.Usage{Model: "model-a", InputTokens: 100})
 	m := NewModel([]*model.Session{root}, nil)
 	for _, msg := range []tea.Msg{tea.WindowSizeMsg{Width: 100, Height: 30}, tea.KeyMsg{Type: tea.KeyEnter}, tea.KeyMsg{Type: tea.KeyRight}} {
 		updated, _ := m.Update(msg)
 		m = updated.(Model)
 	}
-	replacement := cloneSession(root)
-	replacement.Usage = []model.Usage{{Model: "new-model", InputTokens: 20}, {Model: "model-a", InputTokens: 200}}
-	replacement.Messages = 4
+	replacement := ledgerSession(cloneSession(root), nil, model.Usage{Model: "new-model", InputTokens: 20}, model.Usage{Model: "model-a", InputTokens: 200})
 	updated, _ := m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
 	m = updated.(Model)
 	detail := detailStateFromScreen(t, m.detail)
@@ -70,13 +92,13 @@ func TestCostFullModelBlocksRefreshWithoutSubagents(t *testing.T) {
 		}
 	}
 	detail.changeView(tabActivity)
-	if !strings.Contains(strings.Join(strings.Fields(detail.lines[0].text), " "), "4 0 0 220 0") {
+	if !strings.Contains(strings.Join(strings.Fields(detail.lines[0].text), " "), "0 0 220 0") {
 		t.Fatal(detail.lines[0].text)
 	}
 }
 
 func TestCostWithoutSubagentsScrollsFullModelBlocks(t *testing.T) {
-	detail := newDetailState(&model.Session{Usage: []model.Usage{{Model: "model-a", InputTokens: 100, OutputTokens: 20}}}, 40, 12, newStyles())
+	detail := newDetailState(ledgerSession(&model.Session{}, nil, model.Usage{Model: "model-a", InputTokens: 100, OutputTokens: 20}), 40, 12, newStyles())
 	detail.press(tea.KeyMsg{Type: tea.KeyRight})
 	if len(detail.subagents) != 0 || detail.focusedSubagent() != nil {
 		t.Fatal("leaf Cost has subagent focus")
@@ -118,8 +140,8 @@ func TestCostRoundTripDoesNotDisableTimelineTailFollowing(t *testing.T) {
 func TestCostViewsUseFilteredSessionsAndOpenOnlySessionRows(t *testing.T) {
 	right, enter := tea.KeyMsg{Type: tea.KeyRight}, tea.KeyMsg{Type: tea.KeyEnter}
 	for _, width := range []int{80, 120, 200} {
-		small := &model.Session{ID: "moon", Agent: model.AgentClaude, Project: "sky", Title: "Moon", Cost: model.Cost{USD: 1}, ModelCosts: map[string]float64{"atlas": 1}, UpdatedAt: goldenNow}
-		large := &model.Session{ID: "sun", Agent: model.AgentCodex, Project: "sky", Title: "Sun", Cost: model.Cost{USD: 3}, ModelCosts: map[string]float64{"orbit": 3}}
+		small := ledgerSession(&model.Session{ID: "moon", Agent: model.AgentClaude, Project: "sky", Title: "Moon", UpdatedAt: goldenNow}, nil, model.Usage{Model: "atlas", CostUSD: new(1.0)})
+		large := ledgerSession(&model.Session{ID: "sun", Agent: model.AgentFreeHand, Project: "sky", Title: "Sun"}, nil, model.Usage{Model: "orbit", CostUSD: new(3.0)})
 		m := send(NewModel([]*model.Session{large, small}, nil), tea.WindowSizeMsg{Width: width, Height: 18})
 		m = clickText(t, m, "Cost")
 		for i, label := range []string{"[agent]", "session  ", "model"} {
@@ -165,13 +187,18 @@ func TestCostViewsUseFilteredSessionsAndOpenOnlySessionRows(t *testing.T) {
 
 func TestCostSessionJumpAndInactiveReorder(t *testing.T) {
 	right := tea.KeyMsg{Type: tea.KeyRight}
-	m := send(inputModel(20), right, right, tea.KeyMsg{Type: tea.KeyEnd})
+	m := inputModel(20)
+	for _, s := range m.sessions {
+		ledgerSession(s, nil, model.Usage{CostUSD: new(0.5)})
+	}
+	m.sessions[0].Subagents = nil
+	m = send(m, right, right, tea.KeyMsg{Type: tea.KeyEnd})
 	m = clickText(t, m, "↑ top")
 	if m.cursor != 0 {
 		t.Fatal(m.View())
 	}
 	selected := m.selectedIdentity()
-	m = send(m, right, source.SessionUpdate{Sessions: []*model.Session{{ID: "new", Title: "New", Path: "new", Cost: model.Cost{USD: 1}}}}, tea.KeyMsg{Type: tea.KeyLeft})
+	m = send(m, right, source.SessionUpdate{Sessions: []*model.Session{ledgerSession(&model.Session{ID: "new", Title: "New", Path: "new"}, nil, model.Usage{CostUSD: new(1.0)})}}, tea.KeyMsg{Type: tea.KeyLeft})
 	if m.selectedIdentity() != selected || m.cursor != 1 {
 		t.Fatal(m.View())
 	}
@@ -179,11 +206,11 @@ func TestCostSessionJumpAndInactiveReorder(t *testing.T) {
 
 func TestCostZeroDollarReplay(t *testing.T) {
 	u := model.Usage{Model: "unpriced", InputTokens: 50, CacheReadTokens: 20, InputIncludesCacheRead: true, OutputTokens: 5}
-	session := &model.Session{Agent: model.AgentCodex, Usage: []model.Usage{u}, Cost: model.Cost{MissingPricingModels: []string{u.Model}}, DuplicatedCount: 1, DuplicatedUsage: u, Requests: []model.RequestUsage{{Usage: u}}, DuplicatedRequests: []bool{true}}
+	session := ledgerSession(&model.Session{Agent: model.AgentCodex, DuplicatedCount: 1, DuplicatedUsage: u, DuplicatedRequests: []bool{true, false}}, nil, u, u)
 	d := newDetailState(session, 80, 18, newStyles())
 	d.changeView(tabModelCosts)
 	view := ansi.Strip(d.render(nil))
-	if strings.ContainsAny(view, "█░%") || !strings.Contains(view, "—") || !strings.Contains(view, "replayed     ↑20/0/30 ↓5 ≈ −$0.00") {
+	if strings.ContainsAny(view, "█░%") || !strings.Contains(view, "—") || !strings.Contains(view, "replayed     ↑20/0/30 ↓5 ≈ −~$0.00") {
 		t.Fatal(view)
 	}
 }
@@ -211,8 +238,8 @@ func TestCostColumnsDropInPriorityOrder(t *testing.T) {
 }
 
 func TestCostFitsNarrowWidths(t *testing.T) {
-	s := &model.Session{Agent: model.AgentClaude, Title: "Observe", ModelCosts: map[string]float64{"probe": 1}, Cost: model.Cost{USD: 1}}
-	m := send(NewModel([]*model.Session{s, {Agent: model.AgentCodex}}, nil), tea.KeyMsg{Type: tea.KeyRight})
+	s := ledgerSession(&model.Session{Agent: model.AgentClaude, Title: "Observe"}, nil, model.Usage{Model: "probe", CostUSD: new(1.0)})
+	m := send(NewModel([]*model.Session{s}, nil), tea.KeyMsg{Type: tea.KeyRight})
 	for width := 1; width <= 80; width++ {
 		m = send(m, tea.WindowSizeMsg{Width: width, Height: 12})
 		for _, line := range strings.Split(m.View(), "\n") {
@@ -224,7 +251,9 @@ func TestCostFitsNarrowWidths(t *testing.T) {
 }
 
 func TestCostSharesAndCompactTokens(t *testing.T) {
-	s := &model.Session{Cost: model.Cost{USD: 1001, MissingPricingModels: []string{"unknown"}}, ModelCosts: map[string]float64{"big": 1000, "tiny": 1, "free": 0}, Usage: []model.Usage{{Model: "big", InputTokens: 243000, OutputTokens: 9500000, CacheReadTokens: 15000000000, CacheCreation5mTokens: 243000}}}
+	s := ledgerSession(&model.Session{}, nil,
+		model.Usage{Model: "big", CostUSD: new(1000.0), InputTokens: 243000, OutputTokens: 9500000, CacheReadTokens: 15000000000, CacheCreation5mTokens: 243000},
+		model.Usage{Model: "tiny", CostUSD: new(1.0)}, model.Usage{Model: "free", CostUSD: new(0.0)}, model.Usage{Model: "unknown"})
 	right := tea.KeyMsg{Type: tea.KeyRight}
 	m := send(NewModel([]*model.Session{s}, nil), tea.WindowSizeMsg{Width: 200, Height: 15}, right, right, right)
 	view := ansi.Strip(m.View())
@@ -241,7 +270,7 @@ func TestCostSharesAndCompactTokens(t *testing.T) {
 func TestModelCostPreservesBothEnds(t *testing.T) {
 	name := "gemini-4-hydrogen-tiered-high"
 	right := tea.KeyMsg{Type: tea.KeyRight}
-	m := send(NewModel([]*model.Session{{ModelCosts: map[string]float64{name: 1}, Cost: model.Cost{USD: 1}}}, nil), right, right, right)
+	m := send(NewModel([]*model.Session{ledgerSession(&model.Session{}, nil, model.Usage{Model: name, CostUSD: new(1.0)})}, nil), right, right, right)
 	for _, width := range []int{80, 36} {
 		m = send(m, tea.WindowSizeMsg{Width: width, Height: 12})
 		view := ansi.Strip(m.View())
@@ -254,7 +283,7 @@ func TestModelCostPreservesBothEnds(t *testing.T) {
 func TestModelCostShrinksBeforeDroppingCache(t *testing.T) {
 	name := "atlas-1234567-extended-context-tiered-premium"
 	right := tea.KeyMsg{Type: tea.KeyRight}
-	m := send(NewModel([]*model.Session{{ModelCosts: map[string]float64{name: 1}}}, nil), right, right, right)
+	m := send(NewModel([]*model.Session{ledgerSession(&model.Session{}, nil, model.Usage{Model: name, CostUSD: new(1.0)})}, nil), right, right, right)
 	for _, width := range []int{80, 75, 74} {
 		m = send(m, tea.WindowSizeMsg{Width: width, Height: 12})
 		view := ansi.Strip(m.View())

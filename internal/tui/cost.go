@@ -32,15 +32,13 @@ func costColumns(width int, view viewSpec, top bool, groups []model.CostGroup) [
 		listColumn{kind: columnCost, title: "COST", width: listCostWidth, right: true})
 	if top && view.dimension != "session" {
 		cols = append(cols, listColumn{kind: columnSessions, title: "SESSIONS", width: 8, right: true})
-	} else if view.dimension != "model" {
-		cols = append(cols, listColumn{kind: columnSteps, title: "STEPS", width: listStepsWidth, right: true})
 	}
 	cols = append(cols,
 		listColumn{kind: columnRead, title: "CACHE R", width: 7, right: true},
 		listColumn{kind: columnWrite, title: "CACHE W", width: 7, right: true},
 		listColumn{kind: columnInput, title: "INPUT", width: 5, right: true},
 		listColumn{kind: columnOutput, title: "OUTPUT", width: 6, right: true})
-	return fitColumns(width, cols, []columnLimit{{columnSessions, 0}, {columnSteps, 0}, {columnProject, 0}, {columnBar, 0},
+	return fitColumns(width, cols, []columnLimit{{columnSessions, 0}, {columnProject, 0}, {columnBar, 0},
 		{columnGroup, 28}, {columnRead, 0}, {columnWrite, 0}, {columnInput, 0}, {columnOutput, 0},
 		{columnGroup, 1}, {columnTitle, 1}, {columnAgent, 0}, {columnShare, 4}})
 }
@@ -82,8 +80,6 @@ func costRow(g model.CostGroup, columns []listColumn, total float64) (string, []
 			return formatCostWidth(g.Cost, c.width)
 		case columnSessions:
 			return compactCount(int64(g.Sessions), c.width)
-		case columnSteps:
-			return compactCount(int64(g.Steps), c.width)
 		case columnRead:
 			return humanTokens(g.Usage.CacheReadTokens)
 		case columnWrite:
@@ -98,25 +94,26 @@ func costRow(g model.CostGroup, columns []listColumn, total float64) (string, []
 }
 
 func (d *detailState) updateCosts() {
-	d.costs = d.session.TreeCosts()
 	d.total = d.session.OwnedCost()
 	d.splitCosts = "own " + formatCost(d.session.OwnedSelfCost()) + headerFieldSep + "subagents " + formatCost(d.session.OwnedDescendantCost())
 }
 
 func (d *detailState) costLines() []detailLine {
-	groups := d.costs.ByModel
-	if d.tab == tabActivity {
-		groups = d.costs.Activity
-	}
-	columns := costColumns(d.width-4, detailViews[d.tab], false, groups)
+	view := detailViews[d.tab]
+	groups := model.CostTree([]*model.Session{d.session}, view.by, time.Local)[1:]
+	columns := costColumns(d.width-4, view, false, groups)
 	d.costColumns = columns
-	if len(groups) == 0 {
-		return []detailLine{{text: "No model usage.", role: detailSecondary}}
+	var rates map[string]model.ModelRates
+	if d.tab == tabModelCosts {
+		rates = d.session.ModelRates()
 	}
 	var lines []detailLine
+	if len(groups) == 0 {
+		lines = append(lines, detailLine{text: "No owned model usage.", role: detailSecondary})
+	}
 	for _, g := range groups {
 		row, cells := costRow(g, columns, d.total.USD)
-		line := detailLine{key: "group:" + g.Label, text: row, nowrap: true}
+		line := detailLine{key: g.Key, text: row, nowrap: true}
 		for i, c := range columns {
 			if c.kind == columnBar {
 				line.label = strings.TrimSpace(cells[i])
@@ -124,7 +121,7 @@ func (d *detailState) costLines() []detailLine {
 		}
 		lines = append(lines, line)
 		if d.tab == tabModelCosts {
-			lines = append(lines, rateLines(g)...)
+			lines = append(lines, rateLines(g, rates[g.Label])...)
 		}
 	}
 	if d.tab == tabModelCosts {
@@ -249,13 +246,13 @@ func sessionFlowUsage(session *model.Session) model.Usage {
 	return total
 }
 
-func rateLines(g model.CostGroup) []detailLine {
+func rateLines(g model.CostGroup, rates model.ModelRates) []detailLine {
 	usage, modelUSD := g.Usage, g.Cost.USD
-	if r := g.Replayed; r != nil {
+	if r := rates.Replayed; r != nil {
 		usage = usage.Add(r.Usage)
 		modelUSD += r.USD
 	}
-	breakdown := g.Breakdown
+	breakdown := rates.Breakdown
 	priced := len(g.Cost.MissingPricingModels) == 0 && validCostBreakdown(breakdown)
 	modelEstimated := g.Cost.Estimated
 	var lines []detailLine
@@ -292,12 +289,12 @@ func rateLines(g model.CostGroup) []detailLine {
 	}
 	if priced && math.Abs(modelUSD-breakdown.Total()) > 1e-9 {
 		label := "model cost"
-		if g.Logged {
+		if rates.Logged {
 			label = "logged cost"
 		}
 		add("  "+label, formatCost(model.Cost{USD: modelUSD, Estimated: modelEstimated}))
 	}
-	if r := g.Replayed; r != nil {
+	if r := rates.Replayed; r != nil {
 		add(fmt.Sprintf("  %-12s %s", "replayed", formatTokenFlow(r.Usage)), formatReplayedCost(r.USD, modelEstimated))
 	}
 	return lines

@@ -338,6 +338,16 @@ func (s *Session) SetSourcePath(file, inlineName string) {
 	}
 }
 
+// Identity includes the path, because copies of one session in two agent homes
+// share an ID.
+func (s *Session) Identity() string {
+	return string(s.Agent) + "\x00" + s.Path + "\x00" + s.ID
+}
+
+func (s *Session) ownsRequest(index int) bool {
+	return index >= len(s.DuplicatedRequests) || !s.DuplicatedRequests[index]
+}
+
 func (s *Session) InlineName() string {
 	if s.Group {
 		return s.ID

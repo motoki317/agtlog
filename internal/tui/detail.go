@@ -13,7 +13,6 @@ import (
 
 type detailState struct {
 	session     *model.Session
-	costs       model.TreeCostGroups
 	costColumns []listColumn
 	total       model.Cost
 	splitCosts  string
@@ -270,7 +269,7 @@ func (d *detailState) build(pos anchor) {
 	} else if detailViews[d.tab].dimension != "" {
 		lines = d.costLines()
 	} else if timeline := d.timelineSession(); timeline != nil {
-		lines = d.sessionLines(timeline, sessionIdentity(d.session))
+		lines = d.sessionLines(timeline, d.session.Identity())
 	} else {
 		lines = []detailLine{{text: "Loading timeline…", role: detailSecondary}}
 	}

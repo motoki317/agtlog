@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/motoki317/agtlog/internal/agents"
+	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
 	"github.com/muesli/termenv"
@@ -325,11 +326,11 @@ func TestColoredWideListRowsAlignWithHeader(t *testing.T) {
 }
 
 func TestListRowsAndSummaryUseOwnedCost(t *testing.T) {
-	replay := &model.Session{
-		ID: "replay", Agent: model.AgentClaude, Cost: model.Cost{USD: 10},
-		DuplicatedUSD: 4,
-	}
-	other := &model.Session{ID: "other", Agent: model.AgentClaude, Cost: model.Cost{USD: 5}}
+	replay := ledgerSession(&model.Session{
+		ID: "replay", Agent: model.AgentClaude,
+		DuplicatedUSD: 4, DuplicatedRequests: []bool{true, false},
+	}, nil, model.Usage{CostUSD: new(4.0)}, model.Usage{CostUSD: new(6.0)})
+	other := ledgerSession(&model.Session{ID: "other", Agent: model.AgentClaude}, nil, model.Usage{CostUSD: new(5.0)})
 	m := NewModel([]*model.Session{replay, other}, nil)
 
 	row := ansi.Strip(renderSessionRow(replay, time.Time{}, []listColumn{{kind: columnCost, width: listCostWidth, right: true}}, listCostWidth+listCursorWidth, false, newStyles()))
@@ -840,7 +841,7 @@ func TestTitleHeaderSortsAndOpensTheSelectedIdentity(t *testing.T) {
 	target := &model.Session{ID: "target", Path: "/workspace/target.jsonl", Title: "Zulu", UpdatedAt: now}
 	alpha := &model.Session{ID: "alpha", Path: "/workspace/alpha.jsonl", Title: "Alpha", UpdatedAt: now.Add(-time.Hour)}
 	m := NewModel([]*model.Session{target, alpha}, nil)
-	wantIdentity := sessionIdentity(target)
+	wantIdentity := target.Identity()
 
 	m = clickText(t, m, "TITLE")
 	if !m.sortState.active || m.sortState.kind != columnTitle || m.sortState.desc {
@@ -902,7 +903,7 @@ func TestSelectionIdentitySurvivesSortFilterAndResize(t *testing.T) {
 	m := newModelWithClock(sessions, nil, func() time.Time { return now })
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
 	m = updated.(Model)
-	want := sessionIdentity(sessions[1])
+	want := sessions[1].Identity()
 
 	for _, key := range []tea.KeyMsg{
 		{Type: tea.KeyRunes, Runes: []rune{'s'}},
@@ -974,10 +975,7 @@ func TestShortModelsHandlesModelessWorkflowGroup(t *testing.T) {
 }
 
 func TestMissingPricingIsFlaggedInRowAndFooter(t *testing.T) {
-	session := &model.Session{
-		ID: "lunar", Agent: model.AgentClaude, Project: "starship", Models: []string{"unknown-model"},
-		Cost: model.Cost{MissingPricingModels: []string{"unknown-model"}},
-	}
+	session := ledgerSession(&model.Session{ID: "lunar", Agent: model.AgentClaude, Project: "starship", Models: []string{"unknown-model"}}, nil, model.Usage{Model: "unknown-model"})
 	m := NewModel([]*model.Session{session}, nil)
 	columns := listColumns(160)
 	modelCell := sessionCell(session, time.Now(), columns[3])
@@ -1103,7 +1101,7 @@ func TestListBackgroundRefreshKeepsScrollOffset(t *testing.T) {
 			if test.discovery {
 				m = m.WithDiscoveryProgress(func() (int, int, bool) { return 0, 0, false })
 			}
-			want := sessionIdentity(sessions[10])
+			want := sessions[10].Identity()
 
 			updated, _ := m.Update(test.msg(sessions))
 			m = updated.(Model)
@@ -1217,7 +1215,7 @@ func TestSessionUpdateUpsertsRowAndKeepsSelection(t *testing.T) {
 	if len(m.sessions) != 2 || m.sessions[1].TotalUsage().InputTokens != 300 {
 		t.Fatalf("sessions after update = %#v", m.sessions)
 	}
-	if got := m.selectedIdentity(); got != sessionIdentity(replacement) {
+	if got := m.selectedIdentity(); got != replacement.Identity() {
 		t.Fatalf("selected identity = %q, want updated second row", got)
 	}
 }
@@ -1477,7 +1475,7 @@ func TestPendingDetailLoadCannotRestoreStaleOwnership(t *testing.T) {
 	m = send(m, tea.KeyMsg{Type: tea.KeyRight}, tea.KeyMsg{Type: tea.KeyRight})
 
 	view := ansi.Strip(m.detail.render(nil))
-	if !strings.Contains(view, "owned: $0.00") ||
+	if !strings.Contains(view, "No owned model usage.") || !strings.Contains(view, "owned: $0.00") ||
 		!strings.Contains(view, "replayed −$0.25, 1 request, from Earlier origin (session-earlier)") {
 		t.Fatalf("pending detail load restored stale ownership:\n%s", view)
 	}
@@ -1859,7 +1857,10 @@ func TestCostAgentLabelUsesAgentColor(t *testing.T) {
 	profile := lipgloss.ColorProfile()
 	lipgloss.SetColorProfile(termenv.TrueColor)
 	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
-	m := newModelWithClockAndTheme([]*model.Session{{Agent: model.AgentCodex, Cost: model.Cost{USD: 1}}, {Agent: model.AgentClaude}}, nil, time.Now, themes["default"])
+	m := newModelWithClockAndTheme([]*model.Session{
+		ledgerSession(&model.Session{Agent: model.AgentCodex}, cost.Table{"gpt-5": {Input: 1}}, model.Usage{Model: "gpt-5", InputTokens: 1}),
+		ledgerSession(&model.Session{Agent: model.AgentClaude}, nil, model.Usage{}),
+	}, nil, time.Now, themes["default"])
 	m = send(m, tea.KeyMsg{Type: tea.KeyRight})
 	if !strings.Contains(m.View(), m.styles.agentStyle(model.AgentClaude).Render("claude")) {
 		t.Fatal(m.View())

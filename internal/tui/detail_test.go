@@ -40,10 +40,6 @@ func writeRawRecord(t testing.TB, raw []byte) model.RecordRef {
 	return model.RecordRef{Path: path, Length: int64(len(raw)), Digest: sha256.Sum256(raw)}
 }
 
-func testCostBuckets(tokens int64, usd float64) model.CostBuckets {
-	return model.CostBuckets{{RatePerToken: usd / float64(tokens), Tokens: tokens}}
-}
-
 func detailStateFromScreen(t testing.TB, screen detailScreen) *detailState {
 	t.Helper()
 	detail, ok := screen.(*detailState)
@@ -416,16 +412,10 @@ func TestLeftSwitchesDetailBackToTimeline(t *testing.T) {
 }
 
 func TestCostShowsWholeTreeModelRates(t *testing.T) {
-	child := &model.Session{
-		ID: "scout", Agent: model.AgentClaude, Title: "Scout ridge",
-		Usage: []model.Usage{{Model: "model-b", InputTokens: 40, OutputTokens: 10}}, ModelCosts: map[string]float64{"model-b": 0.05},
-		ModelCostBreakdowns: map[string]model.CostBreakdown{"model-b": {Input: testCostBuckets(40, 0.04), Output: testCostBuckets(10, 0.01)}}, Cost: model.Cost{USD: 0.05},
-	}
-	root := &model.Session{
-		ID: "route", Agent: model.AgentClaude, Title: "Plan route",
-		Usage: []model.Usage{{Model: "model-a", InputTokens: 100, OutputTokens: 20, CacheReadTokens: 10}}, ModelCosts: map[string]float64{"model-a": 0.13},
-		ModelCostBreakdowns: map[string]model.CostBreakdown{"model-a": {Input: testCostBuckets(100, 0.10), Output: testCostBuckets(20, 0.02), CacheRead: testCostBuckets(10, 0.01)}}, Cost: model.Cost{USD: 0.13}, Subagents: []*model.Session{child},
-	}
+	prices := cost.Table{"model-a": {Input: 0.001, Output: 0.001, CacheRead: new(0.001)}, "model-b": {Input: 0.001, Output: 0.001}}
+	child := ledgerSession(&model.Session{ID: "scout", Agent: model.AgentClaude, Title: "Scout ridge"}, prices, model.Usage{Model: "model-b", InputTokens: 40, OutputTokens: 10})
+	root := ledgerSession(&model.Session{ID: "route", Agent: model.AgentClaude, Title: "Plan route", Subagents: []*model.Session{child}}, prices,
+		model.Usage{Model: "model-a", InputTokens: 100, OutputTokens: 20, CacheReadTokens: 10})
 	detail := newDetailState(root, 100, 30, newStyles())
 	detail.press(tea.KeyMsg{Type: tea.KeyRight})
 	view := ansi.Strip(detail.render(nil))
@@ -445,22 +435,18 @@ func TestCostShowsWholeTreeModelRates(t *testing.T) {
 }
 
 func TestCostTabDisclosesOwnedGrossAndReplayOwners(t *testing.T) {
-	session := &model.Session{
+	session := ledgerSession(&model.Session{
 		ID: "replay", Agent: model.AgentClaude,
-		Usage:               []model.Usage{{Model: "model-a", InputTokens: 100}},
-		ModelCosts:          map[string]float64{"model-a": 0.10},
-		ModelCostBreakdowns: map[string]model.CostBreakdown{"model-a": {Input: testCostBuckets(100, 0.10)}},
-		Cost:                model.Cost{USD: 0.10},
-		DuplicatedUSD:       0.04,
-		DuplicatedUsage:     model.Usage{InputTokens: 40},
-		DuplicatedCount:     2,
-		Requests:            []model.RequestUsage{{Usage: model.Usage{Model: "model-a", InputTokens: 40}, USD: 0.04}},
-		DuplicatedRequests:  []bool{true},
+		DuplicatedUSD:      0.04,
+		DuplicatedUsage:    model.Usage{InputTokens: 40},
+		DuplicatedCount:    2,
+		DuplicatedRequests: []bool{true, true, false},
 		DuplicatedOwners: []model.DuplicateOwner{
 			{SessionID: "session-origin", Title: "Original route", USD: 0.03, Count: 1},
 			{SessionID: "session-parent", Title: "Parent branch", USD: 0.01, Count: 1},
 		},
-	}
+	}, cost.Table{"model-a": {Input: 0.001}},
+		model.Usage{Model: "model-a", InputTokens: 30}, model.Usage{Model: "model-a", InputTokens: 10}, model.Usage{Model: "model-a", InputTokens: 60})
 
 	text := ""
 	for _, line := range costSessionLines(session, tabActivity) {
@@ -486,17 +472,8 @@ func TestCostTabDisclosesOwnedGrossAndReplayOwners(t *testing.T) {
 }
 
 func TestCostModelRowUsesAuthoritativeLoggedCost(t *testing.T) {
-	recorded := 0.10
-	session := &model.Session{
-		Usage:               []model.Usage{{Model: "model-a", InputTokens: 100, CostUSD: &recorded}},
-		ModelCosts:          map[string]float64{"model-a": 0.10},
-		ModelCostBreakdowns: map[string]model.CostBreakdown{"model-a": {Input: testCostBuckets(100, 0.08)}},
-		Cost:                model.Cost{USD: 0.10},
-		DuplicatedUSD:       0.04,
-		DuplicatedCount:     1,
-		Requests:            []model.RequestUsage{{Usage: model.Usage{Model: "model-a", InputTokens: 40}, USD: 0.04}},
-		DuplicatedRequests:  []bool{true},
-	}
+	session := ledgerSession(&model.Session{DuplicatedUSD: 0.04, DuplicatedCount: 1, DuplicatedRequests: []bool{true, false}}, cost.Table{"model-a": {Input: 0.0008}},
+		model.Usage{Model: "model-a", InputTokens: 40, CostUSD: new(0.04)}, model.Usage{Model: "model-a", InputTokens: 60, CostUSD: new(0.06)})
 
 	text := strings.Join(timelineLineTexts(costSessionLines(session, tabModelCosts)), "\n")
 	for _, want := range []string{"logged cost", "$0.10", "replayed", "−$0.04", "$0.06"} {
@@ -507,11 +484,7 @@ func TestCostModelRowUsesAuthoritativeLoggedCost(t *testing.T) {
 }
 
 func TestCostTabWithoutDuplicatesOmitsOwnershipRows(t *testing.T) {
-	session := &model.Session{
-		Usage:      []model.Usage{{Model: "model-a", InputTokens: 10}},
-		ModelCosts: map[string]float64{"model-a": 0.10},
-		Cost:       model.Cost{USD: 0.10},
-	}
+	session := ledgerSession(&model.Session{}, cost.Table{"model-a": {Input: 0.01}}, model.Usage{Model: "model-a", InputTokens: 10})
 	text := ""
 	for _, line := range costSessionLines(session, tabActivity) {
 		text += line.text + "\n"
@@ -525,13 +498,13 @@ func TestCostTabWithoutDuplicatesOmitsOwnershipRows(t *testing.T) {
 }
 
 func TestDuplicateCostRowsWrapWithinNarrowWidth(t *testing.T) {
-	session := &model.Session{
-		ID: "replay", Agent: model.AgentClaude, Cost: model.Cost{USD: 1},
-		DuplicatedUSD: 0.25, DuplicatedCount: 1,
+	session := ledgerSession(&model.Session{
+		ID: "replay", Agent: model.AgentClaude,
+		DuplicatedUSD: 0.25, DuplicatedCount: 1, DuplicatedRequests: []bool{true, false},
 		DuplicatedOwners: []model.DuplicateOwner{{
 			SessionID: "session-origin", Title: "Earlier origin route", USD: 0.25, Count: 1,
 		}},
-	}
+	}, nil, model.Usage{CostUSD: new(0.25)}, model.Usage{CostUSD: new(0.75)})
 	detail := newDetailState(session, 40, 30, newStyles())
 	detail.changeView(tabActivity)
 	view := ansi.Strip(detail.render(nil))
@@ -562,7 +535,7 @@ func TestCostTokenFlowNormalizesInclusiveInputBeforeSessionAggregation(t *testin
 }
 
 func TestCostLeafShowsOnlyOwnActivity(t *testing.T) {
-	session := &model.Session{ID: "route", Agent: model.AgentCodex, Usage: []model.Usage{{Model: "gpt-5", InputTokens: 80, OutputTokens: 20}}, ModelCosts: map[string]float64{"gpt-5": 0.2}, ModelCostBreakdowns: map[string]model.CostBreakdown{"gpt-5": {Input: testCostBuckets(80, 0.1), Output: testCostBuckets(20, 0.1)}}, Cost: model.Cost{USD: 0.2, Estimated: true}}
+	session := ledgerSession(&model.Session{ID: "route", Agent: model.AgentCodex}, cost.Table{"gpt-5": {Input: 0.00125, Output: 0.005}}, model.Usage{Model: "gpt-5", InputTokens: 80, OutputTokens: 20})
 	detail := newDetailState(session, 80, 28, newStyles())
 	detail.press(tea.KeyMsg{Type: tea.KeyRight})
 	view := ansi.Strip(detail.render(nil))
@@ -581,23 +554,16 @@ func TestCostLeafShowsOnlyOwnActivity(t *testing.T) {
 }
 
 func TestCostModelMathHandlesInclusiveCacheAndMissingPricing(t *testing.T) {
-	session := &model.Session{
-		Agent: model.AgentCodex,
-		Usage: []model.Usage{
-			{Model: "gpt-5", InputTokens: 100, OutputTokens: 10, CacheReadTokens: 20, InputIncludesCacheRead: true},
-			{Model: "unknown-model", InputTokens: 5},
-		},
-		ModelCosts:          map[string]float64{"gpt-5": 0.11, "unknown-model": 0},
-		ModelCostBreakdowns: map[string]model.CostBreakdown{"gpt-5": {Input: testCostBuckets(80, 0.08), Output: testCostBuckets(10, 0.01), CacheRead: testCostBuckets(20, 0.02)}, "unknown-model": {}},
-		Cost:                model.Cost{USD: 0.11, Estimated: true, MissingPricingModels: []string{"unknown-model"}},
-	}
+	session := ledgerSession(&model.Session{Agent: model.AgentCodex}, cost.Table{"gpt-5.6": {Input: 0.001, Output: 0.001, CacheRead: new(0.001)}},
+		model.Usage{Model: "gpt-5.6", InputTokens: 100, OutputTokens: 10, CacheReadTokens: 20, InputIncludesCacheRead: true},
+		model.Usage{Model: "unknown-model", InputTokens: 5})
 	text := ""
 	for _, line := range costSessionLines(session, tabModelCosts) {
 		text += line.text + "\n"
 	}
 	for _, want := range []string{
 		"~$0.00!",
-		"gpt-5",
+		"gpt-5.6",
 		"input        80 × $1000/Mtok ≈ $0.08",
 		"cache read   20 × $1000/Mtok ≈ $0.02",
 		"output       10 × $1000/Mtok ≈ $0.01",
@@ -618,24 +584,11 @@ func TestCostModelMathHandlesInclusiveCacheAndMissingPricing(t *testing.T) {
 }
 
 func TestCostModelMathNamesOnlySubstitutedRate(t *testing.T) {
-	session := &model.Session{
-		Usage: []model.Usage{
-			{Model: "model-a", InputTokens: 10},
-			{Model: "agents-a1", InputTokens: 20},
-		},
-		ModelCosts: map[string]float64{"model-a": 0.01, "agents-a1": 0.02},
-		ModelCostBreakdowns: map[string]model.CostBreakdown{
-			"model-a":   {Input: testCostBuckets(10, 0.01)},
-			"agents-a1": {Input: testCostBuckets(20, 0.02)},
-		},
-		Cost: model.Cost{
-			USD: 0.03, Estimated: true,
-			EstimatedRates: []model.EstimatedRate{{Model: "agents-a1", PricingModel: "model-a"}},
-		},
-	}
+	session := ledgerSession(&model.Session{Agent: model.AgentCodex}, cost.Table{"gpt-5": {Input: 0.001}},
+		model.Usage{Model: "gpt-5", InputTokens: 10}, model.Usage{Model: "agents-a1", InputTokens: 20})
 
 	text := strings.Join(timelineLineTexts(costSessionLines(session, tabModelCosts)), "\n")
-	if !strings.Contains(text, "priced as model-a") {
+	if !strings.Contains(text, "priced as gpt-5") {
 		t.Fatalf("substituted model did not name its stand-in:\n%s", text)
 	}
 	if strings.Contains(text, "~$0.01") || !strings.Contains(text, "$0.01") {
@@ -644,11 +597,8 @@ func TestCostModelMathNamesOnlySubstitutedRate(t *testing.T) {
 }
 
 func TestCostExplainsEstimateMarkerOnlyWhenApplicable(t *testing.T) {
-	for _, estimated := range []bool{false, true} {
-		session := &model.Session{Usage: []model.Usage{{Model: "model-a"}}, Cost: model.Cost{Estimated: estimated}}
-		if estimated {
-			session.Cost.EstimatedRates = []model.EstimatedRate{{Model: "model-a", PricingModel: "model-b"}}
-		}
+	for name, estimated := range map[string]bool{"gpt-5": false, "agents-a1": true} {
+		session := ledgerSession(&model.Session{Agent: model.AgentCodex}, cost.Table{"gpt-5": {}}, model.Usage{Model: name})
 		text := strings.Join(timelineLineTexts(costSessionLines(session, tabModelCosts)), "\n")
 		if strings.Contains(text, "~ means") != estimated {
 			t.Fatalf("estimated=%t explanation:\n%s", estimated, text)
@@ -657,11 +607,7 @@ func TestCostExplainsEstimateMarkerOnlyWhenApplicable(t *testing.T) {
 }
 
 func TestCostModelMathDoesNotTreatRecordedCostAsRatePricing(t *testing.T) {
-	session := &model.Session{
-		Usage:      []model.Usage{{Model: "unknown-model", InputTokens: 10}},
-		ModelCosts: map[string]float64{"unknown-model": 1.23},
-		Cost:       model.Cost{USD: 1.23},
-	}
+	session := ledgerSession(&model.Session{}, nil, model.Usage{Model: "unknown-model", InputTokens: 10, CostUSD: new(1.23)})
 	text := ""
 	for _, line := range costSessionLines(session, tabModelCosts) {
 		text += line.text + "\n"
@@ -672,12 +618,7 @@ func TestCostModelMathDoesNotTreatRecordedCostAsRatePricing(t *testing.T) {
 }
 
 func TestCostModelMathJoinsEmptyModelKeysBeforeDisplay(t *testing.T) {
-	session := &model.Session{
-		Usage:               []model.Usage{{InputTokens: 10}},
-		ModelCosts:          map[string]float64{"": 0.02},
-		ModelCostBreakdowns: map[string]model.CostBreakdown{"": {}},
-		Cost:                model.Cost{USD: 0.02, MissingPricingModels: []string{""}},
-	}
+	session := ledgerSession(&model.Session{}, nil, model.Usage{InputTokens: 4, CostUSD: new(0.02)}, model.Usage{InputTokens: 6})
 	text := ""
 	for _, line := range costSessionLines(session, tabModelCosts) {
 		text += line.text + "\n"
@@ -688,12 +629,9 @@ func TestCostModelMathJoinsEmptyModelKeysBeforeDisplay(t *testing.T) {
 }
 
 func TestCostModelBlocksRenderWithinNarrowWidths(t *testing.T) {
-	session := &model.Session{
-		ID: "route", Agent: model.AgentCodex,
-		Usage:      []model.Usage{{Model: "gpt-5.6-sol", InputTokens: 48_000_000, OutputTokens: 350_000, CacheReadTokens: 42_000_000, InputIncludesCacheRead: true}},
-		ModelCosts: map[string]float64{"gpt-5.6-sol": 60}, ModelCostBreakdowns: map[string]model.CostBreakdown{"gpt-5.6-sol": {Input: testCostBuckets(6_000_000, 30), Output: testCostBuckets(350_000, 10), CacheRead: testCostBuckets(42_000_000, 20)}},
-		Cost: model.Cost{USD: 60, Estimated: true},
-	}
+	session := ledgerSession(&model.Session{ID: "route", Agent: model.AgentCodex},
+		cost.Table{"gpt-5.6": {Input: 30.0 / 6_000_000, Output: 10.0 / 350_000, CacheRead: new(20.0 / 42_000_000)}},
+		model.Usage{Model: "gpt-5.6-sol", InputTokens: 48_000_000, OutputTokens: 350_000, CacheReadTokens: 42_000_000, InputIncludesCacheRead: true})
 	for _, width := range []int{40, 80} {
 		detail := newDetailState(session, width, 40, newStyles())
 		detail.changeView(tabModelCosts)
@@ -743,28 +681,14 @@ func TestCostWordWrappingKeepsRatesAndCurrencyAtomic(t *testing.T) {
 }
 
 func TestCostModelMathAggregatesRealRateBucketsAcrossRecords(t *testing.T) {
-	calculator := cost.NewCalculator(cost.Table{"gpt-5.6": {
-		Input: 0.000005, CacheRead: new(0.0000005),
-		Tiers: []cost.PriceTier{{Threshold: 272_000, Input: 0.000010, CacheRead: new(0.000001)}},
-	}})
 	// The first prompt stays below the threshold on the base card. The second
 	// crosses it, so each line mixes two real rates.
-	usage := []model.Usage{
-		{Model: "gpt-5.6-sol", InputTokens: 200_000, CacheReadTokens: 50_000, InputIncludesCacheRead: true},
-		{Model: "gpt-5.6-sol", InputTokens: 25_078_000, CacheReadTokens: 25_000_000, InputIncludesCacheRead: true},
-	}
-	var breakdown model.CostBreakdown
-	var total model.Cost
-	for _, record := range usage {
-		breakdown = breakdown.Add(calculator.BreakdownCodex(record, "gpt-5.6"))
-		calculated := calculator.CalculateCodex(record, "gpt-5.6")
-		total.USD += calculated.USD
-		total.Estimated = true
-	}
-	session := &model.Session{
-		Agent: model.AgentCodex, Usage: usage, ModelCosts: map[string]float64{"gpt-5.6-sol": total.USD},
-		ModelCostBreakdowns: map[string]model.CostBreakdown{"gpt-5.6-sol": breakdown}, Cost: total,
-	}
+	session := ledgerSession(&model.Session{Agent: model.AgentCodex}, cost.Table{"gpt-5.6": {
+		Input: 0.000005, CacheRead: new(0.0000005),
+		Tiers: []cost.PriceTier{{Threshold: 272_000, Input: 0.000010, CacheRead: new(0.000001)}},
+	}},
+		model.Usage{Model: "gpt-5.6-sol", InputTokens: 200_000, CacheReadTokens: 50_000, InputIncludesCacheRead: true},
+		model.Usage{Model: "gpt-5.6-sol", InputTokens: 25_078_000, CacheReadTokens: 25_000_000, InputIncludesCacheRead: true})
 
 	text := strings.Join(timelineLineTexts(costSessionLines(session, tabModelCosts)), "\n")
 	for _, want := range []string{
@@ -781,26 +705,11 @@ func TestCostModelMathAggregatesRealRateBucketsAcrossRecords(t *testing.T) {
 }
 
 func TestCostModelMathRendersCacheWriteBaseRatesBeforeAboveTierRates(t *testing.T) {
-	calculator := cost.NewCalculator(cost.Table{"model-a": {
+	// The tiered record comes first, so the base bucket must move ahead of it.
+	session := ledgerSession(&model.Session{}, cost.Table{"model-a": {
 		Input: 0.000002, CacheWrite: new(0.000006),
 		Tiers: []cost.PriceTier{{Threshold: 200_000, Input: 0.000003, CacheWrite: new(0.000007)}},
-	}})
-	// The tiered record comes first, so the base bucket must move ahead of it.
-	usage := []model.Usage{
-		{Model: "model-a", CacheCreation5mTokens: 250_000},
-		{Model: "model-a", CacheCreation1hTokens: 150_000},
-	}
-	var breakdown model.CostBreakdown
-	var total float64
-	for _, record := range usage {
-		breakdown = breakdown.Add(calculator.Breakdown(record))
-		total += calculator.Calculate(record).USD
-	}
-	session := &model.Session{
-		Usage: usage, ModelCosts: map[string]float64{"model-a": total},
-		ModelCostBreakdowns: map[string]model.CostBreakdown{"model-a": breakdown},
-		Cost:                model.Cost{USD: total},
-	}
+	}}, model.Usage{Model: "model-a", CacheCreation5mTokens: 250_000}, model.Usage{Model: "model-a", CacheCreation1hTokens: 150_000})
 
 	text := strings.Join(timelineLineTexts(costSessionLines(session, tabModelCosts)), "\n")
 	want := "150k × $4/Mtok + 250k × $7/Mtok"
@@ -875,13 +784,10 @@ func TestCostTabRoundTripKeepsFollowingTheTail(t *testing.T) {
 
 func TestCostResizeAndWrapPreserveAValidViewport(t *testing.T) {
 	usage := make([]model.Usage, 15)
-	modelCosts := make(map[string]float64, len(usage))
 	for index := range usage {
-		name := fmt.Sprintf("very-long-model-name-%02d-with-extra-detail", index)
-		usage[index] = model.Usage{Model: name, InputTokens: int64(index + 1)}
-		modelCosts[name] = float64(index+1) / 100
+		usage[index] = model.Usage{Model: fmt.Sprintf("very-long-model-name-%02d-with-extra-detail", index), InputTokens: int64(index + 1)}
 	}
-	detail := newDetailState(&model.Session{ID: "route", Usage: usage, ModelCosts: modelCosts, Cost: model.Cost{USD: 4.65}}, 40, 12, newStyles())
+	detail := newDetailState(ledgerSession(&model.Session{ID: "route"}, nil, usage...), 40, 12, newStyles())
 	detail.press(tea.KeyMsg{Type: tea.KeyRight})
 	detail.press(tea.KeyMsg{Type: tea.KeyEnd})
 	if detail.offset == 0 {
@@ -2747,11 +2653,11 @@ func TestReplaceDetailTreePreservesReloadedChildState(t *testing.T) {
 		m = updated.(Model)
 		updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
 		m = updated.(Model)
-		want := sessionIdentity(detailStateFromScreen(t, m.detail).focusedSubagent())
+		want := detailStateFromScreen(t, m.detail).focusedSubagent().Identity()
 		updated, _ = m.Update(cmd())
 		m = updated.(Model)
 		detail = detailStateFromScreen(t, m.detail)
-		if detail.tab != tabSubagents || sessionIdentity(detail.focusedSubagent()) != want {
+		if detail.tab != tabSubagents || detail.focusedSubagent().Identity() != want {
 			t.Fatalf("reloaded Subagents state: tab=%v selected=%#v, want identity %q", detail.tab, detail.focusedSubagent(), want)
 		}
 	})
@@ -2891,7 +2797,7 @@ func TestReplaceDetailTreeLoadsNestedScreensInEitherOrder(t *testing.T) {
 				message := load()
 				messages[message.(childDetailLoadedMsg).identity] = message
 			}
-			identities := []string{sessionIdentity(child), sessionIdentity(grandchild)}
+			identities := []string{child.Identity(), grandchild.Identity()}
 			if order == "descendant first" {
 				slices.Reverse(identities)
 			}
@@ -2903,9 +2809,9 @@ func TestReplaceDetailTreeLoadsNestedScreensInEitherOrder(t *testing.T) {
 			rootDetail := detailStateFromScreen(t, m.detailStack[0])
 			childDetail := detailStateFromScreen(t, m.detailStack[1])
 			grandchildDetail := detailStateFromScreen(t, m.detail)
-			if sessionIdentity(rootDetail.session.Subagents[0]) != sessionIdentity(childDetail.session) ||
-				sessionIdentity(childDetail.session.Subagents[0]) != sessionIdentity(grandchildDetail.session) {
-				t.Fatalf("nested loaded screens lost their summary identities: root=%q child=%q grandchild=%q", sessionIdentity(rootDetail.session.Subagents[0]), sessionIdentity(childDetail.session.Subagents[0]), sessionIdentity(grandchildDetail.session))
+			if rootDetail.session.Subagents[0].Identity() != childDetail.session.Identity() ||
+				childDetail.session.Subagents[0].Identity() != grandchildDetail.session.Identity() {
+				t.Fatalf("nested loaded screens lost their summary identities: root=%q child=%q grandchild=%q", rootDetail.session.Subagents[0].Identity(), childDetail.session.Subagents[0].Identity(), grandchildDetail.session.Identity())
 			}
 			if rootDetail.session.Subagents[0] == childDetail.session || childDetail.session.Subagents[0] == grandchildDetail.session {
 				t.Fatal("nested loaded screens mutated their parent summary graphs")
@@ -3025,7 +2931,7 @@ func TestSubagentSelectionRemainsVisibleAcrossSortedLiveMove(t *testing.T) {
 	updated, _ := m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
 	m = updated.(Model)
 	detail := detailStateFromScreen(t, m.detail)
-	if got := detail.focusedSubagent(); sessionIdentity(got) != sessionIdentity(target) {
+	if got := detail.focusedSubagent(); got.Identity() != target.Identity() {
 		t.Fatalf("selected identity after live move = %#v, want target", got)
 	}
 	selectedRow := detail.cursor
