@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/motoki317/agtlog/internal/cost"
@@ -305,7 +306,7 @@ func (s *cancelableRefreshSource) ParseContext(ctx context.Context, _ string) (*
 }
 func (s *cancelableRefreshSource) Reprice(*model.Session) {}
 
-func watchRoot(t *testing.T, root string) *Watcher {
+func watchRoot(t *testing.T, root string) *logWatcher {
 	t.Helper()
 	registry := NewRegistry([]Source{&countingSource{path: filepath.Join(root, "session.jsonl")}}, Options{})
 	watcher, err := newWatcher(context.Background(), registry.scanLogs, 5*time.Millisecond)
@@ -316,48 +317,52 @@ func watchRoot(t *testing.T, root string) *Watcher {
 	return watcher
 }
 
-func nextChange(t *testing.T, watcher *Watcher) Change {
+func nextChange(t *testing.T, watcher *logWatcher) logChange {
 	t.Helper()
 	select {
-	case change := <-watcher.Events():
+	case change := <-watcher.events:
 		return change
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for a change")
-		return Change{}
+		return logChange{}
 	}
 }
 
+// The clock of a synctest bubble stands still during file access, so no scan
+// sees a log between its creation and its first bytes.
 func TestWatcherReportsNewGrownAndRemovedLogs(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "session.jsonl")
-	nested := filepath.Join(root, "session", "subagents", "agent.jsonl")
-	write := func(path, text string) {
-		t.Helper()
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
+	synctest.Test(t, func(t *testing.T) {
+		root := t.TempDir()
+		path := filepath.Join(root, "session.jsonl")
+		nested := filepath.Join(root, "session", "subagents", "agent.jsonl")
+		write := func(path, text string) {
+			t.Helper()
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(path, "{}\n")
-	watcher := watchRoot(t, root)
+		write(path, "{}\n")
+		watcher := watchRoot(t, root)
 
-	write(path+".lock", "")
-	write(nested, "{}\n")
-	if change := nextChange(t, watcher); !reflect.DeepEqual(change, Change{Paths: []string{nested}}) {
-		t.Fatalf("change = %+v, want only the new log", change)
-	}
-	write(path, "{}\n{}\n")
-	if change := nextChange(t, watcher); !reflect.DeepEqual(change, Change{Paths: []string{path}}) {
-		t.Fatalf("change = %+v, want the grown log", change)
-	}
-	if err := os.RemoveAll(filepath.Join(root, "session")); err != nil {
-		t.Fatal(err)
-	}
-	if change := nextChange(t, watcher); !reflect.DeepEqual(change, Change{RemovedPaths: []string{nested}}) {
-		t.Fatalf("change = %+v, want the removed log", change)
-	}
+		write(path+".lock", "")
+		write(nested, "{}\n")
+		if change := nextChange(t, watcher); !reflect.DeepEqual(change, logChange{Paths: []string{nested}}) {
+			t.Fatalf("change = %+v, want only the new log", change)
+		}
+		write(path, "{}\n{}\n")
+		if change := nextChange(t, watcher); !reflect.DeepEqual(change, logChange{Paths: []string{path}}) {
+			t.Fatalf("change = %+v, want the grown log", change)
+		}
+		if err := os.RemoveAll(filepath.Join(root, "session")); err != nil {
+			t.Fatal(err)
+		}
+		if change := nextChange(t, watcher); !reflect.DeepEqual(change, logChange{RemovedPaths: []string{nested}}) {
+			t.Fatalf("change = %+v, want the removed log", change)
+		}
+	})
 }
 
 func TestWatcherKeepsLogsThatAScanCannotRead(t *testing.T) {
@@ -378,7 +383,7 @@ func TestWatcherKeepsLogsThatAScanCannotRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(watcher.Close)
-	if change := nextChange(t, watcher); !reflect.DeepEqual(change, Change{Paths: []string{"grown"}, RemovedPaths: []string{"deleted"}}) {
+	if change := nextChange(t, watcher); !reflect.DeepEqual(change, logChange{Paths: []string{"grown"}, RemovedPaths: []string{"deleted"}}) {
 		t.Fatalf("change = %+v, want only the removal of the deleted log", change)
 	}
 }
@@ -476,14 +481,14 @@ func TestFollowerListsTranscriptOnlyWhileItHasMessage(t *testing.T) {
 			}
 			defer follower.Close()
 
-			follower.watcher.events <- Change{Paths: []string{neighbor, path}}
+			follower.watcher.events <- logChange{Paths: []string{neighbor, path}}
 			update := nextFollowerUpdate(t, follower)
 			if listed := sessionPathSet(update.Sessions); !listed[neighbor] || listed[path] || len(update.RemovedPaths) != 0 {
 				t.Fatalf("update without a message = %+v, want the neighbor only", update)
 			}
 
 			write("tide.jsonl", test.emptyLog, test.messageLog)
-			follower.watcher.events <- Change{Paths: []string{path}}
+			follower.watcher.events <- logChange{Paths: []string{path}}
 			if update := nextFollowerUpdate(t, follower); !sessionPathSet(update.Sessions)[path] {
 				t.Fatalf("update with the first message = %+v, want the session", update)
 			}
@@ -493,7 +498,7 @@ func TestFollowerListsTranscriptOnlyWhileItHasMessage(t *testing.T) {
 			if _, err := registry.Discover(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			follower.watcher.events <- Change{Paths: []string{path}}
+			follower.watcher.events <- logChange{Paths: []string{path}}
 			update = nextFollowerUpdate(t, follower)
 			if sessionPathSet(update.Sessions)[path] || !slices.Equal(update.RemovedPaths, []string{path}) {
 				t.Fatalf("update without the message = %+v, want the session removed", update)
@@ -536,7 +541,7 @@ func TestFollowerReconcilesChangedClaudeMirror(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = follower.Close() }()
-	follower.watcher.events <- Change{Paths: []string{secondPath}}
+	follower.watcher.events <- logChange{Paths: []string{secondPath}}
 	initial, err := registry.Discover(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -604,7 +609,7 @@ func TestFollowerReconcilesClaudeMirrorAfterDivergenceCycle(t *testing.T) {
 		ID: "session-mirror", Agent: model.AgentClaude, Path: secondPath,
 		SourceSize: int64(len(initialContents) + len(newLine)), Cost: model.Cost{USD: 5},
 	})
-	follower.watcher.events <- Change{Paths: []string{secondPath}}
+	follower.watcher.events <- logChange{Paths: []string{secondPath}}
 	diverged := nextFollowerUpdate(t, follower)
 	applyFollowUpdate(visible, diverged)
 	if len(visible) != 2 || visible[secondPath] == nil || followCost(visible) != 8 {
@@ -616,7 +621,7 @@ func TestFollowerReconcilesClaudeMirrorAfterDivergenceCycle(t *testing.T) {
 		ID: "session-mirror", Agent: model.AgentClaude, Path: firstPath,
 		SourceSize: int64(len(initialContents) + len(newLine)), Cost: model.Cost{USD: 5},
 	})
-	follower.watcher.events <- Change{Paths: []string{firstPath}}
+	follower.watcher.events <- logChange{Paths: []string{firstPath}}
 	reconciled := nextFollowerUpdate(t, follower)
 	firstBytes, err := os.ReadFile(firstPath)
 	if err != nil {
@@ -643,7 +648,7 @@ func TestFollowerReconcilesClaudeMirrorAfterDivergenceCycle(t *testing.T) {
 		ID: "session-mirror", Agent: model.AgentClaude, Path: secondPath,
 		SourceSize: int64(len(initialContents) + len(newLine) + len(secondNewLine)), Cost: model.Cost{USD: 7},
 	})
-	follower.watcher.events <- Change{Paths: []string{secondPath}}
+	follower.watcher.events <- logChange{Paths: []string{secondPath}}
 	rediverged := nextFollowerUpdate(t, follower)
 	applyFollowUpdate(visible, rediverged)
 	if len(visible) != 2 || visible[secondPath] == nil || followCost(visible) != 12 {
@@ -693,7 +698,7 @@ func TestFollowerPromotesSurvivingClaudeMirrorAfterWinnerRemoval(t *testing.T) {
 	if err := os.Remove(firstPath); err != nil {
 		t.Fatal(err)
 	}
-	follower.watcher.events <- Change{RemovedPaths: []string{firstPath}}
+	follower.watcher.events <- logChange{RemovedPaths: []string{firstPath}}
 	close(initialDiscoveryDone)
 	update := nextFollowerUpdate(t, follower)
 	if !reflect.DeepEqual(update.RemovedPaths, []string{firstPath}) {
@@ -769,7 +774,7 @@ func TestFollowerPromotesMirroredCodexSidecarGraphAfterWinnerRemoval(t *testing.
 			t.Fatal(err)
 		}
 	}
-	follower.watcher.events <- Change{RemovedPaths: []string{firstChild, firstParent}}
+	follower.watcher.events <- logChange{RemovedPaths: []string{firstChild, firstParent}}
 	close(initialDiscoveryDone)
 	update := nextFollowerUpdate(t, follower)
 	root := sessionWithID(update.Sessions, "parent")
@@ -812,7 +817,7 @@ func TestFollowerKeepsNonMirroredClaudeRefreshIncremental(t *testing.T) {
 	}
 	defer func() { _ = follower.Close() }()
 
-	follower.watcher.events <- Change{Paths: []string{changedPath}}
+	follower.watcher.events <- logChange{Paths: []string{changedPath}}
 	update := nextFollowerUpdate(t, follower)
 	if len(update.Sessions) != 1 || update.Sessions[0].Path != changedPath {
 		t.Fatalf("incremental update = %#v, want changed session only", update.Sessions)
@@ -880,7 +885,7 @@ func TestFollowerKeepsLiveRowAfterStaleMirrorSnapshot(t *testing.T) {
 			if err := os.WriteFile(live, []byte(contents), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			follower.watcher.events <- Change{Paths: []string{live}}
+			follower.watcher.events <- logChange{Paths: []string{live}}
 			if update := nextFollowerUpdate(t, follower); !sessionPathSet(update.Sessions)[live] {
 				t.Fatalf("follow did not deliver the new live row: %+v", update)
 			}
@@ -892,7 +897,7 @@ func TestFollowerKeepsLiveRowAfterStaleMirrorSnapshot(t *testing.T) {
 			if registry.followMirrors.current.Load().visiblePaths[live] {
 				t.Fatal("manual refresh unexpectedly included the live row")
 			}
-			follower.watcher.events <- Change{Paths: []string{mirror}}
+			follower.watcher.events <- logChange{Paths: []string{mirror}}
 			update := nextFollowerUpdate(t, follower)
 			if len(update.Sessions) == 0 || slices.Contains(update.RemovedPaths, live) {
 				t.Fatalf("mirror rebuild = %+v, want an update without removing the live row", update)
@@ -941,7 +946,7 @@ func TestFollowerIndexIgnoresConsumerEditsToDeliveredSessions(t *testing.T) {
 	}
 	defer func() { _ = follower.Close() }()
 
-	follower.watcher.events <- Change{Paths: []string{soloPath}}
+	follower.watcher.events <- logChange{Paths: []string{soloPath}}
 	incremental := nextFollowerUpdate(t, follower)
 	if len(incremental.Sessions) != 1 || incremental.Sessions[0].Path != soloPath {
 		t.Fatalf("incremental update = %#v, want the solo session only", incremental.Sessions)
@@ -949,7 +954,7 @@ func TestFollowerIndexIgnoresConsumerEditsToDeliveredSessions(t *testing.T) {
 	incremental.Sessions[0].Title = "consumer edit"
 	incremental.Sessions[0].Path = filepath.Join(firstRoot, "consumer.jsonl")
 
-	follower.watcher.events <- Change{Paths: []string{secondMirror}}
+	follower.watcher.events <- logChange{Paths: []string{secondMirror}}
 	snapshot := nextFollowerUpdate(t, follower)
 	solo := sessionWithID(snapshot.Sessions, "solo")
 	if solo == nil || solo.Title != "parsed title" {
@@ -1017,38 +1022,40 @@ func TestRefreshMaintainsOpaqueResumableCheckpoints(t *testing.T) {
 }
 
 func TestFollowerDropsResumableCheckpointWhenPathIsRemoved(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "session.jsonl")
-	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	adapter := &resumableFollowSource{root: root, path: path}
-	registry := NewRegistry([]Source{adapter}, Options{Workers: 1})
-	follower, err := registry.Follow(context.Background(), WatchOptions{Interval: 10 * time.Millisecond})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = follower.Close() }()
+	synctest.Test(t, func(t *testing.T) {
+		root := t.TempDir()
+		path := filepath.Join(root, "session.jsonl")
+		if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		adapter := &resumableFollowSource{root: root, path: path}
+		registry := NewRegistry([]Source{adapter}, Options{Workers: 1})
+		follower, err := registry.Follow(context.Background(), WatchOptions{Interval: 10 * time.Millisecond})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = follower.Close() }()
 
-	appendFollowLog(t, path)
-	_ = nextFollowerUpdate(t, follower)
-	if input, parsed := adapter.lastInput(); !parsed || input != nil {
-		t.Fatalf("first refresh checkpoint input = %#v (parsed %t), want nil", input, parsed)
-	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	removed := nextFollowerUpdate(t, follower)
-	if !reflect.DeepEqual(removed.RemovedPaths, []string{path}) {
-		t.Fatalf("removed paths = %v, want %v", removed.RemovedPaths, []string{path})
-	}
-	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_ = nextFollowerUpdate(t, follower)
-	if input, _ := adapter.lastInput(); input != nil {
-		t.Fatalf("recreated path received stale checkpoint %#v", input)
-	}
+		appendFollowLog(t, path)
+		_ = nextFollowerUpdate(t, follower)
+		if input, parsed := adapter.lastInput(); !parsed || input != nil {
+			t.Fatalf("first refresh checkpoint input = %#v (parsed %t), want nil", input, parsed)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		removed := nextFollowerUpdate(t, follower)
+		if !reflect.DeepEqual(removed.RemovedPaths, []string{path}) {
+			t.Fatalf("removed paths = %v, want %v", removed.RemovedPaths, []string{path})
+		}
+		if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_ = nextFollowerUpdate(t, follower)
+		if input, _ := adapter.lastInput(); input != nil {
+			t.Fatalf("recreated path received stale checkpoint %#v", input)
+		}
+	})
 }
 
 type preparedRefreshSource struct {
@@ -1117,7 +1124,7 @@ func TestFollowerSharesOnePreparedContextPerBatch(t *testing.T) {
 	}
 	defer follower.Close()
 
-	follower.watcher.events <- Change{Paths: []string{parentPath}}
+	follower.watcher.events <- logChange{Paths: []string{parentPath}}
 	initial := nextFollowerUpdate(t, follower)
 	if paths := sessionPathSet(initial.Sessions); !paths[parentPath] || !paths[childPath] || !paths[removedPath] {
 		t.Fatalf("initial paths = %v, want parent and unclaimed child plus the row to remove", paths)
@@ -1131,7 +1138,7 @@ func TestFollowerSharesOnePreparedContextPerBatch(t *testing.T) {
 	adapter.set(&model.Session{Agent: model.AgentCodex, ID: parent.ID, Path: parentPath, Subagents: []*model.Session{&child}})
 	adapter.remove(removedPath)
 	adapter.targets = map[string]string{childPath: parentPath, copyPath: parentPath}
-	follower.watcher.events <- Change{Paths: []string{parentPath, copyPath}, RemovedPaths: []string{removedPath}}
+	follower.watcher.events <- logChange{Paths: []string{parentPath, copyPath}, RemovedPaths: []string{removedPath}}
 	update := nextFollowerUpdate(t, follower)
 	if !slices.Contains(update.RemovedPaths, childPath) || !slices.Contains(update.RemovedPaths, removedPath) {
 		t.Fatalf("batch removals = %v, want both claimed child and removed transcript", update.RemovedPaths)
@@ -1422,12 +1429,9 @@ func TestFollowerRetriesFailedRefreshBeforeInitialIndex(t *testing.T) {
 	}
 	defer func() { _ = follower.Close() }()
 
-	follower.watcher.events <- Change{Paths: []string{codexPath}}
-	follower.watcher.events <- Change{Paths: []string{claudePath}}
+	follower.watcher.events <- logChange{Paths: []string{codexPath}}
+	follower.watcher.events <- logChange{Paths: []string{claudePath}}
 	update := nextFollowerUpdate(t, follower)
-	if !reflect.DeepEqual(update.Paths, []string{claudePath}) {
-		t.Fatalf("first update paths = %v, want unrelated path %v", update.Paths, []string{claudePath})
-	}
 	if sessionWithID(update.Sessions, "rollout") == nil {
 		t.Fatalf("retried snapshot = %#v, want recovered rollout", update.Sessions)
 	}
@@ -1464,7 +1468,7 @@ func TestFollowerInitialDiscoverySupersedesRefreshFailures(t *testing.T) {
 	}
 	defer func() { _ = follower.Close() }()
 
-	follower.watcher.events <- Change{Paths: []string{failedPath, changedPath}}
+	follower.watcher.events <- logChange{Paths: []string{failedPath, changedPath}}
 	first := nextFollowerUpdate(t, follower)
 	if sessionWithID(first.Sessions, "failed") == nil {
 		t.Fatalf("initial snapshot = %#v, want failed refresh recovered by discovery", first.Sessions)
@@ -1473,7 +1477,7 @@ func TestFollowerInitialDiscoverySupersedesRefreshFailures(t *testing.T) {
 		t.Fatalf("initial failed path parses = %d, want failed refresh plus discovery", parses)
 	}
 
-	follower.watcher.events <- Change{Paths: []string{claudePath}}
+	follower.watcher.events <- logChange{Paths: []string{claudePath}}
 	second := nextFollowerUpdate(t, follower)
 	if sessionWithID(second.Sessions, "failed") == nil {
 		t.Fatalf("later snapshot = %#v, want discovered session retained", second.Sessions)

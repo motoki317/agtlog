@@ -863,14 +863,6 @@ func TestRegistryCreatesMissingCacheDirectoryComponents(t *testing.T) {
 	}
 }
 
-func TestCacheDirOutsideRootsRejectsSourceAncestor(t *testing.T) {
-	cacheDir := t.TempDir()
-	root := filepath.Join(cacheDir, "projects")
-	if CacheDirOutsideRoots(cacheDir, []string{root}) {
-		t.Fatal("CacheDirOutsideRoots() accepted source-root ancestor")
-	}
-}
-
 func TestRegistryLoadsDetailOnlyWhenRequested(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "session.jsonl")
@@ -974,77 +966,46 @@ func TestLinkSessionGraphsRevertsMissingCachedChildToSpawnPlaceholder(t *testing
 	}
 }
 
-func TestRegistryInvalidatesUnversionedCache(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "session.jsonl")
-	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	adapter := &countingSource{path: path}
-	registry := NewRegistry([]Source{adapter}, Options{Workers: 1, CacheDir: t.TempDir()})
-	if _, err := registry.Discover(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	cachePath := registry.cachePath(adapter, path)
-	data, err := os.ReadFile(cachePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var entry map[string]any
-	if err := json.Unmarshal(data, &entry); err != nil {
-		t.Fatal(err)
-	}
-	delete(entry, "version")
-	data, err = json.Marshal(entry)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(cachePath, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
+func TestRegistryInvalidatesOldCacheVersions(t *testing.T) {
+	for name, age := range map[string]func(entry map[string]any){
+		"unversioned": func(entry map[string]any) { delete(entry, "version") },
+		"version 3":   func(entry map[string]any) { entry["version"] = 3 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "session.jsonl")
+			if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			adapter := &countingSource{path: path}
+			registry := NewRegistry([]Source{adapter}, Options{Workers: 1, CacheDir: t.TempDir()})
+			if _, err := registry.Discover(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			cachePath := registry.cachePath(adapter, path)
+			data, err := os.ReadFile(cachePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var entry map[string]any
+			if err := json.Unmarshal(data, &entry); err != nil {
+				t.Fatal(err)
+			}
+			age(entry)
+			data, err = json.Marshal(entry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(cachePath, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
 
-	if _, err := registry.Discover(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if adapter.parses != 2 {
-		t.Fatalf("Parse() called %d times, want unversioned cache reparsed", adapter.parses)
-	}
-}
-
-func TestRegistryInvalidatesVersionThreeCache(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "session.jsonl")
-	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	adapter := &countingSource{path: path}
-	registry := NewRegistry([]Source{adapter}, Options{Workers: 1, CacheDir: t.TempDir()})
-	if _, err := registry.Discover(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	cachePath := registry.cachePath(adapter, path)
-	data, err := os.ReadFile(cachePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var entry map[string]any
-	if err := json.Unmarshal(data, &entry); err != nil {
-		t.Fatal(err)
-	}
-	entry["version"] = float64(3)
-	data, err = json.Marshal(entry)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(cachePath, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := registry.Discover(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if adapter.parses != 2 {
-		t.Fatalf("Parse() called %d times, want version 3 cache reparsed", adapter.parses)
+			if _, err := registry.Discover(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if adapter.parses != 2 {
+				t.Fatalf("Parse() called %d times, want the old cache entry reparsed", adapter.parses)
+			}
+		})
 	}
 }
 

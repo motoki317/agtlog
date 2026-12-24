@@ -276,7 +276,7 @@ func TestAgyTreeFollow(t *testing.T) {
 					return
 				}
 			case <-timer.C:
-				t.Fatalf("no update for %s, last paths %v, removed %v", description, last.Paths, last.RemovedPaths)
+				t.Fatalf("no update for %s, last removed %v", description, last.RemovedPaths)
 			}
 		}
 	}

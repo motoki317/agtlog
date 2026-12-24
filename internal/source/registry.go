@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/motoki317/agtlog/internal/cachedir"
 	"github.com/motoki317/agtlog/internal/logfile"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source/jsonl"
@@ -136,7 +137,7 @@ type DiscoveryDiagnostic struct {
 func NewRegistry(sources []Source, options Options) *Registry {
 	registry := &Registry{sources: sources, options: options, followMirrors: &mirrorFollowState{}}
 	if options.CacheDir != "" {
-		if resolved, ok := ResolveCacheDir(options.CacheDir, registry.Roots()); ok {
+		if resolved, ok := cachedir.Resolve(options.CacheDir, registry.Roots()); ok {
 			options.CacheDir = resolved
 		} else {
 			options.CacheDir = ""
@@ -182,9 +183,7 @@ func (r *Registry) DiscoverWithDiagnostics(ctx context.Context) ([]*model.Sessio
 	if err != nil {
 		return nil, nil, err
 	}
-	if r.followMirrors != nil {
-		r.followMirrors.publish(allSessions, sessions, mirrors)
-	}
+	r.followMirrors.publish(allSessions, sessions, mirrors)
 	return sessions, diagnostics, nil
 }
 

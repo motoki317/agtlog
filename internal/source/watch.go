@@ -21,7 +21,7 @@ type WatchOptions struct {
 	// Interval is the rest between two looks at the logs. A look that takes long
 	// rests longer, so that following stays near two percent of one core.
 	Interval time.Duration
-	// A non-nil InitialDiscoveryDone holds the first Change until the channel
+	// A non-nil InitialDiscoveryDone holds the first change until the channel
 	// closes, so that no update reaches the consumer before the concurrent
 	// startup Discover registers mirrored copies.
 	InitialDiscoveryDone <-chan struct{}
@@ -35,13 +35,12 @@ const (
 	followSaveInterval = time.Minute
 )
 
-type Change struct {
+type logChange struct {
 	Paths        []string
 	RemovedPaths []string
 }
 
 type SessionUpdate struct {
-	Paths        []string
 	RemovedPaths []string
 	Sessions     []*model.Session
 	// DiscoveryPartial marks Sessions as all that discovery has read so far.
@@ -63,21 +62,19 @@ type followedLog struct {
 }
 
 type Follower struct {
-	watcher *Watcher
+	watcher *logWatcher
 	updates chan SessionUpdate
-	done    chan struct{}
 	cancel  context.CancelFunc
-	once    sync.Once
 	group   sync.WaitGroup
 }
 
-// Watcher polls. File notifications need a watch, and on macOS an open file, for
+// logWatcher polls. File notifications need a watch, and on macOS an open file, for
 // everything beside the logs. See docs/ADR/20261224-poll-the-logs.md.
-type Watcher struct {
+type logWatcher struct {
 	interval time.Duration
 	scan     func(context.Context) (logVersions, error)
 	known    logVersions
-	events   chan Change
+	events   chan logChange
 	ctx      context.Context
 	cancel   context.CancelFunc
 	group    sync.WaitGroup
@@ -90,7 +87,7 @@ type logVersion struct {
 
 type logVersions map[string]logVersion
 
-func newWatcher(ctx context.Context, scan func(context.Context) (logVersions, error), interval time.Duration) (*Watcher, error) {
+func newWatcher(ctx context.Context, scan func(context.Context) (logVersions, error), interval time.Duration) (*logWatcher, error) {
 	known, err := scan(ctx)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -102,19 +99,15 @@ func newWatcher(ctx context.Context, scan func(context.Context) (logVersions, er
 		interval = defaultWatchInterval
 	}
 	watchCtx, cancel := context.WithCancel(ctx)
-	watcher := &Watcher{
+	watcher := &logWatcher{
 		interval: interval, scan: scan, known: known,
-		events: make(chan Change, 16), ctx: watchCtx, cancel: cancel,
+		events: make(chan logChange, 16), ctx: watchCtx, cancel: cancel,
 	}
 	watcher.group.Go(watcher.run)
 	return watcher, nil
 }
 
-func (w *Watcher) Events() <-chan Change {
-	return w.events
-}
-
-func (w *Watcher) Close() {
+func (w *logWatcher) Close() {
 	w.cancel()
 	w.group.Wait()
 }
@@ -129,7 +122,6 @@ func (r *Registry) Follow(ctx context.Context, options WatchOptions) (*Follower,
 	follower := &Follower{
 		watcher: watcher,
 		updates: make(chan SessionUpdate, 16),
-		done:    make(chan struct{}),
 		cancel:  cancel,
 	}
 	follower.group.Add(1)
@@ -149,9 +141,7 @@ func (r *Registry) Follow(ctx context.Context, options WatchOptions) (*Follower,
 			select {
 			case <-followCtx.Done():
 				return
-			case <-follower.done:
-				return
-			case change, ok := <-watcher.Events():
+			case change, ok := <-watcher.events:
 				if !ok {
 					return
 				}
@@ -160,8 +150,6 @@ func (r *Registry) Follow(ctx context.Context, options WatchOptions) (*Follower,
 					case <-initialDiscoveryDone:
 						initialDiscoveryDone = nil
 					case <-followCtx.Done():
-						return
-					case <-follower.done:
 						return
 					}
 				}
@@ -176,23 +164,20 @@ func (r *Registry) Follow(ctx context.Context, options WatchOptions) (*Follower,
 				followed.drop(change.RemovedPaths)
 				sessions, refreshFailures := r.refresh(refreshCtx, changed, followed)
 				updateRetryPaths(retryPaths, sessions, refreshFailures, change.RemovedPaths)
-				if r.followMirrors != nil {
-					current := r.followMirrors.current.Load()
-					if current != nil && current != mirrorSnapshot {
-						mirrorSnapshot = current
-						mirrorCandidates = current.candidates
-						visibleSnapshotPaths = maps.Clone(current.visiblePaths)
-						// The TUI can discard a manual refresh and retain its earlier rows.
-						maps.Copy(possiblyVisiblePaths, current.visiblePaths)
-						if mirrored := current.cloneSessions(); mirrored != nil {
-							sessionIndex = mirrored
-						} else if !codexIndexed {
-							sessionIndex = nil
-						}
+				if current := r.followMirrors.current.Load(); current != nil && current != mirrorSnapshot {
+					mirrorSnapshot = current
+					mirrorCandidates = current.candidates
+					visibleSnapshotPaths = maps.Clone(current.visiblePaths)
+					// The TUI can discard a manual refresh and retain its earlier rows.
+					maps.Copy(possiblyVisiblePaths, current.visiblePaths)
+					if current.sessions != nil {
+						sessionIndex = maps.Clone(current.sessions)
+					} else if !codexIndexed {
+						sessionIndex = nil
 					}
 				}
 				// A refresh can lack a shown row because its log became empty, or because the
-				// row is newer. This Change just parsed these logs, so it can tell.
+				// row is newer. This change just parsed these logs, so it can tell.
 				for _, session := range sessions {
 					if possiblyVisiblePaths[session.Path] {
 						visibleSnapshotPaths[session.Path] = true
@@ -277,10 +262,8 @@ func (r *Registry) Follow(ctx context.Context, options WatchOptions) (*Follower,
 					possiblyVisiblePaths[session.Path] = true
 				}
 				select {
-				case follower.updates <- SessionUpdate{Paths: change.Paths, RemovedPaths: removed, Sessions: sessions}:
+				case follower.updates <- SessionUpdate{RemovedPaths: removed, Sessions: sessions}:
 				case <-followCtx.Done():
-					return
-				case <-follower.done:
 					return
 				}
 			}
@@ -367,7 +350,7 @@ func indexFollowSessions(sessions []*model.Session) followSessionIndex {
 	return index
 }
 
-// apply stores copies because a Change that builds no snapshot from the index
+// apply stores copies because a change that builds no snapshot from the index
 // delivers the refreshed sessions themselves. The consumer writes to delivered
 // sessions, for example through AttributeOwnership.
 func (index followSessionIndex) apply(ctx context.Context, refreshed []*model.Session, removedPaths []string) error {
@@ -500,12 +483,9 @@ func (f *Follower) Updates() <-chan SessionUpdate {
 }
 
 func (f *Follower) Close() error {
-	f.once.Do(func() {
-		f.cancel()
-		close(f.done)
-		f.watcher.Close()
-		f.group.Wait()
-	})
+	f.cancel()
+	f.watcher.Close()
+	f.group.Wait()
 	return nil
 }
 
@@ -600,7 +580,7 @@ func insideAnyRoot(path string, roots []string) bool {
 	return false
 }
 
-func (w *Watcher) run() {
+func (w *logWatcher) run() {
 	defer close(w.events)
 	rest := w.interval
 	for {
@@ -639,8 +619,8 @@ func (w *Watcher) run() {
 	}
 }
 
-func (known logVersions) changeTo(current logVersions) Change {
-	var change Change
+func (known logVersions) changeTo(current logVersions) logChange {
+	var change logChange
 	for path, version := range current {
 		if previous, found := known[path]; !found || previous != version {
 			change.Paths = append(change.Paths, path)

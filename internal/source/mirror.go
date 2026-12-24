@@ -133,17 +133,6 @@ func (state *mirrorFollowState) publish(parsedSessions, visibleSessions []*model
 	state.current.Store(snapshot)
 }
 
-func (snapshot *mirrorFollowSnapshot) cloneSessions() followSessionIndex {
-	if snapshot == nil || snapshot.sessions == nil {
-		return nil
-	}
-	cloned := make(followSessionIndex, len(snapshot.sessions))
-	for path, session := range snapshot.sessions {
-		cloned[path] = session
-	}
-	return cloned
-}
-
 func mirroredSessionsEqualContext(ctx context.Context, left, right *model.Session, digests sourceDigests) (bool, error) {
 	if left.SourceSize != right.SourceSize {
 		return false, nil
