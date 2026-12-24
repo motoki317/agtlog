@@ -42,6 +42,12 @@ type partEntry struct {
 	Data    json.RawMessage `json:"data"`
 }
 
+// partMemory is what one parse does with parts beyond loading them from disk.
+type partMemory struct {
+	parts map[string]any
+	save  bool
+}
+
 const partCacheVersion = 1
 
 // cacheVersion covers the cacheEntry envelope. A change to what a parser stores
@@ -194,8 +200,12 @@ func storeCachedToRootContext(ctx context.Context, root *os.Root, adapter Source
 	storeCacheDataToRootContext(ctx, root, adapter, cacheEntryName(adapter, path), data)
 }
 
-func storePartToRootContext(ctx context.Context, root *os.Root, adapter Source, path string, payload []byte) {
-	if ctx.Err() != nil || root == nil || len(payload) > maxSummaryCacheBytes {
+func storePartToRootContext(ctx context.Context, root *os.Root, adapter Source, path string, part any) {
+	if ctx.Err() != nil || root == nil {
+		return
+	}
+	payload, err := json.Marshal(part)
+	if err != nil {
 		return
 	}
 	data, err := json.Marshal(partEntry{Version: partCacheVersion, Agent: adapter.Agent(), Path: path, Data: payload})
@@ -379,7 +389,7 @@ func ResolveCacheDir(cacheDir string, roots []string) (string, bool) {
 
 func (r *Registry) discoverSessionWithCacheContext(ctx context.Context, root *os.Root, adapter Source, path string) (*model.Session, []DiscoveryDiagnostic, error) {
 	if root == nil {
-		return parseAndCacheToRootContext(ctx, nil, adapter, path, "", false)
+		return parseAndCacheToRootContext(ctx, nil, adapter, path, "", false, partMemory{})
 	}
 	fingerprint, err := sourceFingerprintContext(ctx, adapter, path)
 	if err == nil {
@@ -394,15 +404,15 @@ func (r *Registry) discoverSessionWithCacheContext(ctx context.Context, root *os
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	return parseAndCacheToRootContext(ctx, root, adapter, path, fingerprint, err == nil)
+	return parseAndCacheToRootContext(ctx, root, adapter, path, fingerprint, err == nil, partMemory{save: true})
 }
 
-func (r *Registry) parseAndCacheContext(ctx context.Context, adapter Source, path, before string, cacheable bool) (*model.Session, []DiscoveryDiagnostic, error) {
+func (r *Registry) parseAndCacheContext(ctx context.Context, adapter Source, path, before string, cacheable bool, memory partMemory) (*model.Session, []DiscoveryDiagnostic, error) {
 	root, _ := r.openOrCreateCacheRoot()
 	if root != nil {
 		defer func() { _ = root.Close() }()
 	}
-	return parseAndCacheToRootContext(ctx, root, adapter, path, before, cacheable)
+	return parseAndCacheToRootContext(ctx, root, adapter, path, before, cacheable, memory)
 }
 
 func (r *Registry) parseAndCacheResumableContext(ctx context.Context, adapter resumableContextParser, path, before string, cacheable bool, checkpoint any) (*model.Session, any, error) {
@@ -427,11 +437,11 @@ func parseAndCacheResumableToRootContext(ctx context.Context, root *os.Root, ada
 	return session, next, nil
 }
 
-func parseAndCacheToRootContext(ctx context.Context, root *os.Root, adapter Source, path, before string, cacheable bool) (*model.Session, []DiscoveryDiagnostic, error) {
+func parseAndCacheToRootContext(ctx context.Context, root *os.Root, adapter Source, path, before string, cacheable bool, memory partMemory) (*model.Session, []DiscoveryDiagnostic, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	session, diagnostics, err := parseSessionWithDiagnosticsContext(ctx, root, adapter, path)
+	session, diagnostics, err := parseSessionWithDiagnosticsContext(ctx, root, adapter, path, memory)
 	if err != nil {
 		return nil, diagnostics, err
 	}
@@ -458,18 +468,22 @@ type diagnosticContextParser interface {
 	ParseWithDiagnosticsContext(context.Context, string, func(string, error)) (*model.Session, error)
 }
 
-func parseSessionWithDiagnosticsContext(ctx context.Context, root *os.Root, adapter Source, path string) (*model.Session, []DiscoveryDiagnostic, error) {
+func parseSessionWithDiagnosticsContext(ctx context.Context, root *os.Root, adapter Source, path string, memory partMemory) (*model.Session, []DiscoveryDiagnostic, error) {
 	var diagnostics []DiscoveryDiagnostic
 	report := func(diagnosticPath string, diagnosticErr error) {
 		diagnostics = append(diagnostics, DiscoveryDiagnostic{Agent: adapter.Agent(), Path: diagnosticPath, Err: diagnosticErr})
 	}
 	if parser, ok := adapter.(partContextParser); ok && root != nil {
 		if _, cacheable := cacheNamespace(adapter); cacheable {
-			session, err := parser.ParseWithPartsContext(ctx, path, report, func(partPath string) ([]byte, bool) {
+			var store func(string, any)
+			if memory.save {
+				store = func(partPath string, part any) {
+					storePartToRootContext(ctx, root, adapter, partPath, part)
+				}
+			}
+			session, err := parser.ParseWithPartsContext(ctx, path, report, memory.parts, func(partPath string) ([]byte, bool) {
 				return loadPartFromRootContext(ctx, root, adapter, partPath)
-			}, func(partPath string, data []byte) {
-				storePartToRootContext(ctx, root, adapter, partPath, data)
-			})
+			}, store)
 			return session, diagnostics, err
 		}
 	}

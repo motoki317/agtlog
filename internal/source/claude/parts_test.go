@@ -28,7 +28,11 @@ func (m *memoryParts) load(path string) ([]byte, bool) {
 	return data, ok
 }
 
-func (m *memoryParts) store(path string, data []byte) {
+func (m *memoryParts) store(path string, part any) {
+	data, err := json.Marshal(part)
+	if err != nil {
+		panic(err)
+	}
 	m.data[path] = data
 	m.stores[path]++
 }
@@ -348,5 +352,41 @@ func TestPartCacheDoesNotStoreUnstableOrFailedParse(t *testing.T) {
 				t.Fatal("stored an unstable or failed part")
 			}
 		})
+	}
+}
+
+// expiringContext ends after a number of checks, which stops a parse at any step.
+type expiringContext struct {
+	context.Context
+	checks int
+}
+
+func (c *expiringContext) Err() error {
+	if c.checks == 0 {
+		return context.Canceled
+	}
+	c.checks--
+	return nil
+}
+
+func TestStoppedParseLeavesNoWrongPartInMemory(t *testing.T) {
+	parser := testParser()
+	for checks := 0; ; checks++ {
+		path := filepath.Join(t.TempDir(), "session.jsonl")
+		if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		parts := newMemoryParts()
+		cache := partCache{memory: make(map[string]any), load: parts.load}
+		if _, err := parser.parseSummary(t.Context(), path, nil, cache); err != nil {
+			t.Fatal(err)
+		}
+		appendPartRecord(t, path)
+		appendPartRecord(t, path)
+		_, stopped := parser.parseSummary(&expiringContext{Context: t.Context(), checks: checks}, path, nil, cache)
+		assertPartsParityWithCache(t, parser, path, cache)
+		if stopped == nil {
+			return
+		}
 	}
 }

@@ -30,6 +30,9 @@ type WatchOptions struct {
 const (
 	defaultWatchInterval = time.Second
 	watchRestFactor      = 50
+	// A write covers the whole session, and an active log changes every second.
+	// The next start resumes from an entry that is this old at little cost.
+	followSaveInterval = time.Minute
 )
 
 type Change struct {
@@ -49,7 +52,15 @@ type SessionUpdate struct {
 }
 
 type followSessionIndex map[string]*model.Session
-type followCheckpointIndex map[string]any
+
+// followedLogs holds what the refresh of a log keeps for its next refresh.
+type followedLogs map[string]*followedLog
+
+type followedLog struct {
+	checkpoint any
+	parts      map[string]any
+	saved      time.Time
+}
 
 type Follower struct {
 	watcher *Watcher
@@ -132,7 +143,7 @@ func (r *Registry) Follow(ctx context.Context, options WatchOptions) (*Follower,
 		possiblyVisiblePaths := make(map[string]bool)
 		codexIndexed := false
 		initialDiscoveryDone := options.InitialDiscoveryDone
-		checkpoints := make(followCheckpointIndex)
+		followed := make(followedLogs)
 		retryPaths := make(map[string]bool)
 		for {
 			select {
@@ -162,8 +173,8 @@ func (r *Registry) Follow(ctx context.Context, options WatchOptions) (*Follower,
 				changed := append([]string(nil), change.Paths...)
 				changed = append(changed, r.removedParentPaths(refreshCtx, change.RemovedPaths)...)
 				changed = append(changed, retries...)
-				checkpoints.drop(change.RemovedPaths)
-				sessions, refreshFailures := r.refresh(refreshCtx, changed, checkpoints)
+				followed.drop(change.RemovedPaths)
+				sessions, refreshFailures := r.refresh(refreshCtx, changed, followed)
 				updateRetryPaths(retryPaths, sessions, refreshFailures, change.RemovedPaths)
 				if r.followMirrors != nil {
 					current := r.followMirrors.current.Load()
@@ -278,9 +289,9 @@ func (r *Registry) Follow(ctx context.Context, options WatchOptions) (*Follower,
 	return follower, nil
 }
 
-func (index followCheckpointIndex) drop(paths []string) {
+func (logs followedLogs) drop(paths []string) {
 	for _, path := range paths {
-		delete(index, path)
+		delete(logs, path)
 	}
 }
 
@@ -512,7 +523,7 @@ func affectedPath(ctx context.Context, adapter Source, path string) (string, err
 	return path, nil
 }
 
-func (r *Registry) refresh(ctx context.Context, changedPaths []string, checkpoints followCheckpointIndex) ([]*model.Session, []string) {
+func (r *Registry) refresh(ctx context.Context, changedPaths []string, followed followedLogs) ([]*model.Session, []string) {
 	type target struct {
 		adapter Source
 		path    string
@@ -543,23 +554,29 @@ func (r *Registry) refresh(ctx context.Context, changedPaths []string, checkpoin
 		if ctx.Err() != nil {
 			break
 		}
-		before, fingerprintErr := sourceFingerprintContext(ctx, target.adapter, target.path)
-		if ctx.Err() != nil {
-			break
+		log := followed[target.path]
+		if log == nil {
+			log = &followedLog{parts: make(map[string]any)}
+			followed[target.path] = log
+		}
+		save := time.Since(log.saved) >= followSaveInterval
+		var before string
+		cacheable := false
+		if save {
+			log.saved = time.Now()
+			var fingerprintErr error
+			before, fingerprintErr = sourceFingerprintContext(ctx, target.adapter, target.path)
+			cacheable = fingerprintErr == nil
+			if ctx.Err() != nil {
+				break
+			}
 		}
 		var session *model.Session
 		var err error
 		if resumable, ok := target.adapter.(resumableContextParser); ok {
-			var next any
-			session, next, err = r.parseAndCacheResumableContext(ctx, resumable, target.path, before, fingerprintErr == nil, checkpoints[target.path])
-			if err == nil && next != nil {
-				checkpoints[target.path] = next
-			} else {
-				delete(checkpoints, target.path)
-			}
+			session, log.checkpoint, err = r.parseAndCacheResumableContext(ctx, resumable, target.path, before, cacheable, log.checkpoint)
 		} else {
-			session, _, err = r.parseAndCacheContext(ctx, target.adapter, target.path, before, fingerprintErr == nil)
-			delete(checkpoints, target.path)
+			session, _, err = r.parseAndCacheContext(ctx, target.adapter, target.path, before, cacheable, partMemory{parts: log.parts, save: save})
 		}
 		if err != nil {
 			failedPaths = append(failedPaths, target.path)

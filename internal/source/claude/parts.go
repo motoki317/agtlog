@@ -3,7 +3,6 @@ package claude
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"io"
 	"maps"
 	"os"
@@ -17,19 +16,28 @@ import (
 type filePart struct {
 	Accumulator *fileAccumulator `json:"accumulator"`
 	Checkpoint  jsonl.Checkpoint `json:"checkpoint"`
+	unsaved     bool
+}
+
+// take removes the part from memory, because a parse that fails halfway leaves
+// its accumulator ahead of its checkpoint.
+func (c partCache) take(path string) *filePart {
+	if part, ok := c.memory[path].(*filePart); ok {
+		delete(c.memory, path)
+		return part
+	}
+	var part filePart
+	if data, ok := c.load(path); ok && jsonl.Unmarshal(data, &part) == nil {
+		return &part
+	}
+	return nil
 }
 
 func (p Parser) parseFileWithParts(ctx context.Context, path string, parts partCache) (*model.Session, map[string]string, string, error) {
-	if parts.load == nil || parts.store == nil {
+	if parts.load == nil {
 		return p.parseFile(ctx, path)
 	}
-	var previous *filePart
-	if data, ok := parts.load(path); ok {
-		var part filePart
-		if jsonl.Unmarshal(data, &part) == nil {
-			previous = &part
-		}
-	}
+	previous := parts.take(path)
 	result, part, err := parseFilePart(ctx, path, previous, nil)
 	if err != nil {
 		return nil, nil, "", err
@@ -41,10 +49,14 @@ func (p Parser) parseFileWithParts(ctx context.Context, path string, parts partC
 	if err != nil {
 		return nil, nil, "", err
 	}
-	if part != nil && (previous == nil || part.Accumulator != previous.Accumulator || previous.Checkpoint != part.Checkpoint) {
-		data, err := json.Marshal(part)
-		if err == nil && ctx.Err() == nil {
-			parts.store(path, data)
+	if part != nil {
+		part.unsaved = previous == nil || previous.unsaved || part.Accumulator != previous.Accumulator || part.Checkpoint != previous.Checkpoint
+		if part.unsaved && parts.store != nil {
+			parts.store(path, part)
+			part.unsaved = false
+		}
+		if parts.memory != nil {
+			parts.memory[path] = part
 		}
 	}
 	return session, names, prompt, ctx.Err()

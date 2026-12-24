@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/model"
@@ -23,7 +24,7 @@ type partCountingSource struct {
 	hits       int
 }
 
-func (s *partCountingSource) ParseWithPartsContext(ctx context.Context, path string, report func(string, error), load func(string) ([]byte, bool), store func(string, []byte)) (*model.Session, error) {
+func (s *partCountingSource) ParseWithPartsContext(ctx context.Context, path string, report func(string, error), memory map[string]any, load func(string) ([]byte, bool), store func(string, any)) (*model.Session, error) {
 	if data, ok := load(path); ok {
 		s.hits++
 		var session model.Session
@@ -38,11 +39,7 @@ func (s *partCountingSource) ParseWithPartsContext(ctx context.Context, path str
 		return nil, err
 	}
 	report(path, errors.New("fixture diagnostic"))
-	data, err := json.Marshal(session)
-	if err != nil {
-		return nil, err
-	}
-	store(path, data)
+	store(path, session)
 	return session, nil
 }
 
@@ -72,7 +69,7 @@ func TestRegistryPartStoreDiscoveryAndRefresh(t *testing.T) {
 	if _, _, err := registry.discoverSession(adapter, adapter.path); err != nil {
 		t.Fatal(err)
 	}
-	sessions, failed := registry.refresh(context.Background(), []string{adapter.path}, make(followCheckpointIndex))
+	sessions, failed := registry.refresh(context.Background(), []string{adapter.path}, make(followedLogs))
 	if len(sessions) != 1 || len(failed) != 0 || adapter.partParses != 1 || adapter.hits != 2 {
 		t.Fatalf("refresh: sessions = %v, failed = %v, parses = %d, hits = %d", sessions, failed, adapter.partParses, adapter.hits)
 	}
@@ -181,14 +178,14 @@ func TestPartStoreRejectsOversizedAndCanceledWrites(t *testing.T) {
 		t.Fatal("open cache root")
 	}
 	defer root.Close()
-	storePartToRootContext(context.Background(), root, adapter, adapter.path, []byte(`"`+strings.Repeat("x", maxSummaryCacheBytes)+`"`))
+	storePartToRootContext(context.Background(), root, adapter, adapter.path, strings.Repeat("x", maxSummaryCacheBytes))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	storePartToRootContext(ctx, root, adapter, adapter.path, []byte(`{}`))
+	storePartToRootContext(ctx, root, adapter, adapter.path, struct{}{})
 	if _, ok := loadPartFromRootContext(context.Background(), root, adapter, adapter.path); ok {
 		t.Fatal("loaded an oversized or canceled part")
 	}
-	storePartToRootContext(context.Background(), root, adapter, adapter.path, []byte(`{}`))
+	storePartToRootContext(context.Background(), root, adapter, adapter.path, struct{}{})
 	if _, ok := loadPartFromRootContext(ctx, root, adapter, adapter.path); ok {
 		t.Fatal("loaded a part after cancellation")
 	}
@@ -210,14 +207,19 @@ type countingClaudeParts struct {
 	stores map[string]int
 }
 
-func (s countingClaudeParts) ParseWithPartsContext(ctx context.Context, path string, report func(string, error), load func(string) ([]byte, bool), store func(string, []byte)) (*model.Session, error) {
-	return s.Source.ParseWithPartsContext(ctx, path, report, load, func(path string, data []byte) {
-		s.stores[path]++
-		store(path, data)
-	})
+func (s countingClaudeParts) ParseWithPartsContext(ctx context.Context, path string, report func(string, error), memory map[string]any, load func(string) ([]byte, bool), store func(string, any)) (*model.Session, error) {
+	counted := store
+	if store != nil {
+		counted = func(path string, part any) {
+			s.stores[path]++
+			store(path, part)
+		}
+	}
+	return s.Source.ParseWithPartsContext(ctx, path, report, memory, load, counted)
 }
 
-func TestRegistryClaudePartsSurviveRestartAndMainAppend(t *testing.T) {
+func newClaudePartsRegistry(t *testing.T) (*Registry, countingClaudeParts, string) {
+	t.Helper()
 	dir := t.TempDir()
 	if err := os.CopyFS(dir, os.DirFS(filepath.Join("claude", "testdata", "project-alpha"))); err != nil {
 		t.Fatal(err)
@@ -231,15 +233,11 @@ func TestRegistryClaudePartsSurviveRestartAndMainAppend(t *testing.T) {
 		})), []string{dir}),
 		stores: make(map[string]int),
 	}
-	options := Options{Workers: 1, CacheDir: t.TempDir()}
-	registry := NewRegistry([]Source{adapter}, options)
-	if _, _, err := registry.discoverSession(adapter, path); err != nil {
-		t.Fatal(err)
-	}
-	if len(adapter.stores) != 3 {
-		t.Fatalf("cold part stores = %v, want main and two children", adapter.stores)
-	}
-	clear(adapter.stores)
+	return NewRegistry([]Source{adapter}, Options{Workers: 1, CacheDir: t.TempDir()}), adapter, path
+}
+
+func appendPrompt(t *testing.T, path string) {
+	t.Helper()
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -249,7 +247,62 @@ func TestRegistryClaudePartsSurviveRestartAndMainAppend(t *testing.T) {
 	if writeErr != nil || closeErr != nil {
 		t.Fatalf("append: write = %v, close = %v", writeErr, closeErr)
 	}
-	registry = NewRegistry([]Source{adapter}, options)
+}
+
+func TestFollowRefreshLimitsCacheWrites(t *testing.T) {
+	registry, adapter, path := newClaudePartsRegistry(t)
+	followed := make(followedLogs)
+	summaryIsCurrent := func() bool {
+		fingerprint, err := sourceFingerprint(adapter, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, ok := registry.loadCached(adapter, path, fingerprint)
+		return ok
+	}
+	for _, step := range []struct {
+		name        string
+		saveDue     bool
+		wantCurrent bool
+		wantStores  map[string]int
+	}{
+		{name: "first refresh", wantCurrent: true},
+		{name: "soon after", wantStores: map[string]int{}},
+		{name: "after the interval", saveDue: true, wantCurrent: true, wantStores: map[string]int{path: 1}},
+	} {
+		appendPrompt(t, path)
+		if step.saveDue {
+			followed[path].saved = time.Time{}
+		}
+		clear(adapter.stores)
+		sessions, failed := registry.refresh(t.Context(), []string{path}, followed)
+		want, err := adapter.ParseContext(t.Context(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(failed) != 0 || len(sessions) != 1 || !reflect.DeepEqual(sessions[0], want) {
+			t.Fatalf("%s: session differs from a full parse, failed = %v", step.name, failed)
+		}
+		if current := summaryIsCurrent(); current != step.wantCurrent {
+			t.Errorf("%s: cached summary is current = %t, want %t", step.name, current, step.wantCurrent)
+		}
+		if step.wantStores != nil && !reflect.DeepEqual(adapter.stores, step.wantStores) {
+			t.Errorf("%s: part writes = %v, want %v", step.name, adapter.stores, step.wantStores)
+		}
+	}
+}
+
+func TestRegistryClaudePartsSurviveRestartAndMainAppend(t *testing.T) {
+	registry, adapter, path := newClaudePartsRegistry(t)
+	if _, _, err := registry.discoverSession(adapter, path); err != nil {
+		t.Fatal(err)
+	}
+	if len(adapter.stores) != 3 {
+		t.Fatalf("cold part stores = %v, want main and two children", adapter.stores)
+	}
+	clear(adapter.stores)
+	appendPrompt(t, path)
+	registry = NewRegistry([]Source{adapter}, registry.options)
 	got, _, err := registry.discoverSession(adapter, path)
 	if err != nil {
 		t.Fatal(err)

@@ -26,5 +26,7 @@ type resumableContextParser interface {
 }
 
 type partContextParser interface {
-	ParseWithPartsContext(context.Context, string, func(string, error), func(string) ([]byte, bool), func(string, []byte)) (*model.Session, error)
+	// memory carries decoded parts to the next parse of path, before the slower
+	// load. It can be nil. A nil store leaves the parts that load reads outdated.
+	ParseWithPartsContext(ctx context.Context, path string, report func(string, error), memory map[string]any, load func(string) ([]byte, bool), store func(string, any)) (*model.Session, error)
 }
