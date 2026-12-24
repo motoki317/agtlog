@@ -419,10 +419,8 @@ func codexUsageTarget(kind model.EventKind) bool {
 
 func (p Parser) setCodexEventUsage(event *model.Event, usage model.Usage) {
 	event.Usage = &usage
-	calculated := p.calculator.CalculateCodex(usage, p.defaultPricingModel)
-	event.Cost = p.calculator.BreakdownCodex(usage, p.defaultPricingModel)
-	event.Priced = p.calculator.HasCodexPricing(usage, p.defaultPricingModel)
-	event.CostEstimated = calculated.Estimated
+	calculated, breakdown, priced := p.calculator.PriceCodexRequest(usage, p.defaultPricingModel)
+	event.Cost, event.Priced, event.CostEstimated = breakdown, priced, calculated.Estimated
 	event.PricingModel = ""
 	if len(calculated.EstimatedRates) > 0 {
 		event.PricingModel = calculated.EstimatedRates[0].PricingModel

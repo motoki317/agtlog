@@ -123,8 +123,7 @@ func claudeRequestUsage(modelName string, tokens claudeUsageJSON) (model.Usage, 
 
 func (p Parser) setEventUsage(event *model.Event, usage model.Usage) {
 	event.Usage = &usage
-	event.Cost = p.calculator.Breakdown(usage)
-	event.Priced = p.calculator.HasPricing(usage)
+	_, event.Cost, event.Priced = p.calculator.PriceRequest(usage)
 }
 
 type claudeUserOrigin struct {

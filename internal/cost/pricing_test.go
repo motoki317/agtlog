@@ -44,8 +44,8 @@ func TestEmbeddedTableContainsSupportedModels(t *testing.T) {
 	}
 }
 
-func TestPricingTableGeminiFallback(t *testing.T) {
-	table, err := pricingTable([]byte(`{}`), nil)
+func TestFallbackPricingCoversGemini4(t *testing.T) {
+	table, err := addFallbackPricing(Table{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestPricingTableGeminiFallback(t *testing.T) {
 			if got, ok := table[test.key]; !ok || !reflect.DeepEqual(got, test.pricing) {
 				t.Fatalf("pricing = %+v, present = %v, want %+v", got, ok, test.pricing)
 			}
-			got := NewCalculator(table).Calculate(model.Usage{
+			got, _, _ := NewCalculator(table).PriceRequest(model.Usage{
 				Model: test.key, InputTokens: 1_000_000, OutputTokens: 1_000_000, CacheReadTokens: 1_000_000,
 			})
 			if math.Abs(got.USD-test.cost) > 1e-9 || got.Estimated || len(got.MissingPricingModels) != 0 {
@@ -83,8 +83,8 @@ func TestPricingTableGeminiFallback(t *testing.T) {
 	}
 }
 
-func TestPricingTablePrefersLiteLLMOverGeminiFallback(t *testing.T) {
-	table, err := pricingTable([]byte(`{"gemini/gemini-4-hydrogen":{"input_cost_per_token":0}}`), nil)
+func TestFallbackPricingYieldsToLiteLLM(t *testing.T) {
+	table, err := addFallbackPricing(Table{"gemini/gemini-4-hydrogen": {}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestUserPricingJoinsFallbackLayer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	table, err := pricingTable([]byte(`{"gemini/gemini-4-carbon":{"input_cost_per_token":0}}`), userPricing)
+	table, err := addFallbackPricing(Table{"gemini/gemini-4-carbon": {}}, userPricing)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestRuntimeTableOverlaysCachedModels(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	table, err := RuntimeTable(cacheDir, true, Table{
+	table, err := PricingCache{Dir: cacheDir}.RuntimeTable(true, Table{
 		"gemini/gemini-4-hydrogen": {Input: 0.125},
 		"orchard-model":            {Input: 0.25},
 	})
@@ -271,12 +271,6 @@ func TestRefreshTableOverlaysFetchedModelsAndStoresPayload(t *testing.T) {
 	}
 	if !bytes.Equal(cached, payload) {
 		t.Fatalf("cached pricing = %q, want %q", cached, payload)
-	}
-}
-
-func TestRefreshTableRejectsEmptyCacheDirectory(t *testing.T) {
-	if _, err := RefreshTable(context.Background(), "", nil); err == nil {
-		t.Fatal("RefreshTable() error = nil, want empty cache directory error")
 	}
 }
 
@@ -507,11 +501,13 @@ func TestRuntimeTableRefreshScheduling(t *testing.T) {
 		name      string
 		cacheAge  time.Duration
 		cacheFile string
+		offline   bool
 		wantFetch int
 	}{
 		{name: "fresh", cacheAge: time.Hour, cacheFile: pricingCacheName, wantFetch: 0},
 		{name: "old", cacheAge: 25 * time.Hour, cacheFile: pricingCacheName, wantFetch: 1},
 		{name: "missing", wantFetch: 1},
+		{name: "missing offline", offline: true, wantFetch: 0},
 	}
 
 	for _, test := range tests {
@@ -531,6 +527,7 @@ func TestRuntimeTableRefreshScheduling(t *testing.T) {
 			fetches := 0
 			table, err := runtimeTable(runtimePricingOptions{
 				cacheDir: cacheDir,
+				offline:  test.offline,
 				now:      func() time.Time { return now },
 				fetch: func(context.Context) ([]byte, error) {
 					fetches++
@@ -560,25 +557,6 @@ func TestRuntimeTableRefreshScheduling(t *testing.T) {
 			}
 
 		})
-	}
-}
-
-func TestRuntimeTableOfflineSkipsFetch(t *testing.T) {
-	fetches := 0
-	_, err := runtimeTable(runtimePricingOptions{
-		cacheDir: t.TempDir(),
-		offline:  true,
-		fetch: func(context.Context) ([]byte, error) {
-			fetches++
-			return []byte("{}"), nil
-		},
-		start: func(task func()) { task() },
-	})
-	if err != nil {
-		t.Fatalf("runtimeTable() error = %v", err)
-	}
-	if fetches != 0 {
-		t.Fatalf("offline fetches = %d, want 0", fetches)
 	}
 }
 
@@ -659,12 +637,12 @@ func TestPricingTableRejectsInvalidTiers(t *testing.T) {
 			if _, err := runtimePricingTable(payload); err == nil {
 				t.Fatal("runtimePricingTable() error = nil, want the invalid tier rejected")
 			}
-			table, err := pricingTable(payload, nil)
+			table, err := decodePricingTable(payload, decodeEmbeddedPricing)
 			if err != nil {
-				t.Fatalf("pricingTable() error = %v", err)
+				t.Fatalf("decodePricingTable() error = %v", err)
 			}
 			if _, ok := table["model-a"]; ok {
-				t.Fatal("pricingTable() kept a model with an invalid tier")
+				t.Fatal("decodePricingTable() kept a model with an invalid tier")
 			}
 		})
 	}
@@ -691,7 +669,7 @@ func TestRuntimeTableRejectsUnpricedCachedEntries(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(cacheDir, pricingCacheName), []byte(test.payload), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			table, err := RuntimeTable(cacheDir, true, nil)
+			table, err := PricingCache{Dir: cacheDir}.RuntimeTable(true, nil)
 			if err != nil {
 				t.Fatalf("RuntimeTable() error = %v", err)
 			}
@@ -764,7 +742,7 @@ func TestReadPricingFileSupportsParseableXDGFiles(t *testing.T) {
 		if err := os.Chmod(path, 0o666); err != nil {
 			t.Fatal(err)
 		}
-		table, err := RuntimeTable(cacheDir, true, nil)
+		table, err := PricingCache{Dir: cacheDir}.RuntimeTable(true, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -955,13 +933,12 @@ func TestLiteLLMPricingWinsAcrossProviderSpellings(t *testing.T) {
 	bareUser := Table{modelName: {Input: 9}}
 	qualifiedUser := Table{qualified: {Input: 9}}
 	qualifiedLiteLLM := []byte(`{"gemini/gemini-4-hydrogen":{"input_cost_per_token":1}}`)
-	bareLiteLLM := []byte(`{"gemini-4-hydrogen":{"input_cost_per_token":1}}`)
 	cached := func(t *testing.T) (Table, error) {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, pricingCacheName), qualifiedLiteLLM, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		return RuntimeTable(dir, true, bareUser)
+		return PricingCache{Dir: dir}.RuntimeTable(true, bareUser)
 	}
 	refreshed := func(t *testing.T) (Table, error) {
 		return refreshTable(runtimePricingOptions{
@@ -973,8 +950,10 @@ func TestLiteLLMPricingWinsAcrossProviderSpellings(t *testing.T) {
 		name string
 		load func(*testing.T) (Table, error)
 	}{
-		{"embedded qualified", func(*testing.T) (Table, error) { return pricingTable(qualifiedLiteLLM, bareUser) }},
-		{"embedded bare", func(*testing.T) (Table, error) { return pricingTable(bareLiteLLM, qualifiedUser) }},
+		{"embedded qualified", func(*testing.T) (Table, error) { return addFallbackPricing(Table{qualified: {Input: 1}}, bareUser) }},
+		{"embedded bare", func(*testing.T) (Table, error) {
+			return addFallbackPricing(Table{modelName: {Input: 1}}, qualifiedUser)
+		}},
 		{"cached qualified", cached},
 		{"refreshed qualified", refreshed},
 	} {
@@ -1010,7 +989,7 @@ func TestResolveAgyPrefersUserPricingOverStandIn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			table, err := pricingTable([]byte(`{}`), user)
+			table, err := addFallbackPricing(Table{}, user)
 			if err != nil {
 				t.Fatal(err)
 			}

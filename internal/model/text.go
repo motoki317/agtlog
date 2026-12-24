@@ -2,6 +2,7 @@ package model
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"strings"
 	"unicode"
@@ -14,32 +15,20 @@ const maxTitleRunes = 96
 const maxDetailRunes = 4096
 
 func CleanTitle(value string) string {
-	for len(value) > 0 {
-		line, rest, found := strings.Cut(value, "\n")
-		if !found {
-			rest = ""
-		}
-		if title := cleanTitleLine(line); title != "" {
-			return title
-		}
-		value = rest
-	}
-	return ""
+	return CleanUniqueTitle(value, nil)
 }
 
+// CleanUniqueTitle returns the first title that is not shared, or else the first title.
 func CleanUniqueTitle(value string, shared map[string]bool) string {
-	fallback := CleanTitle(value)
-	for len(value) > 0 {
-		line, rest, found := strings.Cut(value, "\n")
-		if !found {
-			rest = ""
-		}
-		if title := cleanTitleLine(line); title != "" && !shared[title] {
+	first := ""
+	for line := range strings.SplitSeq(value, "\n") {
+		title := cleanTitleLine(line)
+		if title != "" && !shared[title] {
 			return title
 		}
-		value = rest
+		first = cmp.Or(first, title)
 	}
-	return fallback
+	return first
 }
 
 func cleanTitleLine(line string) string {
