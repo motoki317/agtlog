@@ -67,7 +67,7 @@ func (p Parser) loadEventsRecursive(ctx context.Context, session *model.Session,
 		usage model.Usage
 	}
 	calls := make(map[string]pendingCall)
-	dedupTextByEvent := make(map[int][32]byte)
+	unpaired := make(map[int]codexMessage)
 	requestsByOffset := make(map[int64]model.RequestUsage, len(session.Requests))
 	for _, request := range session.Requests {
 		if request.Offset >= 0 {
@@ -131,7 +131,7 @@ func (p Parser) loadEventsRecursive(ctx context.Context, session *model.Session,
 				initialEventLengths = nil
 				preBridgeUsage = nil
 				calls = make(map[string]pendingCall)
-				dedupTextByEvent = make(map[int][32]byte)
+				unpaired = make(map[int]codexMessage)
 				candidateIndex = -1
 				waitingForBridge = false
 			}
@@ -313,7 +313,7 @@ func (p Parser) loadEventsRecursive(ctx context.Context, session *model.Session,
 		event.ToolInput = codexElideEncrypted(event.ToolInput)
 		if event.Kind == model.EventUser || event.Kind == model.EventAssistantText {
 			if event.Text != "" {
-				appendCodexMessage(session, event, preferredMessage, dedupText, dedupTextByEvent)
+				appendCodexMessage(session, event, preferredMessage, dedupText, unpaired)
 			}
 		} else {
 			event.Text = codexElideEncrypted(event.Text)
@@ -433,35 +433,34 @@ func (p Parser) setCodexEventUsage(event *model.Event, usage model.Usage) {
 // lie between them.
 const codexMirrorWindow = 16
 
-func appendCodexMessage(session *model.Session, event model.Event, preferred bool, dedupText string, dedupTextByEvent map[int][32]byte) {
+// codexMessage is a message event that still waits for its other copy. Codex logs
+// a message as a response_item and as an event_msg, so two copies of one origin
+// are two messages.
+type codexMessage struct {
+	key       [32]byte
+	preferred bool // From a response_item.
+}
+
+func appendCodexMessage(session *model.Session, event model.Event, preferred bool, dedupText string, unpaired map[int]codexMessage) {
 	event.Text = codexElideEncrypted(model.CleanTimelineText(event.Text))
-	dedupKey := sha256.Sum256([]byte(model.CleanTimelineText(dedupText)))
+	key := sha256.Sum256([]byte(model.CleanTimelineText(dedupText)))
 	if event.Text == "" {
 		return
 	}
-	for index := range dedupTextByEvent {
+	for index := range unpaired {
 		if index < len(session.Events)-codexMirrorWindow {
-			delete(dedupTextByEvent, index)
+			delete(unpaired, index)
 		}
 	}
 	for index := len(session.Events) - 1; index >= 0 && index >= len(session.Events)-codexMirrorWindow; index-- {
 		existing := session.Events[index]
-		if existing.Kind != event.Kind {
+		if copy, ok := unpaired[index]; !ok || copy != (codexMessage{key, !preferred}) || existing.Kind != event.Kind {
 			continue
 		}
-		existingKey, ok := dedupTextByEvent[index]
-		if !ok {
-			existingKey = sha256.Sum256([]byte(model.CleanTimelineText(existing.Text)))
-		}
-		if existingKey != dedupKey {
-			continue
-		}
-		// Codex logs a prompt's human-facing copy before or after its model-input
-		// copy. The human-facing copy decides the classification in both orders.
-		if event.Kind == model.EventUser {
-			event.Harness = event.Harness && existing.Harness
-			session.Events[index].Harness = event.Harness
-		}
+		delete(unpaired, index)
+		// The human-facing copy comes before or after the model-input copy, and
+		// decides the classification in both orders.
+		event.Harness = event.Harness && existing.Harness
 		if preferred {
 			event.Usage = existing.Usage
 			event.Cost = existing.Cost
@@ -469,17 +468,13 @@ func appendCodexMessage(session *model.Session, event model.Event, preferred boo
 			event.CostEstimated = existing.CostEstimated
 			event.PricingModel = existing.PricingModel
 			session.Events[index] = event
-			if dedupTextByEvent != nil {
-				dedupTextByEvent[index] = dedupKey
-			}
+		} else {
+			session.Events[index].Harness = event.Harness
 		}
 		return
 	}
-	index := len(session.Events)
+	unpaired[len(session.Events)] = codexMessage{key, preferred}
 	session.Events = append(session.Events, event)
-	if dedupTextByEvent != nil {
-		dedupTextByEvent[index] = dedupKey
-	}
 }
 
 func codexDelegatedPayload(text string) string {

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -2448,26 +2449,40 @@ func TestLoadEventsCoalescesLongMirroredUserMessage(t *testing.T) {
 	}
 }
 
-func TestAppendCodexMessagePreservesHumanClassification(t *testing.T) {
-	session := &model.Session{Events: []model.Event{{Kind: model.EventUser, Text: "Survey the crater"}}}
-	appendCodexMessage(
-		session,
-		model.Event{Kind: model.EventUser, Text: "Survey the crater", Harness: true},
-		true,
-		"Survey the crater",
-		make(map[int][32]byte),
-	)
-
-	if len(session.Events) != 1 || session.Events[0].Harness {
-		t.Fatalf("deduplicated event = %#v, want one human-classified prompt", session.Events)
+func TestLoadEventsKeepsARepeatedMessage(t *testing.T) {
+	message := func(second int, role, text string) string {
+		content, event := "input_text", "user_message"
+		if role == "assistant" {
+			content, event = "output_text", "agent_message"
+		}
+		return fmt.Sprintf(`{"timestamp":"2026-01-02T03:00:%02dZ","type":"response_item","payload":{"type":"message","role":%q,"content":[{"type":%q,"text":%q}]}}
+{"timestamp":"2026-01-02T03:00:%02dZ","type":"event_msg","payload":{"type":%q,"message":%q}}
+`, second, role, content, text, second, event, text)
+	}
+	path := filepath.Join(t.TempDir(), "rollout-repeated.jsonl")
+	content := message(1, "user", "continue") + message(2, "assistant", "The ridge is clear") + message(3, "user", "continue") + message(4, "assistant", "The valley is clear")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	session := &model.Session{Path: path, Agent: model.AgentCodex}
+	if err := testParser().LoadEvents(t.Context(), session); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, event := range session.Events {
+		got = append(got, event.Timestamp.Format("5 ")+event.Text)
+	}
+	want := []string{"1 continue", "2 The ridge is clear", "3 continue", "4 The valley is clear"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("events = %q, want %q", got, want)
 	}
 }
 
 func TestAppendCodexMessagePreservesDistinctSameKindMessages(t *testing.T) {
 	session := &model.Session{}
-	dedupTextByEvent := make(map[int][32]byte)
-	appendCodexMessage(session, model.Event{Kind: model.EventUser, Text: "Survey the northern ridge"}, false, "Survey the northern ridge", dedupTextByEvent)
-	appendCodexMessage(session, model.Event{Kind: model.EventUser, Text: "Survey the southern ridge"}, false, "Survey the southern ridge", dedupTextByEvent)
+	unpaired := make(map[int]codexMessage)
+	appendCodexMessage(session, model.Event{Kind: model.EventUser, Text: "Survey the northern ridge"}, false, "Survey the northern ridge", unpaired)
+	appendCodexMessage(session, model.Event{Kind: model.EventUser, Text: "Survey the southern ridge"}, false, "Survey the southern ridge", unpaired)
 
 	if len(session.Events) != 2 || session.Events[0].Text != "Survey the northern ridge" || session.Events[1].Text != "Survey the southern ridge" {
 		t.Fatalf("same-kind messages = %#v, want both distinct messages", session.Events)
@@ -2480,10 +2495,10 @@ func TestAppendCodexMessageDistinguishesLongMessagesByMiddle(t *testing.T) {
 	first := prefix + " crater-a " + suffix
 	second := prefix + " crater-b " + suffix
 	session := &model.Session{}
-	dedupTextByEvent := make(map[int][32]byte)
+	unpaired := make(map[int]codexMessage)
 
-	appendCodexMessage(session, model.Event{Kind: model.EventUser, Text: first}, false, first, dedupTextByEvent)
-	appendCodexMessage(session, model.Event{Kind: model.EventUser, Text: second}, false, second, dedupTextByEvent)
+	appendCodexMessage(session, model.Event{Kind: model.EventUser, Text: first}, false, first, unpaired)
+	appendCodexMessage(session, model.Event{Kind: model.EventUser, Text: second}, false, second, unpaired)
 
 	if len(session.Events) != 2 {
 		t.Fatalf("events = %#v, want both long messages that differ only in the middle", session.Events)
@@ -2491,12 +2506,13 @@ func TestAppendCodexMessageDistinguishesLongMessagesByMiddle(t *testing.T) {
 }
 
 func TestAppendCodexMessageDoesNotDeduplicateBeyondWindow(t *testing.T) {
-	session := &model.Session{Events: []model.Event{{Kind: model.EventUser, Text: "Repeat the survey"}}}
-	dedupTextByEvent := make(map[int][32]byte)
+	session := &model.Session{}
+	unpaired := make(map[int]codexMessage)
+	appendCodexMessage(session, model.Event{Kind: model.EventUser, Text: "Repeat the survey"}, true, "Repeat the survey", unpaired)
 	for index := range 16 {
 		session.Events = append(session.Events, model.Event{Kind: model.EventThinking, Text: "Checkpoint " + strconv.Itoa(index)})
 	}
-	appendCodexMessage(session, model.Event{Kind: model.EventUser, Text: "Repeat the survey"}, false, "Repeat the survey", dedupTextByEvent)
+	appendCodexMessage(session, model.Event{Kind: model.EventUser, Text: "Repeat the survey"}, false, "Repeat the survey", unpaired)
 
 	if len(session.Events) != 18 || session.Events[len(session.Events)-1].Text != "Repeat the survey" {
 		t.Fatalf("events outside the dedup window = %#v, want repeated message appended", session.Events)
