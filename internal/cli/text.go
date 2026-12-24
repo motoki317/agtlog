@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"text/tabwriter"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/motoki317/agtlog/internal/model"
 )
 
@@ -26,22 +26,18 @@ func writeText(output io.Writer, value any) error {
 }
 
 func writeListText(output io.Writer, response ListResponse) error {
-	table := tabwriter.NewWriter(output, 0, 2, 2, ' ', 0)
-	if _, err := fmt.Fprintln(table, "REF\tAGENT\tPROJECT\tTITLE\tUPDATED\tSTEPS\tSUBS\tTOKENS\tCOST"); err != nil {
-		return err
-	}
+	rows := [][]string{{"REF", "AGENT", "PROJECT", "TITLE", "UPDATED", "STEPS", "SUBS", "TOKENS", "COST"}}
 	for _, session := range response.Sessions {
 		subs := "-"
 		if session.Subagents > 0 {
 			subs = fmt.Sprint(session.Subagents)
 		}
-		if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n",
+		rows = append(rows, []string{
 			model.TerminalLine(session.Ref, 0), model.TerminalLine(session.Agent, 0), model.TerminalLine(session.Project, 0), model.TerminalLine(session.Title, 0),
-			textAge(session.UpdatedAt), session.Steps, subs, humanTokens(session.Tokens.Total), humanCost(session.Cost)); err != nil {
-			return err
-		}
+			textAge(session.UpdatedAt), fmt.Sprint(session.Steps), subs, humanTokens(session.Tokens.Total), humanCost(session.Cost),
+		})
 	}
-	if err := table.Flush(); err != nil {
+	if err := writeTable(output, rows); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintf(output, "PAGE\treturned=%d\ttotal=%d\thas_more=%t\tnext_offset=%d\n",
@@ -92,18 +88,14 @@ func writeShowText(output io.Writer, response ShowResponse) error {
 }
 
 func writeSearchText(output io.Writer, response SearchResponse) error {
-	table := tabwriter.NewWriter(output, 0, 2, 2, ' ', 0)
-	if _, err := fmt.Fprintln(table, "REF\tINDEX\tKIND\tFIELD\tRANGE\tMATCHES\tSNIPPET"); err != nil {
-		return err
-	}
+	rows := [][]string{{"REF", "INDEX", "KIND", "FIELD", "RANGE", "MATCHES", "SNIPPET"}}
 	for _, hit := range response.Hits {
-		if _, err := fmt.Fprintf(table, "%s\t%d\t%s\t%s\t%d:%d\t%d\t%s\n",
-			model.TerminalLine(hit.Session.Ref, 0), hit.Event.Index, model.TerminalLine(hit.Event.Kind, 0), model.TerminalLine(hit.Field, 0),
-			hit.Range[0], hit.Range[1], hit.Matches, model.TerminalLine(hit.Snippet, 0)); err != nil {
-			return err
-		}
+		rows = append(rows, []string{
+			model.TerminalLine(hit.Session.Ref, 0), fmt.Sprint(hit.Event.Index), model.TerminalLine(hit.Event.Kind, 0), model.TerminalLine(hit.Field, 0),
+			fmt.Sprintf("%d:%d", hit.Range[0], hit.Range[1]), fmt.Sprint(hit.Matches), model.TerminalLine(hit.Snippet, 0),
+		})
 	}
-	if err := table.Flush(); err != nil {
+	if err := writeTable(output, rows); err != nil {
 		return err
 	}
 	total := "-"
@@ -116,6 +108,28 @@ func writeSearchText(output io.Writer, response SearchResponse) error {
 		return err
 	}
 	return writeWarningText(output, response.Warnings)
+}
+
+// writeTable aligns columns by display cells. text/tabwriter counts runes, so a
+// wide character would shift the rest of its row.
+func writeTable(output io.Writer, rows [][]string) error {
+	widths := make([]int, len(rows[0]))
+	for _, row := range rows {
+		for column, cell := range row {
+			widths[column] = max(widths[column], ansi.StringWidth(cell))
+		}
+	}
+	var table strings.Builder
+	for _, row := range rows {
+		last := len(row) - 1
+		for column, cell := range row[:last] {
+			table.WriteString(cell)
+			table.WriteString(strings.Repeat(" ", widths[column]-ansi.StringWidth(cell)+2))
+		}
+		table.WriteString(row[last] + "\n")
+	}
+	_, err := io.WriteString(output, table.String())
+	return err
 }
 
 func writeWarningText(output io.Writer, warnings []Warning) error {
