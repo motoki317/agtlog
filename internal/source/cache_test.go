@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -413,7 +412,7 @@ func TestRegistryChangedLogMissesWithinParserNamespace(t *testing.T) {
 	}
 }
 
-func TestNewRegistrySweepsOnlyStaleSummaryTemps(t *testing.T) {
+func TestTrimCacheRemovesOnlyStaleTemps(t *testing.T) {
 	cacheDir := t.TempDir()
 	stalePath := filepath.Join(cacheDir, "summary-stale.tmp")
 	freshPath := filepath.Join(cacheDir, "summary-fresh.tmp")
@@ -479,7 +478,7 @@ func TestNewRegistrySweepsOnlyStaleSummaryTemps(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	NewRegistry([]Source{adapter}, Options{Workers: 1, CacheDir: cacheDir})
+	NewRegistry([]Source{adapter}, Options{Workers: 1, CacheDir: cacheDir}).TrimCache(context.Background())
 
 	if _, err := os.Stat(stalePath); !os.IsNotExist(err) {
 		t.Fatalf("stale temp error = %v, want not exist", err)
@@ -494,80 +493,6 @@ func TestNewRegistrySweepsOnlyStaleSummaryTemps(t *testing.T) {
 		if _, err := os.Lstat(path); err != nil {
 			t.Fatalf("preserved path %q error = %v", path, err)
 		}
-	}
-}
-
-func TestCacheTempSweepBoundsRemovals(t *testing.T) {
-	cacheDir := t.TempDir()
-	adapter := &countingSource{path: filepath.Join(t.TempDir(), "session.jsonl")}
-	registry := NewRegistry([]Source{adapter}, Options{Workers: 1, CacheDir: cacheDir})
-	namespaceDir, ok := registry.cacheNamespaceDir(adapter)
-	if !ok {
-		t.Fatal("cacheNamespaceDir() rejected test fingerprint")
-	}
-	if err := os.Mkdir(namespaceDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	temporaryDir := filepath.Join(namespaceDir, cacheTempDirName)
-	if err := os.Mkdir(temporaryDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Date(2026, 8, 14, 12, 0, 0, 0, time.UTC)
-	staleTime := now.Add(-staleCacheTempAge)
-	for index := range maxCacheTempSweepRemovals + 1 {
-		path := filepath.Join(temporaryDir, fmt.Sprintf("summary-%03d.tmp", index))
-		if err := os.WriteFile(path, nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chtimes(path, staleTime, staleTime); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	registry.sweepStaleCacheTemps(now)
-
-	entries, err := os.ReadDir(temporaryDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := len(entries); got != 1 {
-		t.Fatalf("remaining stale temps = %d, want one after %d-removal bound", got, maxCacheTempSweepRemovals)
-	}
-}
-
-func TestCacheTempSweepBoundsInspectedEntries(t *testing.T) {
-	cacheDir := t.TempDir()
-	temporaryDir := filepath.Join(cacheDir, cacheTempDirName)
-	if err := os.Mkdir(temporaryDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Date(2026, 8, 14, 12, 0, 0, 0, time.UTC)
-	for _, name := range []string{"summary-a.tmp", "summary-b.tmp"} {
-		path := filepath.Join(temporaryDir, name)
-		if err := os.WriteFile(path, nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		staleTime := now.Add(-staleCacheTempAge)
-		if err := os.Chtimes(path, staleTime, staleTime); err != nil {
-			t.Fatal(err)
-		}
-	}
-	root, err := os.OpenRoot(cacheDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = root.Close() }()
-	remainingEntries := 1
-	remainingRemovals := 2
-
-	sweepCacheTempDirectory(root, cacheTempDirName, now, &remainingEntries, &remainingRemovals)
-
-	entries, err := os.ReadDir(temporaryDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 1 || remainingEntries != 0 || remainingRemovals != 1 {
-		t.Fatalf("sweep result = %d files, %d entry budget, %d removal budget", len(entries), remainingEntries, remainingRemovals)
 	}
 }
 
@@ -772,7 +697,7 @@ func TestRegistryRejectsUnsafeCacheTempDirectory(t *testing.T) {
 			}
 
 			registry.storeCached(adapter, path, "source-fingerprint", &model.Session{ID: "replacement"}, nil)
-			registry.sweepStaleCacheTemps(time.Now().Add(48 * time.Hour))
+			registry.trimCache(context.Background(), time.Now().Add(48*time.Hour), maxCacheBytes)
 
 			if _, err := os.Stat(registry.cachePath(adapter, path)); !os.IsNotExist(err) {
 				t.Fatalf("cache entry error = %v, want not exist", err)

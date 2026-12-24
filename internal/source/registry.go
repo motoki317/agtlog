@@ -151,7 +151,6 @@ func NewRegistry(sources []Source, options Options) *Registry {
 		}
 	}
 	registry.options = options
-	registry.sweepStaleCacheTemps(time.Now())
 	return registry
 }
 

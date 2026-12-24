@@ -182,7 +182,7 @@ func executeTUI(ctx context.Context, options cliOptions, input io.Reader, output
 	updates := make(chan source.SessionUpdate, 16)
 	backgroundDone := make(chan error, 1)
 	go func() {
-		backgroundDone <- discoverAndFollow(runCtx, registry, progress, !options.noWatch, updates)
+		backgroundDone <- discoverAndFollow(runCtx, registry, progress, !options.noWatch, options.agent == "", updates)
 	}()
 	runnerErr := runner(runCtx, input, output, initial, updates)
 	cancel()
@@ -196,7 +196,7 @@ func executeTUI(ctx context.Context, options cliOptions, input io.Reader, output
 	return nil
 }
 
-func discoverAndFollow(ctx context.Context, registry *source.Registry, progress *discoveryProgress, watch bool, updates chan<- source.SessionUpdate) error {
+func discoverAndFollow(ctx context.Context, registry *source.Registry, progress *discoveryProgress, watch, trim bool, updates chan<- source.SessionUpdate) error {
 	defer close(updates)
 	var followerUpdates <-chan source.SessionUpdate
 	var discovered chan struct{}
@@ -228,6 +228,9 @@ func discoverAndFollow(ctx context.Context, registry *source.Registry, progress 
 		if update.DiscoveryErr != nil {
 			return update.DiscoveryErr
 		}
+	}
+	if trim {
+		registry.TrimCache(ctx)
 	}
 	for watch {
 		select {
@@ -341,7 +344,9 @@ func executeWithDiagnostics(ctx context.Context, args []string, output, diagnost
 func executeApplication(ctx context.Context, args []string, input io.Reader, output, diagnostics io.Writer, factory registryFactory, runner tuiRunner) error {
 	if len(args) > 0 && machinecli.IsCommand(args[0]) {
 		var registry *source.Registry
+		allAgents := false
 		err := machinecli.Execute(ctx, args, output, diagnostics, func(ctx context.Context, options machinecli.Options) (machinecli.Registry, error) {
+			allAgents = options.Agent == ""
 			var err error
 			registry, err = factory(ctx, cliOptions{
 				offline: options.Offline, refreshPrices: options.RefreshPrices, agent: options.Agent,
@@ -353,6 +358,9 @@ func executeApplication(ctx context.Context, args []string, input io.Reader, out
 			}
 			return registry, err
 		})
+		if err == nil && registry != nil && allAgents {
+			registry.TrimCache(ctx)
+		}
 		return err
 	}
 	var parsedOutput bytes.Buffer

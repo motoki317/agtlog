@@ -741,6 +741,41 @@ func TestRunDispatchesListSubcommand(t *testing.T) {
 	}
 }
 
+func TestOnlyARunOfAllAgentsTrimsTheCache(t *testing.T) {
+	home := t.TempDir()
+	setRegistryEnvironment(t, home)
+	unused := filepath.Join(home, "cache", "agtlog", strings.Repeat("0", 64)+".json")
+	if err := os.MkdirAll(filepath.Dir(unused), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unused, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(unused, time.Time{}, time.Now().AddDate(-1, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	tui := func(_ context.Context, _ io.Reader, _ io.Writer, _ tui.Model, updates <-chan source.SessionUpdate) error {
+		for range updates {
+		}
+		return nil
+	}
+	for _, run := range []struct {
+		args []string
+		kept bool
+	}{
+		{[]string{"list", "--offline", "--agent", "codex"}, true},
+		{[]string{"--offline", "--no-watch", "--agent", "codex"}, true},
+		{[]string{"list", "--offline"}, false},
+	} {
+		if err := executeApplication(t.Context(), run.args, strings.NewReader(""), io.Discard, io.Discard, defaultRegistry, tui); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(unused); (err == nil) != run.kept {
+			t.Fatalf("after agtlog %v, the unused entry is kept = %t, want %t", run.args, err == nil, run.kept)
+		}
+	}
+}
+
 func TestParseOptionsReadsOfflineRefreshWatchAndAgentSelection(t *testing.T) {
 	tests := []struct {
 		name string

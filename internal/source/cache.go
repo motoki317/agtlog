@@ -12,7 +12,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	jsoniter "github.com/json-iterator/go"
@@ -53,11 +52,8 @@ const cacheVersion = 4
 const maxSummaryCacheBytes = 64 << 20
 
 const (
-	cacheNamespaceBytes       = 16
-	cacheTempDirName          = ".tmp"
-	maxCacheTempSweepEntries  = 4096
-	maxCacheTempSweepRemovals = 128
-	staleCacheTempAge         = 24 * time.Hour
+	cacheNamespaceBytes = 16
+	cacheTempDirName    = ".tmp"
 )
 
 type contextFingerprinter interface {
@@ -156,6 +152,9 @@ func readRootFileContext(ctx context.Context, root *os.Root, path string) ([]byt
 	defer func() { _ = file.Close() }()
 	if info.Mode().Perm()&0o022 != 0 || info.Size() > maxSummaryCacheBytes {
 		return nil, errors.New("invalid cache entry permissions or size")
+	}
+	if now := time.Now(); now.Sub(info.ModTime()) > cacheTouchAfter {
+		_ = root.Chtimes(path, now, now) // TrimCache reads it as the last use.
 	}
 	data := make([]byte, 0, info.Size())
 	buffer := make([]byte, 128<<10)
@@ -333,124 +332,6 @@ func (r *Registry) openOrCreateCacheRoot() (*os.Root, bool) {
 	}
 	root, err := cachedir.OpenOrCreate(r.options.CacheDir, r.cacheRoots())
 	return root, err == nil
-}
-
-func (r *Registry) sweepStaleCacheTemps(now time.Time) {
-	root, ok := r.openCacheRoot()
-	if !ok {
-		return
-	}
-	defer func() { _ = root.Close() }()
-	remainingEntries := maxCacheTempSweepEntries
-	remainingRemovals := maxCacheTempSweepRemovals
-	seenNamespaces := make(map[string]bool)
-	for _, adapter := range r.sources {
-		namespace, namespaceOK := cacheNamespace(adapter)
-		if !namespaceOK || seenNamespaces[namespace] {
-			continue
-		}
-		seenNamespaces[namespace] = true
-		info, err := root.Lstat(namespace)
-		if err != nil {
-			continue
-		}
-		namespaceRoot, opened := openCacheDirectory(root, namespace, info)
-		if !opened {
-			continue
-		}
-		sweepCacheTempDirectory(namespaceRoot, cacheTempDirName, now, &remainingEntries, &remainingRemovals)
-		_ = namespaceRoot.Close()
-	}
-	for _, namespace := range sweepCacheRoot(root, now, &remainingEntries, &remainingRemovals) {
-		if seenNamespaces[namespace] {
-			continue
-		}
-		info, err := root.Lstat(namespace)
-		if err != nil {
-			continue
-		}
-		namespaceRoot, opened := openCacheDirectory(root, namespace, info)
-		if !opened {
-			continue
-		}
-		sweepCacheTempDirectory(namespaceRoot, cacheTempDirName, now, &remainingEntries, &remainingRemovals)
-		_ = namespaceRoot.Close()
-	}
-}
-
-func sweepCacheRoot(root *os.Root, now time.Time, remainingEntries, remainingRemovals *int) []string {
-	if *remainingEntries == 0 || *remainingRemovals == 0 {
-		return nil
-	}
-	directory, err := root.Open(".")
-	if err != nil {
-		return nil
-	}
-	defer func() { _ = directory.Close() }()
-	names, err := directory.Readdirnames(*remainingEntries)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil
-	}
-	*remainingEntries -= len(names)
-	var namespaces []string
-	for _, name := range names {
-		if isCacheNamespaceName(name) {
-			namespaces = append(namespaces, name)
-			continue
-		}
-		if *remainingRemovals == 0 || !strings.HasPrefix(name, "summary-") || !strings.HasSuffix(name, ".tmp") {
-			continue
-		}
-		info, statErr := root.Lstat(name)
-		if statErr != nil || !info.Mode().IsRegular() || now.Sub(info.ModTime()) < staleCacheTempAge {
-			continue
-		}
-		if root.Remove(name) == nil {
-			*remainingRemovals--
-		}
-	}
-	return namespaces
-}
-
-func sweepCacheTempDirectory(root *os.Root, directoryPath string, now time.Time, remainingEntries, remainingRemovals *int) {
-	if *remainingEntries == 0 || *remainingRemovals == 0 {
-		return
-	}
-	if directoryPath != "." {
-		info, err := root.Lstat(directoryPath)
-		if err != nil || !cachedir.PrivateDirectory(info) {
-			return
-		}
-	}
-	directory, err := root.Open(directoryPath)
-	if err != nil {
-		return
-	}
-	defer func() { _ = directory.Close() }()
-	names, err := directory.Readdirnames(*remainingEntries)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return
-	}
-	*remainingEntries -= len(names)
-	for _, name := range names {
-		if *remainingRemovals == 0 {
-			return
-		}
-		if !strings.HasPrefix(name, "summary-") || !strings.HasSuffix(name, ".tmp") {
-			continue
-		}
-		path := name
-		if directoryPath != "." {
-			path = filepath.Join(directoryPath, name)
-		}
-		info, statErr := root.Lstat(path)
-		if statErr != nil || !info.Mode().IsRegular() || now.Sub(info.ModTime()) < staleCacheTempAge {
-			continue
-		}
-		if root.Remove(path) == nil {
-			*remainingRemovals--
-		}
-	}
 }
 
 func (r *Registry) removeCached(adapter Source, path string) {
