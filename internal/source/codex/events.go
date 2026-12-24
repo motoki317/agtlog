@@ -514,17 +514,20 @@ func appendCodexSubagentEvent(root *model.Session, agentPath, agentID, activity 
 	}
 	parent := root
 	for index, name := range parts {
-		var child *model.Session
-		for _, candidate := range parent.Subagents {
-			if candidate.Title == name || candidate.ID == name || (index == len(parts)-1 && candidate.ID == agentID) {
-				child = candidate
-				break
-			}
+		last := index == len(parts)-1
+		at := -1
+		// A parent can give one path to several subagents, so the ID comes first.
+		if last {
+			at = slices.IndexFunc(parent.Subagents, func(s *model.Session) bool { return s.ID == agentID })
 		}
-		if child == nil {
+		if at < 0 {
+			at = slices.IndexFunc(parent.Subagents, func(s *model.Session) bool { return s.Title == name || s.ID == name })
+		}
+		if at < 0 {
 			return
 		}
-		if index == len(parts)-1 {
+		child := parent.Subagents[at]
+		if last {
 			if activity == "started" {
 				parent.Events = append(parent.Events, model.Event{Timestamp: timestamp, Kind: model.EventSubagent, RecordRef: recordRef, AgentID: agentID, Subagent: child})
 			} else {

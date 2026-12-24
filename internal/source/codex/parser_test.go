@@ -2648,6 +2648,26 @@ func TestLoadEventsPopulatesCodexSubagentFromItsRollout(t *testing.T) {
 	}
 }
 
+func TestLoadEventsLinksEachSpawnOfOneAgentPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout-root.jsonl")
+	var lines []string
+	for _, id := range []string{"scout-a", "scout-b"} {
+		lines = append(lines, `{"timestamp":"2026-01-02T03:00:01Z","type":"event_msg","payload":{"type":"sub_agent_activity","agent_thread_id":"`+id+`","agent_path":"/root/scout","kind":"started"}}`)
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	session := &model.Session{Path: path, Agent: model.AgentCodex, Subagents: []*model.Session{
+		{ID: "scout-b", Title: "scout", Path: path}, {ID: "scout-a", Title: "scout", Path: path},
+	}}
+	if err := testParser().loadEvents(t.Context(), session, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(session.Events) != 2 || session.Events[0].Subagent.ID != "scout-a" || session.Events[1].Subagent.ID != "scout-b" {
+		t.Fatalf("spawn events = %#v, want scout-a, then scout-b", session.Events)
+	}
+}
+
 func TestCodexToolInputSummarizesPatchDiff(t *testing.T) {
 	patch := "*** Begin Patch\n-old route\n+new route\n+extra beacon\n*** End Patch"
 	if got := codexToolInput("apply_patch", patch); got != "+2 −1" {
