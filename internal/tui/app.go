@@ -56,6 +56,7 @@ type Model struct {
 	// Generation counters tag async commands. A result applies only where its
 	// generation still matches, so a superseded command cannot apply stale data.
 	refreshGeneration   uint64
+	ownershipGeneration uint64
 	detailGeneration    uint64
 	childGeneration     uint64
 	itemGeneration      uint64
@@ -173,6 +174,8 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		cmd = m.applyChildDetailLoaded(msg)
 	case source.SessionUpdate:
 		cmd = m.handleSessionUpdate(msg)
+	case ownershipMsg:
+		m.applyOwnership(msg)
 	case tea.WindowSizeMsg:
 		cmd = m.resize(msg)
 	case tea.ColorProfileMsg:
@@ -293,6 +296,7 @@ func (m *Model) applyDetailLoaded(loaded detailLoadedMsg) tea.Cmd {
 func (m *Model) handleSessionUpdate(update source.SessionUpdate) tea.Cmd {
 	open, isOpen := m.snapshotOpenDetail()
 	changed := false
+	var attribute tea.Cmd
 	if update.DiscoveryPartial || update.DiscoveryComplete {
 		changed = m.applyDiscovery(update, open.path)
 	} else {
@@ -305,11 +309,12 @@ func (m *Model) handleSessionUpdate(update source.SessionUpdate) tea.Cmd {
 		changed = slices.Contains(update.RemovedPaths, open.path) ||
 			slices.ContainsFunc(update.Sessions, func(s *model.Session) bool { return s.Path == open.path })
 		m.applySessionUpdate(update)
+		attribute = m.attributeOwnership()
 	}
 	if isOpen {
-		return m.reconcileOpenDetail(open, changed)
+		return tea.Batch(attribute, m.reconcileOpenDetail(open, changed))
 	}
-	return nil
+	return attribute
 }
 
 // applyDiscovery replaces the list, because each snapshot of a discovery holds
@@ -726,14 +731,56 @@ func (m *Model) applySessionUpdate(update source.SessionUpdate) {
 	}
 	for _, session := range update.Sessions {
 		if index, exists := indices[session.Path]; exists {
+			// Nearly always still right. Without it, totals jump until the new one arrives.
+			copyOwnershipAttribution(session, m.sessions[index])
 			m.sessions[index] = session
 		} else {
 			indices[session.Path] = len(m.sessions)
 			m.sessions = append(m.sessions, session)
 		}
 	}
-	source.AttributeOwnership(m.sessions)
 	m.rebuildList()
+}
+
+type ownershipMsg struct {
+	generation           uint64
+	sessions, attributed []*model.Session
+}
+
+// attributeOwnership works on copies off the update goroutine, because it reads
+// every request of every session.
+func (m *Model) attributeOwnership() tea.Cmd {
+	m.ownershipGeneration++
+	result := ownershipMsg{generation: m.ownershipGeneration, sessions: slices.Clone(m.sessions)}
+	for _, session := range m.sessions {
+		copy := *session
+		result.attributed = append(result.attributed, &copy)
+	}
+	return func() tea.Msg {
+		source.AttributeOwnership(result.attributed)
+		return result
+	}
+}
+
+func (m *Model) applyOwnership(result ownershipMsg) {
+	if result.generation != m.ownershipGeneration {
+		return
+	}
+	open, isOpen := m.snapshotOpenDetail()
+	changed := false
+	for index, session := range result.sessions {
+		if attributed := result.attributed[index]; !snapshotOwnershipAttribution(session).equalSession(attributed) {
+			copyOwnershipAttribution(session, attributed)
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	m.rebuildList()
+	if isOpen {
+		m.refreshOpenOwnership(open.path, open.ownership)
+	}
 }
 
 type ownershipAttribution struct {

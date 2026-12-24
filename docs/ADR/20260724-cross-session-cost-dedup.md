@@ -42,7 +42,8 @@ cache. `AttributeOwnership` in `internal/source` selects owners in two passes ov
 recomputes each session's replayed cost, usage, and request count. For each session, it also records
 the origin sessions of its replayed requests, with the cost and request count per origin, and it
 marks each replayed request for the [Cost outline](./20261223-cost-outline.md). Discovery and every
-live session update run it again.
+live session update run it again. The TUI runs it on copies in the background, because it reads
+every request. Until the newest result arrives, a changed session keeps its previous attribution.
 
 Every top-level session total that agtlog shows or reports is owned. In the TUI, these are list
 rows, the list grand total, the detail headline, and the Cost tables. In the CLI, they are the

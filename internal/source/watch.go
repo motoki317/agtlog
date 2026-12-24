@@ -352,7 +352,7 @@ func indexFollowSessions(sessions []*model.Session) followSessionIndex {
 
 // apply stores copies because a change that builds no snapshot from the index
 // delivers the refreshed sessions themselves. The consumer writes to delivered
-// sessions, for example through AttributeOwnership.
+// sessions, for example their ownership.
 func (index followSessionIndex) apply(ctx context.Context, refreshed []*model.Session, removedPaths []string) error {
 	for _, path := range removedPaths {
 		delete(index, path)

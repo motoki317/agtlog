@@ -781,7 +781,7 @@ func TestSessionUpdateReattributesOwnershipAcrossFullSet(t *testing.T) {
 		ID: "session-earlier", Agent: model.AgentClaude, Path: "/workspace/earlier.jsonl",
 		StartedAt: started, Requests: []model.RequestUsage{request},
 	}
-	_, _ = m.Update(source.SessionUpdate{Sessions: []*model.Session{earlier}})
+	send(m, source.SessionUpdate{Sessions: []*model.Session{earlier}})
 
 	if earlier.DuplicatedCount != 0 || currentOwner.DuplicatedCount != 1 || replay.DuplicatedCount != 1 ||
 		len(currentOwner.DuplicatedOwners) != 1 || len(replay.DuplicatedOwners) != 1 ||
@@ -829,12 +829,33 @@ func TestSessionUpdateReattributesOwnershipAfterOriginMutation(t *testing.T) {
 	replacement := cloneSession(origin)
 	replacement.StartedAt = started.Add(2 * time.Minute)
 
-	_, _ = m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
+	send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 
 	if replay.DuplicatedCount != 0 || replacement.DuplicatedCount != 1 ||
 		len(replacement.DuplicatedOwners) != 1 ||
 		replacement.DuplicatedOwners[0].SessionID != replay.ID {
 		t.Fatalf("mutated-origin attribution = replacement %#v, replay %#v; want replay to become owner", replacement, replay)
+	}
+}
+
+func TestLiveUpdateKeepsTheNewestAttribution(t *testing.T) {
+	request := model.RequestUsage{MessageID: "message-shared", RequestID: "request-shared", USD: 0.25}
+	origin := &model.Session{ID: "origin", Path: "/workspace/origin.jsonl", StartedAt: goldenNow, Requests: []model.RequestUsage{request}}
+	replay := &model.Session{ID: "replay", Path: "/workspace/replay.jsonl", StartedAt: goldenNow.Add(time.Minute), Requests: []model.RequestUsage{request}}
+	source.AttributeOwnership([]*model.Session{origin, replay})
+	m := NewModel([]*model.Session{origin, replay}, nil)
+
+	grown := cloneSession(replay)
+	grown.Requests, grown.DuplicatedCount = []model.RequestUsage{request, model.RequestUsage{MessageID: "message-own"}}, 0
+	m, older := m.update(source.SessionUpdate{RemovedPaths: []string{origin.Path}})
+	m, newer := m.update(source.SessionUpdate{Sessions: []*model.Session{origin, grown}})
+	if grown.DuplicatedCount != 1 {
+		t.Fatal("a changed session shows its gross cost until the attribution arrives")
+	}
+	for _, result := range []tea.Msg{newer(), older()} {
+		if m = send(m, result); grown.DuplicatedCount != 1 || replay.DuplicatedCount != 1 || len(grown.DuplicatedRequests) != 2 {
+			t.Fatalf("a stale attribution replaces a newer one: %+v", grown)
+		}
 	}
 }
 
