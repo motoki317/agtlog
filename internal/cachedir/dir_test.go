@@ -98,6 +98,13 @@ func TestCaseInsensitiveOverlap(t *testing.T) {
 	}
 }
 
+func TestResolveRejectsAncestorOfRoot(t *testing.T) {
+	dir := t.TempDir()
+	if _, ok := Resolve(dir, []string{filepath.Join(dir, "projects")}); ok {
+		t.Fatal("accepted a directory that contains a protected root")
+	}
+}
+
 func TestMissingSuffixOverlap(t *testing.T) {
 	base := t.TempDir()
 	parent := filepath.Join(base, "Café")

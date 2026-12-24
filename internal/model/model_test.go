@@ -399,6 +399,33 @@ func TestCachedJSONFieldsRoundTrip(t *testing.T) {
 	t.Run("session source size", func(t *testing.T) { check(t, `{"SourceSize":8192}`, &Session{}, "SourceSize", 8192) })
 }
 
+func TestElideEncryptedReplacesOnlyWholeTokens(t *testing.T) {
+	token64 := "gAAAA" + strings.Repeat("a", 59)
+	for _, test := range []struct{ name, input, want string }{
+		{"plain text", "ordinary lunar telemetry", "ordinary lunar telemetry"},
+		{"short token", "gAAAAshort", "gAAAAshort"},
+		{"one below the minimum length", token64[:63], token64[:63]},
+		{"token", token64, "<encrypted 64 chars>"},
+		{
+			"token within JSON",
+			`{"target":"/root/x","message":"gAAAA` + strings.Repeat("Ab9_-", 12) + `==","plain":"visible"}`,
+			`{"target":"/root/x","message":"<encrypted 67 chars>","plain":"visible"}`,
+		},
+		{
+			"several tokens",
+			"gAAAAshort " + token64 + " between gAAAA" + strings.Repeat("C7_-", 15) + "= done",
+			"gAAAAshort <encrypted 64 chars> between <encrypted 66 chars> done",
+		},
+		{"prefix within a word", "prefix" + token64, "prefix" + token64},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := ElideEncrypted(test.input); got != test.want {
+				t.Fatalf("ElideEncrypted(%q) = %q, want %q", test.input, got, test.want)
+			}
+		})
+	}
+}
+
 func TestCleanTitleRemovesClosingXMLTag(t *testing.T) {
 	if got := CleanTitle("<command-name>/goal</command-name>"); got != "/goal" {
 		t.Fatalf("CleanTitle() = %q, want command title without XML", got)

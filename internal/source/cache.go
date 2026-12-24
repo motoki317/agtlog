@@ -318,7 +318,7 @@ func (r *Registry) openCacheRoot() (*os.Root, bool) {
 	if err != nil {
 		return nil, false
 	}
-	if !CacheDirOutsideRoots(r.options.CacheDir, r.cacheRoots()) {
+	if _, ok := cachedir.Resolve(r.options.CacheDir, r.cacheRoots()); !ok {
 		_ = root.Close()
 		return nil, false
 	}
@@ -370,19 +370,6 @@ func (r *Registry) cacheRoots() []string {
 		roots = append(roots, adapter.Roots()...)
 	}
 	return roots
-}
-
-func CacheDirOutsideRoots(cacheDir string, roots []string) bool {
-	_, ok := ResolveCacheDir(cacheDir, roots)
-	return ok
-}
-
-// ResolveCacheDir resolves symlinks in cacheDir, and a missing tail resolves
-// through its deepest existing ancestor. It reports false if cacheDir or a root
-// fails to resolve, or if the cache directory contains or falls inside a root.
-// See docs/ADR/20260823-extra-agent-home-directories.md.
-func ResolveCacheDir(cacheDir string, roots []string) (string, bool) {
-	return cachedir.Resolve(cacheDir, roots)
 }
 
 func (r *Registry) discoverSessionWithCacheContext(ctx context.Context, root *os.Root, adapter Source, path string) (*model.Session, []DiscoveryDiagnostic, error) {

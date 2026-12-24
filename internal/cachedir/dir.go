@@ -17,6 +17,10 @@ type resolvedPath struct {
 	ancestors    []os.FileInfo // deepest existing component first
 }
 
+// Resolve resolves symlinks in cacheDir, and a missing tail resolves
+// through its deepest existing ancestor. It reports false if cacheDir or a root
+// fails to resolve, or if the cache directory contains or falls inside a root.
+// See docs/ADR/20260823-extra-agent-home-directories.md.
 func Resolve(cacheDir string, roots []string) (string, bool) {
 	cache, err := separate(cacheDir, roots)
 	return cache.path, err == nil

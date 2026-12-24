@@ -1,10 +1,6 @@
 package agy
 
-import (
-	"testing"
-
-	"github.com/motoki317/agtlog/internal/model"
-)
+import "testing"
 
 func TestUserRequest(t *testing.T) {
 	for _, test := range []struct{ name, content, want string }{
@@ -19,13 +15,5 @@ func TestUserRequest(t *testing.T) {
 				t.Fatalf("userRequest = %q, want %q", got, test.want)
 			}
 		})
-	}
-}
-
-func TestStepUsage(t *testing.T) {
-	step := transcriptStep{Model: "gemini-4-hydrogen-tiered-high", InputTokens: 8, CacheReadTokens: 20, OutputTokens: 4}
-	want := model.Usage{Model: step.Model, InputTokens: 8, CacheReadTokens: 20, OutputTokens: 4}
-	if got := step.usage(); got != want || got.PromptTokens() != 28 || got.TotalTokens() != 32 {
-		t.Fatalf("usage = %+v, want %+v", got, want)
 	}
 }

@@ -129,7 +129,7 @@ func goldenRegistry() *source.Registry {
 	corpus := filepath.Join("testdata", "corpus")
 	return source.NewRegistry([]source.Source{
 		claude.NewSource(claude.NewParser(calculator), []string{filepath.Join(corpus, "claude")}),
-		codex.NewSource(codex.NewParser(calculator, "gpt-5.6"), []string{filepath.Join(corpus, "codex")}),
+		codex.NewSource(calculator, "gpt-5.6", []string{filepath.Join(corpus, "codex")}),
 		agy.NewSource(calculator, []string{filepath.Join(corpus, "agy", "brain")}),
 		freehand.NewSource(calculator, []string{filepath.Join(corpus, "freehand", "sessions")}),
 	}, source.Options{Workers: 1})

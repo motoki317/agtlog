@@ -18,6 +18,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/motoki317/agtlog/internal/agents"
+	"github.com/motoki317/agtlog/internal/cachedir"
 	machinecli "github.com/motoki317/agtlog/internal/cli"
 	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/model"
@@ -87,7 +88,7 @@ func defaultRegistry(ctx context.Context, options cliOptions) (*source.Registry,
 			cacheRoots = append(cacheRoots, root, filepath.Dir(root))
 		}
 	}
-	if resolved, ok := source.ResolveCacheDir(cacheDir, cacheRoots); ok {
+	if resolved, ok := cachedir.Resolve(cacheDir, cacheRoots); ok {
 		cacheDir = resolved
 	} else {
 		if options.refreshPrices {

@@ -44,21 +44,12 @@ func NewCalculator(table Table) Calculator {
 type requestPricer func(usage model.Usage, tiered bool) (model.Cost, model.CostBreakdown, bool)
 
 func (c Calculator) ApplySession(session *model.Session) {
-	applySession(session, func(usage model.Usage, tiered bool) (model.Cost, model.CostBreakdown, bool) {
-		calculated := c.calculate(usage, tiered)
-		if !c.HasPricing(usage) {
-			return calculated, model.CostBreakdown{}, false
-		}
-		return calculated, c.breakdown(usage, tiered), true
-	})
+	applySession(session, c.priceRequest)
 }
 
 func (c Calculator) ApplySessionCodex(session *model.Session, defaultModel string) {
-	resolve := func(name string) (string, bool, bool) {
-		return c.table.ResolveCodex(name, defaultModel)
-	}
 	applySession(session, func(usage model.Usage, tiered bool) (model.Cost, model.CostBreakdown, bool) {
-		return c.priceWithResolver(usage, tiered, true, resolve)
+		return c.priceCodexRequest(usage, defaultModel, tiered)
 	})
 }
 
@@ -68,22 +59,60 @@ func (c Calculator) ApplySessionAgy(session *model.Session) {
 	applySession(session, c.priceAgyRequest)
 }
 
+// PriceRequest reports whether the table has a rate. The breakdown ignores
+// CostUSD, so its rate-based total can differ from the cost.
+func (c Calculator) PriceRequest(usage model.Usage) (model.Cost, model.CostBreakdown, bool) {
+	return c.priceRequest(usage, true)
+}
+
+func (c Calculator) PriceCodexRequest(usage model.Usage, defaultModel string) (model.Cost, model.CostBreakdown, bool) {
+	return c.priceCodexRequest(usage, defaultModel, true)
+}
+
 func (c Calculator) PriceAgyRequest(usage model.Usage) (model.Cost, model.CostBreakdown, bool) {
 	return c.priceAgyRequest(usage, true)
 }
 
-func (c Calculator) priceAgyRequest(usage model.Usage, tiered bool) (model.Cost, model.CostBreakdown, bool) {
-	return c.priceWithResolver(usage, tiered, false, c.table.ResolveAgy)
+func (c Calculator) priceRequest(usage model.Usage, tiered bool) (model.Cost, model.CostBreakdown, bool) {
+	var calculated model.Cost
+	var breakdown model.CostBreakdown
+	card, priced := c.card(usage, tiered)
+	if priced {
+		calculated.USD, breakdown = card.cost(usage), card.breakdown(usage)
+	} else {
+		calculated.MissingPricingModels = []string{usage.Model}
+	}
+	if usage.CostUSD != nil {
+		calculated = model.Cost{USD: *usage.CostUSD}
+	}
+	return calculated, breakdown, priced
 }
 
-func (c Calculator) priceWithResolver(usage model.Usage, tiered, estimateMissing bool, resolve func(string) (string, bool, bool)) (model.Cost, model.CostBreakdown, bool) {
-	pricingModel, exact, ok := resolve(usage.Model)
+func (c Calculator) priceCodexRequest(usage model.Usage, defaultModel string, tiered bool) (model.Cost, model.CostBreakdown, bool) {
+	pricingModel, exact, ok := c.table.ResolveCodex(usage.Model, defaultModel)
 	if !ok {
-		return model.Cost{Estimated: estimateMissing, MissingPricingModels: []string{usage.Model}}, model.CostBreakdown{}, false
+		return model.Cost{Estimated: true, MissingPricingModels: []string{usage.Model}}, model.CostBreakdown{}, false
 	}
-	calculated := c.calculateResolved(usage, pricingModel, exact, tiered)
+	return c.priceAs(pricingModel, exact, usage, tiered)
+}
+
+func (c Calculator) priceAgyRequest(usage model.Usage, tiered bool) (model.Cost, model.CostBreakdown, bool) {
+	pricingModel, exact, ok := c.table.ResolveAgy(usage.Model)
+	if !ok {
+		return model.Cost{MissingPricingModels: []string{usage.Model}}, model.CostBreakdown{}, false
+	}
+	return c.priceAs(pricingModel, exact, usage, tiered)
+}
+
+func (c Calculator) priceAs(pricingModel string, exact bool, usage model.Usage, tiered bool) (model.Cost, model.CostBreakdown, bool) {
+	loggedModel := usage.Model
 	usage.Model = pricingModel
-	return calculated, c.breakdown(usage, tiered), true
+	calculated, breakdown, priced := c.priceRequest(usage, tiered)
+	if !exact {
+		calculated.Estimated = true
+		calculated.EstimatedRates = []model.EstimatedRate{{Model: loggedModel, PricingModel: pricingModel}}
+	}
+	return calculated, breakdown, priced
 }
 
 func applySession(session *model.Session, price requestPricer) {
@@ -138,73 +167,6 @@ func applySession(session *model.Session, price requestPricer) {
 			}
 		}
 	}
-}
-
-func (c Calculator) CalculateCodex(usage model.Usage, defaultModel string) model.Cost {
-	pricingModel, exact, ok := c.table.ResolveCodex(usage.Model, defaultModel)
-	if !ok {
-		return model.Cost{Estimated: true, MissingPricingModels: []string{usage.Model}}
-	}
-	return c.calculateResolved(usage, pricingModel, exact, true)
-}
-
-func (c Calculator) calculateResolved(usage model.Usage, pricingModel string, exact, tiered bool) model.Cost {
-	mapped := usage
-	mapped.Model = pricingModel
-	calculated := c.calculate(mapped, tiered)
-	calculated.Estimated = !exact
-	if !exact {
-		calculated.EstimatedRates = []model.EstimatedRate{{Model: usage.Model, PricingModel: pricingModel}}
-	}
-	return calculated
-}
-
-func (c Calculator) BreakdownCodex(usage model.Usage, defaultModel string) model.CostBreakdown {
-	pricingModel, _, ok := c.table.ResolveCodex(usage.Model, defaultModel)
-	if !ok {
-		return model.CostBreakdown{}
-	}
-	mapped := usage
-	mapped.Model = pricingModel
-	return c.breakdown(mapped, true)
-}
-
-func (c Calculator) HasCodexPricing(usage model.Usage, defaultModel string) bool {
-	_, _, ok := c.table.ResolveCodex(usage.Model, defaultModel)
-	return ok
-}
-
-func (c Calculator) Calculate(usage model.Usage) model.Cost {
-	return c.calculate(usage, true)
-}
-
-func (c Calculator) calculate(usage model.Usage, tiered bool) model.Cost {
-	if usage.CostUSD != nil {
-		return model.Cost{USD: *usage.CostUSD}
-	}
-	card, ok := c.card(usage, tiered)
-	if !ok {
-		return model.Cost{MissingPricingModels: []string{usage.Model}}
-	}
-	return model.Cost{USD: card.cost(usage)}
-}
-
-// Breakdown ignores CostUSD, so its rate-based total can differ from Calculate.
-func (c Calculator) Breakdown(usage model.Usage) model.CostBreakdown {
-	return c.breakdown(usage, true)
-}
-
-func (c Calculator) breakdown(usage model.Usage, tiered bool) model.CostBreakdown {
-	card, ok := c.card(usage, tiered)
-	if !ok {
-		return model.CostBreakdown{}
-	}
-	return card.breakdown(usage)
-}
-
-func (c Calculator) HasPricing(usage model.Usage) bool {
-	_, ok := c.resolvePricing(usage)
-	return ok
 }
 
 func (c Calculator) resolvePricing(usage model.Usage) (Pricing, bool) {

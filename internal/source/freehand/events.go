@@ -73,8 +73,7 @@ func (s Source) LoadEvents(ctx context.Context, session *model.Session) error {
 			}
 			usage := rec.usage()
 			event.Model, event.Usage = usage.Model, &usage
-			event.Priced = s.calculator.HasPricing(usage)
-			event.Cost = s.calculator.Breakdown(usage)
+			_, event.Cost, event.Priced = s.calculator.PriceRequest(usage)
 		case "compaction":
 			event.Kind, event.CompactTrigger = model.EventCompact, "auto"
 			event.Text = rec.tokenChange()

@@ -53,7 +53,11 @@ type runtimePricingOptions struct {
 }
 
 func EmbeddedTable(userPricing Table) (Table, error) {
-	return pricingTable(embeddedPricing, userPricing)
+	table, err := decodePricingTable(embeddedPricing, decodeEmbeddedPricing)
+	if err != nil {
+		return nil, err
+	}
+	return addFallbackPricing(table, userPricing)
 }
 
 func ReadUserPricing(path string) (Table, error) {
@@ -78,10 +82,6 @@ type PricingCache struct {
 
 // RuntimeTable can start a background fetch that replaces the cache file after
 // RuntimeTable returns. The returned table does not change.
-func RuntimeTable(cacheDir string, offline bool, userPricing Table) (Table, error) {
-	return (PricingCache{Dir: cacheDir}).RuntimeTable(offline, userPricing)
-}
-
 func (cache PricingCache) RuntimeTable(offline bool, userPricing Table) (Table, error) {
 	client := &http.Client{Timeout: 5 * time.Second}
 	return runtimeTable(runtimePricingOptions{
@@ -93,10 +93,6 @@ func (cache PricingCache) RuntimeTable(offline bool, userPricing Table) (Table, 
 		fetch:          func(ctx context.Context) ([]byte, error) { return fetchPricing(ctx, client) },
 		start:          func(task func()) { go task() },
 	})
-}
-
-func RefreshTable(ctx context.Context, cacheDir string, userPricing Table) (Table, error) {
-	return (PricingCache{Dir: cacheDir}).RefreshTable(ctx, userPricing)
 }
 
 func (cache PricingCache) RefreshTable(ctx context.Context, userPricing Table) (Table, error) {
@@ -155,9 +151,6 @@ func runtimeTable(options runtimePricingOptions) (Table, error) {
 }
 
 func refreshTable(options runtimePricingOptions) (Table, error) {
-	if options.cacheDir == "" {
-		return nil, fmt.Errorf("pricing cache directory is empty")
-	}
 	table, err := decodePricingTable(embeddedPricing, decodeEmbeddedPricing)
 	if err != nil {
 		return nil, err
@@ -262,14 +255,6 @@ func storePricingCache(ctx context.Context, root *os.Root, data []byte) error {
 		return err
 	}
 	return root.Rename(temporaryPath, pricingCacheName)
-}
-
-func pricingTable(data []byte, userPricing Table) (Table, error) {
-	table, err := decodePricingTable(data, decodeEmbeddedPricing)
-	if err != nil {
-		return nil, err
-	}
-	return addFallbackPricing(table, userPricing)
 }
 
 func addFallbackPricing(liteLLM, userPricing Table) (Table, error) {

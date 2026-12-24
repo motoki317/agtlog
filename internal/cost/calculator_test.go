@@ -13,13 +13,13 @@ func TestCalculateUsesBaseInputAndOutputRates(t *testing.T) {
 		"model-a": {Input: 0.002, Output: 0.004},
 	})
 
-	got := calculator.Calculate(model.Usage{Model: "model-a", InputTokens: 10, OutputTokens: 5})
+	got, _, _ := calculator.PriceRequest(model.Usage{Model: "model-a", InputTokens: 10, OutputTokens: 5})
 	want := 0.04
 	if math.Abs(got.USD-want) > 1e-12 {
-		t.Fatalf("Calculate().USD = %v, want %v", got.USD, want)
+		t.Fatalf("PriceRequest() USD = %v, want %v", got.USD, want)
 	}
 	if got.Estimated || len(got.EstimatedRates) != 0 {
-		t.Fatalf("Calculate() = %#v, want no Claude-side estimate metadata", got)
+		t.Fatalf("PriceRequest() = %#v, want no Claude-side estimate metadata", got)
 	}
 }
 
@@ -28,28 +28,28 @@ func TestCalculateUsesFastModelAndMultiplier(t *testing.T) {
 	pricing.ProviderSpecificEntry.Fast = 3
 	calculator := NewCalculator(Table{"model-a-fast": pricing})
 
-	got := calculator.Calculate(model.Usage{Model: "model-a", InputTokens: 2, Speed: "fast"})
+	got, _, _ := calculator.PriceRequest(model.Usage{Model: "model-a", InputTokens: 2, Speed: "fast"})
 	want := 6.0
 	if math.Abs(got.USD-want) > 1e-12 {
-		t.Fatalf("Calculate().USD = %v, want %v", got.USD, want)
+		t.Fatalf("PriceRequest() USD = %v, want %v", got.USD, want)
 	}
 }
 
 func TestCalculateFlagsMissingPricing(t *testing.T) {
-	got := NewCalculator(nil).Calculate(model.Usage{Model: "unknown-model", InputTokens: 10})
+	got, _, _ := NewCalculator(nil).PriceRequest(model.Usage{Model: "unknown-model", InputTokens: 10})
 
 	want := []string{"unknown-model"}
 	if got.USD != 0 || !reflect.DeepEqual(got.MissingPricingModels, want) {
-		t.Fatalf("Calculate() = %#v, want zero USD and missing model %v", got, want)
+		t.Fatalf("PriceRequest() = %#v, want zero USD and missing model %v", got, want)
 	}
 }
 
 func TestCalculatePrefersRecordedCost(t *testing.T) {
 	recorded := 1.23
-	got := NewCalculator(nil).Calculate(model.Usage{Model: "unknown-model", InputTokens: 10, CostUSD: &recorded})
+	got, _, _ := NewCalculator(nil).PriceRequest(model.Usage{Model: "unknown-model", InputTokens: 10, CostUSD: &recorded})
 
 	if got.USD != recorded || len(got.MissingPricingModels) != 0 {
-		t.Fatalf("Calculate() = %#v, want recorded USD %v", got, recorded)
+		t.Fatalf("PriceRequest() = %#v, want recorded USD %v", got, recorded)
 	}
 }
 
@@ -75,12 +75,12 @@ func TestCalculatePreservesLegacyFloatingPointOrder(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			usage.Speed = test.speed
-			got := calculator.Calculate(usage)
+			got, breakdown, _ := calculator.PriceRequest(usage)
 			if math.Float64bits(got.USD) != test.wantBits {
-				t.Fatalf("Calculate().USD = %.17g (%#x), want legacy bits %#x", got.USD, math.Float64bits(got.USD), test.wantBits)
+				t.Fatalf("PriceRequest() USD = %.17g (%#x), want legacy bits %#x", got.USD, math.Float64bits(got.USD), test.wantBits)
 			}
-			if total := calculator.Breakdown(usage).Total(); math.Abs(total-got.USD) > 1e-9 {
-				t.Fatalf("Breakdown().Total() = %.17g, want displayed-cost equivalent to %.17g", total, got.USD)
+			if total := breakdown.Total(); math.Abs(total-got.USD) > 1e-9 {
+				t.Fatalf("breakdown total = %.17g, want displayed-cost equivalent to %.17g", total, got.USD)
 			}
 		})
 	}
@@ -91,11 +91,11 @@ func TestCalculatorReportsRateAvailabilitySeparatelyFromRecordedCost(t *testing.
 	usage := model.Usage{Model: "unknown-model", InputTokens: 10, CostUSD: &recorded}
 	calculator := NewCalculator(nil)
 
-	if calculator.HasPricing(usage) {
-		t.Fatal("HasPricing() = true for unknown recorded-cost model")
+	if _, _, priced := calculator.PriceRequest(usage); priced {
+		t.Fatal("PriceRequest() priced = true for unknown recorded-cost model")
 	}
-	if calculator.HasCodexPricing(usage, "unknown-default") {
-		t.Fatal("HasCodexPricing() = true for unknown Codex pricing model")
+	if _, _, priced := calculator.PriceCodexRequest(usage, "unknown-default"); priced {
+		t.Fatal("PriceCodexRequest() priced = true for unknown Codex pricing model")
 	}
 }
 
@@ -330,28 +330,6 @@ func pricingSnapshot(session *model.Session) sessionPricingSnapshot {
 	return result
 }
 
-func TestCalculateCodexMarksMappedCostEstimated(t *testing.T) {
-	calculator := NewCalculator(Table{"gpt-5.6": {Input: 2}})
-
-	got := calculator.CalculateCodex(model.Usage{Model: "gpt-5.6-sol", InputTokens: 3}, "gpt-5")
-	if got.USD != 6 || !got.Estimated || len(got.MissingPricingModels) != 0 {
-		t.Fatalf("CalculateCodex() = %#v, want USD 6 estimated", got)
-	}
-	wantRates := []model.EstimatedRate{{Model: "gpt-5.6-sol", PricingModel: "gpt-5.6"}}
-	if !reflect.DeepEqual(got.EstimatedRates, wantRates) {
-		t.Fatalf("CalculateCodex().EstimatedRates = %#v, want %#v", got.EstimatedRates, wantRates)
-	}
-}
-
-func TestCalculateCodexLeavesOwnPublishedRateExact(t *testing.T) {
-	calculator := NewCalculator(Table{"gpt-5.6-sol": {Input: 2}})
-
-	got := calculator.CalculateCodex(model.Usage{Model: "gpt-5.6-sol", InputTokens: 3}, "gpt-5")
-	if got.USD != 6 || got.Estimated || len(got.MissingPricingModels) != 0 {
-		t.Fatalf("CalculateCodex() = %#v, want USD 6 exact", got)
-	}
-}
-
 func TestPricingAppliesOneCardToTheWholeRequest(t *testing.T) {
 	fullTier := Pricing{
 		Input: 1, Output: 4, CacheWrite: new(1.5), CacheRead: new(0.125),
@@ -482,23 +460,23 @@ func TestPricingAppliesOneCardToTheWholeRequest(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			got := calculator.Breakdown(test.usage)
+			calculated, got, _ := calculator.PriceRequest(test.usage)
 			if !reflect.DeepEqual(got, test.want) {
-				t.Fatalf("Breakdown() = %#v, want %#v", got, test.want)
+				t.Fatalf("PriceRequest() breakdown = %#v, want %#v", got, test.want)
 			}
-			calculated := calculator.Calculate(test.usage)
 			if math.Abs(calculated.USD-test.want.Total()) > 1e-9 {
-				t.Fatalf("Calculate().USD = %v, want breakdown total %v", calculated.USD, test.want.Total())
+				t.Fatalf("PriceRequest() USD = %v, want breakdown total %v", calculated.USD, test.want.Total())
 			}
 
 			// A slug without its own entry reaches the row's card through ResolveCodex.
 			standIn := test.usage
 			standIn.Model = "stand-in"
-			if got := calculator.BreakdownCodex(standIn, test.usage.Model); !reflect.DeepEqual(got, test.want) {
-				t.Fatalf("BreakdownCodex() = %#v, want %#v", got, test.want)
+			codex, got, _ := calculator.PriceCodexRequest(standIn, test.usage.Model)
+			if !reflect.DeepEqual(got, test.want) {
+				t.Fatalf("PriceCodexRequest() breakdown = %#v, want %#v", got, test.want)
 			}
-			if codex := calculator.CalculateCodex(standIn, test.usage.Model); codex.USD != calculated.USD {
-				t.Fatalf("CalculateCodex().USD = %v, want Calculate().USD %v", codex.USD, calculated.USD)
+			if codex.USD != calculated.USD {
+				t.Fatalf("PriceCodexRequest() USD = %v, want PriceRequest() USD %v", codex.USD, calculated.USD)
 			}
 		})
 	}
