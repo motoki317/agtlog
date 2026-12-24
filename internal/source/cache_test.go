@@ -518,7 +518,10 @@ func TestRegistryRejectsCacheEntryTrailingJSON(t *testing.T) {
 	}
 	adapter := &countingSource{path: path}
 	registry := NewRegistry([]Source{adapter}, Options{Workers: 1, CacheDir: t.TempDir()})
-	registry.storeCached(adapter, path, "fingerprint", &model.Session{ID: "cached-session"}, nil)
+	registry.storeCached(adapter, path, "fingerprint", &model.Session{ID: "cached-session", Path: path}, nil)
+	if _, _, ok := registry.loadCached(adapter, path, "fingerprint"); !ok {
+		t.Fatal("loadCached() rejected the intact entry")
+	}
 
 	file, err := os.OpenFile(registry.cachePath(adapter, path), os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {

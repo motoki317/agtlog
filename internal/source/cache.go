@@ -1,7 +1,6 @@
 package source
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -94,8 +93,7 @@ func loadCachedFromRootContext(ctx context.Context, root *os.Root, adapter Sourc
 		return nil, nil, false
 	}
 	var entry cacheEntry
-	decoder := cacheJSON.NewDecoder(&contextReader{ctx: ctx, reader: bytes.NewReader(data)})
-	if decoder.Decode(&entry) != nil || decoder.Decode(&struct{}{}) != io.EOF || entry.Version != cacheVersion || entry.Agent != adapter.Agent() || entry.Fingerprint != fingerprint || entry.Session == nil || entry.Session.Path != path {
+	if cacheJSON.Unmarshal(data, &entry) != nil || entry.Version != cacheVersion || entry.Agent != adapter.Agent() || entry.Fingerprint != fingerprint || entry.Session == nil || entry.Session.Path != path {
 		return nil, nil, false
 	}
 	if !validCachedSessionTree(ctx, entry.Session) {
@@ -129,8 +127,7 @@ func loadPartFromRootContext(ctx context.Context, root *os.Root, adapter Source,
 		return nil, false
 	}
 	var entry partEntry
-	decoder := cacheJSON.NewDecoder(&contextReader{ctx: ctx, reader: bytes.NewReader(data)})
-	if decoder.Decode(&entry) != nil || decoder.Decode(&struct{}{}) != io.EOF || entry.Version != partCacheVersion || entry.Agent != adapter.Agent() || entry.Path != path || len(entry.Data) == 0 {
+	if cacheJSON.Unmarshal(data, &entry) != nil || entry.Version != partCacheVersion || entry.Agent != adapter.Agent() || entry.Path != path || len(entry.Data) == 0 {
 		return nil, false
 	}
 	return entry.Data, true
