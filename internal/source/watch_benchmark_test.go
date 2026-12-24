@@ -44,7 +44,7 @@ func BenchmarkFollowerNonMirroredClaude(b *testing.B) {
 	if _, err := registry.Discover(context.Background()); err != nil {
 		b.Fatal(err)
 	}
-	follower, err := registry.Follow(context.Background(), WatchOptions{Debounce: time.Hour, RescanInterval: time.Hour})
+	follower, err := registry.Follow(context.Background(), WatchOptions{Interval: time.Hour})
 	if err != nil {
 		b.Fatal(err)
 	}

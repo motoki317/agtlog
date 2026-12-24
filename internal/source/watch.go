@@ -3,7 +3,6 @@ package source
 import (
 	"context"
 	"errors"
-	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -14,18 +13,24 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fsnotify/fsnotify"
 	"github.com/motoki317/agtlog/internal/model"
+	sourceinternal "github.com/motoki317/agtlog/internal/source/internal"
 )
 
 type WatchOptions struct {
-	Debounce       time.Duration
-	RescanInterval time.Duration
+	// Interval is the rest between two looks at the logs. A look that takes long
+	// rests longer, so that following stays near two percent of one core.
+	Interval time.Duration
 	// A non-nil InitialDiscoveryDone holds the first Change until the channel
 	// closes, so that no update reaches the consumer before the concurrent
 	// startup Discover registers mirrored copies.
 	InitialDiscoveryDone <-chan struct{}
 }
+
+const (
+	defaultWatchInterval = time.Second
+	watchRestFactor      = 50
+)
 
 type Change struct {
 	Paths        []string
@@ -33,11 +38,14 @@ type Change struct {
 }
 
 type SessionUpdate struct {
-	Paths             []string
-	RemovedPaths      []string
-	Sessions          []*model.Session
+	Paths        []string
+	RemovedPaths []string
+	Sessions     []*model.Session
+	// DiscoveryPartial marks Sessions as all that discovery has read so far.
+	DiscoveryPartial  bool
 	DiscoveryComplete bool
 	DiscoveryErr      error
+	Unreadable        int // The logs that a complete discovery left out.
 }
 
 type followSessionIndex map[string]*model.Session
@@ -52,52 +60,42 @@ type Follower struct {
 	group   sync.WaitGroup
 }
 
+// Watcher polls. File notifications need a watch, and on macOS an open file, for
+// everything beside the logs. See docs/ADR/20261224-poll-the-logs.md.
 type Watcher struct {
-	watcher *fsnotify.Watcher
-	options WatchOptions
-	roots   []string
-	known   map[string]string
-	watched map[string]bool
-	events  chan Change
-	done    chan struct{}
-	ctx     context.Context
-	cancel  context.CancelFunc
-	once    sync.Once
-	group   sync.WaitGroup
+	interval time.Duration
+	scan     func(context.Context) (logVersions, error)
+	known    logVersions
+	events   chan Change
+	ctx      context.Context
+	cancel   context.CancelFunc
+	group    sync.WaitGroup
 }
 
-func newWatcher(ctx context.Context, roots []string, options WatchOptions) (*Watcher, error) {
-	if options.Debounce <= 0 {
-		options.Debounce = 300 * time.Millisecond
+type logVersion struct {
+	modified int64
+	size     int64
+}
+
+type logVersions map[string]logVersion
+
+func newWatcher(ctx context.Context, scan func(context.Context) (logVersions, error), interval time.Duration) (*Watcher, error) {
+	known, err := scan(ctx)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
-	if options.RescanInterval <= 0 {
-		options.RescanInterval = 2 * time.Second
-	}
-	native, err := fsnotify.NewWatcher()
-	if err != nil {
+	if known == nil {
 		return nil, err
+	}
+	if interval <= 0 {
+		interval = defaultWatchInterval
 	}
 	watchCtx, cancel := context.WithCancel(ctx)
 	watcher := &Watcher{
-		watcher: native,
-		options: options,
-		roots:   append([]string(nil), roots...),
-		known:   make(map[string]string),
-		watched: make(map[string]bool),
-		events:  make(chan Change, 16),
-		done:    make(chan struct{}),
-		ctx:     watchCtx,
-		cancel:  cancel,
+		interval: interval, scan: scan, known: known,
+		events: make(chan Change, 16), ctx: watchCtx, cancel: cancel,
 	}
-	known, err := watcher.scanFiles(true)
-	if err != nil {
-		cancel()
-		_ = native.Close()
-		return nil, err
-	}
-	watcher.known = known
-	watcher.group.Add(1)
-	go watcher.run()
+	watcher.group.Go(watcher.run)
 	return watcher, nil
 }
 
@@ -105,24 +103,14 @@ func (w *Watcher) Events() <-chan Change {
 	return w.events
 }
 
-// Close waits for run before it closes fsnotify. run then exits through w.done
-// or the context, so its close of w.events is ordered after the caller of
-// Close. fsnotify closes its own channels after a syscall wakeup, which gives
-// no such ordering. run also makes no fsnotify call while fsnotify closes.
-func (w *Watcher) Close() error {
-	var err error
-	w.once.Do(func() {
-		w.cancel()
-		close(w.done)
-		w.group.Wait()
-		err = w.watcher.Close()
-	})
-	return err
+func (w *Watcher) Close() {
+	w.cancel()
+	w.group.Wait()
 }
 
 func (r *Registry) Follow(ctx context.Context, options WatchOptions) (*Follower, error) {
 	followCtx, cancel := context.WithCancel(ctx)
-	watcher, err := newWatcher(followCtx, r.Roots(), options)
+	watcher, err := newWatcher(followCtx, r.scanLogs, options.Interval)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -214,7 +202,7 @@ func (r *Registry) Follow(ctx context.Context, options WatchOptions) (*Follower,
 				needsSnapshot := needsCodexSnapshot || needsMirrorSnapshot
 				initialized := false
 				if sessionIndex == nil && needsSnapshot {
-					allSessions, _, discoveryFailures, discoverErr := r.discoverSessionsWithDiagnostics(refreshCtx)
+					allSessions, _, discoveryFailures, discoverErr := r.discoverSessionsWithDiagnostics(refreshCtx, make(sourceDigests))
 					if discoverErr == nil {
 						sessionIndex = indexFollowSessions(allSessions)
 						retryPaths = pathSet(discoveryFailures)
@@ -501,14 +489,13 @@ func (f *Follower) Updates() <-chan SessionUpdate {
 }
 
 func (f *Follower) Close() error {
-	var err error
 	f.once.Do(func() {
 		f.cancel()
 		close(f.done)
-		err = f.watcher.Close()
+		f.watcher.Close()
 		f.group.Wait()
 	})
-	return err
+	return nil
 }
 
 type affectedPathContextMapper interface {
@@ -596,234 +583,84 @@ func insideAnyRoot(path string, roots []string) bool {
 	return false
 }
 
-func (w *Watcher) addTree(root string) error {
-	err := walkTreeContext(w.ctx, root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() && !w.watched[path] {
-			if err := w.watcher.Add(path); err != nil {
-				return err
-			}
-			w.watched[path] = true
-		}
-		return nil
-	})
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	return err
-}
-
 func (w *Watcher) run() {
-	defer w.group.Done()
 	defer close(w.events)
-	pending := make(map[string]bool)
-	var timer *time.Timer
-	var timerC <-chan time.Time
-	// Without a deadline, a file written more often than the debounce would
-	// never flush. The rescan already leaves a missed event unseen for up to
-	// RescanInterval, so a burst may delay a flush that long and no longer.
-	var deadline time.Time
-	rescan := time.NewTicker(w.options.RescanInterval)
-	defer rescan.Stop()
-	queue := func(path string) {
-		if filepath.Ext(path) != ".jsonl" {
-			return
-		}
-		if len(pending) == 0 {
-			deadline = time.Now().Add(w.options.RescanInterval)
-		}
-		_, statErr := os.Stat(path)
-		pending[path] = errors.Is(statErr, os.ErrNotExist)
-		wait := min(w.options.Debounce, time.Until(deadline))
-		if timer == nil {
-			timer = time.NewTimer(wait)
-		} else {
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
-			timer.Reset(wait)
-		}
-		if fingerprint, err := fileFingerprint(path); err == nil {
-			w.known[path] = fingerprint
-		} else {
-			delete(w.known, path)
-		}
-		timerC = timer.C
-	}
-	flush := func() {
-		var paths, removed []string
-		for path, isRemoved := range pending {
-			if isRemoved {
-				removed = append(removed, path)
-			} else {
-				paths = append(paths, path)
-			}
-			delete(pending, path)
-		}
-		sort.Strings(paths)
-		sort.Strings(removed)
-		if len(paths) > 0 || len(removed) > 0 {
-			select {
-			case w.events <- Change{Paths: paths, RemovedPaths: removed}:
-			case <-w.done:
-			}
-		}
-		timerC = nil
-	}
-
+	rest := w.interval
 	for {
 		select {
 		case <-w.ctx.Done():
-			if timer != nil {
-				timer.Stop()
-			}
 			return
-		case <-w.done:
-			if timer != nil {
-				timer.Stop()
-			}
-			return
-		case event, ok := <-w.watcher.Events:
-			if !ok {
-				return
-			}
-			if event.Has(fsnotify.Create) {
-				if info, err := os.Stat(event.Name); err == nil && info.IsDir() {
-					_ = w.addTree(event.Name)
-					continue
-				}
-			}
-			if event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename) {
-				w.forgetTree(event.Name)
-			}
-			if event.Has(fsnotify.Write) || event.Has(fsnotify.Create) || event.Has(fsnotify.Rename) || event.Has(fsnotify.Remove) {
-				queue(event.Name)
-			}
-		case _, ok := <-w.watcher.Errors:
-			if !ok {
-				return
-			}
-		case <-timerC:
-			flush()
-		case <-rescan.C:
-			current, err := w.scanFiles(true)
-			if err != nil {
-				return
-			}
-			for path, fingerprint := range current {
-				if w.known[path] != fingerprint {
-					queue(path)
-				}
-			}
-			for path := range w.known {
-				if _, exists := current[path]; !exists {
-					queue(path)
-				}
-			}
-			w.known = current
+		case <-time.After(rest):
 		}
-	}
-}
-
-func (w *Watcher) scanFiles(addWatches bool) (map[string]string, error) {
-	files := make(map[string]string)
-	for _, root := range w.roots {
-		err := walkTreeContext(w.ctx, root, func(path string, entry fs.DirEntry, err error) error {
-			if err != nil {
-				return nil
-			}
-			if entry.IsDir() {
-				if addWatches && !w.watched[path] {
-					if err := w.watcher.Add(path); err == nil {
-						w.watched[path] = true
-					}
-				}
-				return nil
-			}
-			if filepath.Ext(path) != ".jsonl" {
-				return nil
-			}
-			if fingerprint, err := fileFingerprint(path); err == nil {
-				files[path] = fingerprint
-			}
-			return nil
-		})
+		started := time.Now()
+		current, err := w.scan(w.ctx)
+		rest = max(w.interval, watchRestFactor*time.Since(started))
 		if err != nil {
-			return nil, err
-		}
-	}
-	return files, nil
-}
-
-const walkBatchEntries = 128
-
-// walkTreeContext checks for cancellation between batches of directory entries.
-// filepath.WalkDir reads a whole directory before its first visit, so it cannot
-// stop inside a large directory.
-func walkTreeContext(ctx context.Context, root string, visit fs.WalkDirFunc) error {
-	info, err := os.Lstat(root)
-	if err != nil {
-		return visit(root, nil, err)
-	}
-	return walkEntryContext(ctx, root, fs.FileInfoToDirEntry(info), visit)
-}
-
-func walkEntryContext(ctx context.Context, path string, entry fs.DirEntry, visit fs.WalkDirFunc) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := visit(path, entry, nil); err != nil {
-		if errors.Is(err, fs.SkipDir) && entry.IsDir() {
-			return nil
-		}
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if !entry.IsDir() {
-		return nil
-	}
-	directory, err := os.Open(path)
-	if err != nil {
-		return visit(path, entry, err)
-	}
-	defer func() { _ = directory.Close() }()
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		entries, readErr := directory.ReadDir(walkBatchEntries)
-		for _, child := range entries {
-			if err := walkEntryContext(ctx, filepath.Join(path, child.Name()), child, visit); err != nil {
-				if errors.Is(err, fs.SkipDir) {
+			// A log that this scan could not reach is not a removed log.
+			for path, version := range w.known {
+				if _, found := current[path]; found || current == nil {
 					continue
 				}
-				return err
+				if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+					current[path] = version
+				}
 			}
 		}
-		if errors.Is(readErr, io.EOF) {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			return nil
+		if current == nil {
+			continue
 		}
-		if readErr != nil {
-			return visit(path, entry, readErr)
+		change := w.known.changeTo(current)
+		w.known = current
+		if len(change.Paths) == 0 && len(change.RemovedPaths) == 0 {
+			continue
+		}
+		select {
+		case w.events <- change:
+		case <-w.ctx.Done():
+			return
 		}
 	}
 }
 
-func (w *Watcher) forgetTree(root string) {
-	for path := range w.watched {
-		relative, err := filepath.Rel(root, path)
-		if err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-			delete(w.watched, path)
+func (known logVersions) changeTo(current logVersions) Change {
+	var change Change
+	for path, version := range current {
+		if previous, found := known[path]; !found || previous != version {
+			change.Paths = append(change.Paths, path)
 		}
 	}
+	for path := range known {
+		if _, found := current[path]; !found {
+			change.RemovedPaths = append(change.RemovedPaths, path)
+		}
+	}
+	sort.Strings(change.Paths)
+	sort.Strings(change.RemovedPaths)
+	return change
+}
+
+type logVisitor interface {
+	VisitLogs(context.Context, func(path string, info fs.FileInfo)) error
+}
+
+// scanLogs returns no versions if the context ends.
+func (r *Registry) scanLogs(ctx context.Context) (logVersions, error) {
+	versions := make(logVersions)
+	visit := func(path string, info fs.FileInfo) {
+		versions[path] = logVersion{modified: info.ModTime().UnixNano(), size: info.Size()}
+	}
+	var failures []error
+	for _, adapter := range r.sources {
+		var err error
+		if visitor, ok := adapter.(logVisitor); ok {
+			err = visitor.VisitLogs(ctx, visit)
+		} else {
+			err = sourceinternal.WalkJSONL(ctx, adapter.Roots(), nil, visit)
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		failures = append(failures, err)
+	}
+	return versions, errors.Join(failures...)
 }

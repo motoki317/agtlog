@@ -248,7 +248,7 @@ func TestAgyTreeFollow(t *testing.T) {
 	registry := source.NewRegistry([]source.Source{adapter}, source.Options{CacheDir: t.TempDir()})
 	initial := make(chan struct{})
 	follower, err := registry.Follow(t.Context(), source.WatchOptions{
-		Debounce: 10 * time.Millisecond, RescanInterval: 20 * time.Millisecond, InitialDiscoveryDone: initial,
+		Interval: 10 * time.Millisecond, InitialDiscoveryDone: initial,
 	})
 	if err != nil {
 		t.Fatal(err)

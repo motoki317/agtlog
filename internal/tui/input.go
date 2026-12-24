@@ -131,9 +131,13 @@ func (m *Model) back() {
 	case m.helpOpen:
 		m.toggleHelp()
 	case last >= 0:
+		if child, ok := m.detail.(*detailState); ok && child.stopLoad != nil {
+			child.stopLoad()
+		}
 		m.detail = m.detailStack[last]
 		m.detailStack = m.detailStack[:last]
 	default:
+		m.leaveDetail()
 		m.detail = nil
 	}
 }

@@ -5,12 +5,20 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync/atomic"
 )
 
 const (
 	readerBufferBytes = 64 * 1024
 	MaxLineBytes      = 16 * 1024 * 1024
 )
+
+type progressKey struct{}
+
+// WithProgress makes the readers below this context add the bytes that they read.
+func WithProgress(ctx context.Context, read *atomic.Int64) context.Context {
+	return context.WithValue(ctx, progressKey{}, read)
+}
 
 // LineMetadata locates one physical line. Length excludes the line ending, and
 // NextOffset is the offset after the line ending. Terminated is false for a
@@ -48,12 +56,16 @@ func ForEachContextWithMetadata(ctx context.Context, reader io.Reader, visit fun
 	line := make([]byte, 0, readerBufferBytes)
 	tooLong := false
 	var offset, position int64
+	progress, _ := ctx.Value(progressKey{}).(*atomic.Int64)
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		fragment, err := buffered.ReadSlice('\n')
 		position += int64(len(fragment))
+		if progress != nil {
+			progress.Add(int64(len(fragment)))
+		}
 		if !tooLong {
 			if len(line)+len(fragment) <= MaxLineBytes {
 				line = append(line, fragment...)

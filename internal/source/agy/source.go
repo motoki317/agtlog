@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,7 +18,10 @@ import (
 
 const DefaultHome = ".gemini/antigravity-cli"
 
-var transcriptName = filepath.Join(".system_generated", "logs", "transcript_full.jsonl")
+var (
+	transcriptName      = filepath.Join(".system_generated", "logs", "transcript_full.jsonl")
+	shortTranscriptName = filepath.Join(".system_generated", "logs", "transcript.jsonl")
+)
 
 type Source struct {
 	calculator cost.Calculator
@@ -49,6 +53,13 @@ func Roots(home, _ string, extra []string) []string {
 func (s Source) Agent() model.AgentKind { return model.AgentAgy }
 
 func (s Source) Roots() []string { return slices.Clone(s.roots) }
+
+// VisitLogs goes straight to the transcripts, because a conversation has many
+// other files. The short transcript counts too, because the title and the
+// sidecars can change after the last write to the full one.
+func (s Source) VisitLogs(ctx context.Context, visit func(string, fs.FileInfo)) error {
+	return sourceinternal.VisitSessionLogs(ctx, []string{transcriptName, shortTranscriptName}, s.roots, visit)
+}
 
 func (s Source) CacheFingerprint() string { return "agy-5" }
 

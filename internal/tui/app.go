@@ -3,13 +3,18 @@ package tui
 import (
 	"cmp"
 	"context"
+	"fmt"
+	"os"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/motoki317/agtlog/internal/agents"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
+	"github.com/motoki317/agtlog/internal/source/jsonl"
 	"github.com/sahilm/fuzzy"
 )
 
@@ -48,15 +53,16 @@ type Model struct {
 	detailGeneration    uint64
 	childGeneration     uint64
 	itemGeneration      uint64
+	detailLoad          *detailLoad // Of the open session. Its context ends with the visit.
+	detailTicking       bool
 	discoveryLoading    bool
 	discoveryProgress   func() (completed, total int, known bool)
 	discoveryCompleted  int
 	discoveryTotal      int
 	discoveryTotalKnown bool
-	// discoveryTouched holds the paths that watcher updates changed during
-	// initial discovery. The follower parses changes only after discovery
-	// returns, so these updates are newer than the discovery result.
-	discoveryTouched map[string]bool
+	// The focus follows the newest session until the first input, because the
+	// newest log is often the longest to read.
+	discoveryFollows bool
 	discoveryErr     error
 }
 
@@ -88,12 +94,13 @@ func (m Model) WithWatchingRoots(count int) Model {
 }
 
 // WithDiscoveryProgress shows the loading state until a SessionUpdate with
-// DiscoveryComplete arrives. The update loop polls progress while discovery
-// runs on another goroutine, so progress must be safe for concurrent use.
+// DiscoveryComplete arrives. Updates with DiscoveryPartial fill the lists
+// before. The update loop polls progress while discovery runs on another
+// goroutine, so progress must be safe for concurrent use.
 func (m Model) WithDiscoveryProgress(progress func() (completed, total int, known bool)) Model {
 	m.discoveryLoading = true
 	m.discoveryProgress = progress
-	m.discoveryTouched = make(map[string]bool)
+	m.discoveryFollows = true
 	m.readDiscoveryProgress()
 	m.refilter()
 	return m
@@ -126,6 +133,15 @@ func (m *Model) readDiscoveryProgress() {
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.update(msg)
+	if detail, ok := next.detail.(*detailState); ok && !next.detailTicking && detail.loadStatus == detailStatusLoading {
+		next.detailTicking = true
+		return next, tea.Batch(cmd, nextDetailTick())
+	}
+	return next, cmd
+}
+
+func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 	if mouse, ok := msg.(tea.MouseMsg); ok && mouse.Action == tea.MouseActionMotion {
 		return m, nil
 	}
@@ -141,6 +157,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = m.ageTick()
 	case discoveryTickMsg:
 		cmd = m.discoveryTick()
+	case detailTickMsg:
+		m.detailTick()
 	case refreshedMsg:
 		cmd = m.applyRefresh(msg)
 	case detailLoadedMsg:
@@ -152,8 +170,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		cmd = m.resize(msg)
 	case tea.KeyMsg:
+		m.discoveryFollows = false
 		cmd = m.updateKey(msg)
 	case tea.MouseMsg:
+		m.discoveryFollows = false
 		cmd = m.updateMouse(msg)
 	default:
 		if item, ok := m.detail.(*itemView); ok {
@@ -225,7 +245,15 @@ func (m *Model) applyDetailLoaded(loaded detailLoadedMsg) tea.Cmd {
 	if loaded.generation != m.detailGeneration {
 		return nil
 	}
+	stale := m.detailLoad != nil && m.detailLoad.stale
+	if m.detailLoad != nil {
+		m.detailLoad = m.detailLoad.done()
+	}
 	if root := m.detailRoot(); root != nil && root.session.Path == loaded.session.Path {
+		current := sessionAt(m.sessions, loaded.session.Path)
+		if loaded.err != nil && stale && current != nil {
+			return m.startDetailLoad(current)
+		}
 		if loaded.err != nil {
 			root.markLoadFailed(loaded.err)
 			root.rebuild()
@@ -234,59 +262,80 @@ func (m *Model) applyDetailLoaded(loaded detailLoadedMsg) tea.Cmd {
 		}
 		// Live updates can reattribute ownership while the load runs, so
 		// the list's current attribution replaces the loaded copy's.
-		for _, current := range m.sessions {
-			if current.Path == loaded.session.Path {
-				copyOwnershipAttribution(loaded.session, current)
-				break
-			}
+		if current != nil {
+			copyOwnershipAttribution(loaded.session, current)
 		}
-		return m.replaceDetailTree(loaded.session, true)
+		var next tea.Cmd
+		if stale && current != nil {
+			// Before the subagents load, because they belong to the latest load.
+			next = m.startDetailLoad(current)
+		}
+		return tea.Batch(m.replaceDetailTree(loaded.session, true), next)
 	}
 	return nil
 }
 
 func (m *Model) handleSessionUpdate(update source.SessionUpdate) tea.Cmd {
-	if m.discoveryLoading && !update.DiscoveryComplete {
-		for _, path := range update.RemovedPaths {
-			m.discoveryTouched[path] = true
-		}
-		for _, session := range update.Sessions {
-			m.discoveryTouched[session.Path] = true
-		}
-	}
-	// The update can be newer than the snapshot that an in-flight manual
-	// refresh reads, so it supersedes that refresh.
-	m.refreshGeneration++
-	if m.status == refreshingStatus {
-		m.status = ""
-	}
 	open, isOpen := m.snapshotOpenDetail()
-	openChanged := false
-	if isOpen {
-		for _, path := range update.RemovedPaths {
-			openChanged = openChanged || path == open.path
+	changed := false
+	if update.DiscoveryPartial || update.DiscoveryComplete {
+		changed = m.applyDiscovery(update, open.path)
+	} else {
+		// The update can be newer than the snapshot that an in-flight manual
+		// refresh reads, so it supersedes that refresh.
+		m.refreshGeneration++
+		if m.status == refreshingStatus {
+			m.status = ""
 		}
-		for _, session := range update.Sessions {
-			openChanged = openChanged || session.Path == open.path
-		}
+		changed = slices.Contains(update.RemovedPaths, open.path) ||
+			slices.ContainsFunc(update.Sessions, func(s *model.Session) bool { return s.Path == open.path })
+		m.applySessionUpdate(update)
 	}
+	if isOpen {
+		return m.reconcileOpenDetail(open, changed)
+	}
+	return nil
+}
+
+// applyDiscovery replaces the list, because each snapshot of a discovery holds
+// all that it read. It reports whether the session at path changed.
+func (m *Model) applyDiscovery(update source.SessionUpdate, path string) (changed bool) {
+	m.readDiscoveryProgress() // With the rows, so that the count is never behind them.
 	if update.DiscoveryComplete {
-		m.discoveryLoading = false
-		m.discoveryProgress = nil
+		m.discoveryLoading, m.discoveryProgress = false, nil
 		m.discoveryErr = update.DiscoveryErr
 		if update.DiscoveryErr != nil {
 			// No watcher runs after initial discovery fails.
 			m.watchingRoots = 0
 		}
+		if update.Unreadable > 0 {
+			m.status = "skipped " + plural(update.Unreadable, "unreadable log")
+		}
 	}
-	m.applySessionUpdate(update)
-	if update.DiscoveryComplete {
-		m.discoveryTouched = nil
+	previous := sessionAt(m.sessions, path)
+	m.sessions = slices.Clone(update.Sessions)
+	m.rebuildList()
+	if m.discoveryFollows && !m.passive {
+		m.toStart()
 	}
-	if isOpen {
-		return m.reconcileOpenDetail(open, openChanged)
+	// A snapshot can hold another mirror of the open session. It never closes it.
+	current := sessionAt(m.sessions, path)
+	return previous != nil && current != nil && !sameTree(previous, current)
+}
+
+func sessionAt(sessions []*model.Session, path string) *model.Session {
+	for _, session := range sessions {
+		if session.Path == path {
+			return session
+		}
 	}
 	return nil
+}
+
+// sameTree compares what two snapshots of one discovery can differ in. Each log
+// is read once, so only the links between sessions change.
+func sameTree(a, b *model.Session) bool {
+	return a.Path == b.Path && a.ID == b.ID && slices.EqualFunc(a.Subagents, b.Subagents, sameTree)
 }
 
 func (m *Model) resize(size tea.WindowSizeMsg) tea.Cmd {
@@ -363,7 +412,16 @@ func (m *Model) startChildDetailLoad(detail, previous *detailState) tea.Cmd {
 		detail.markLoading(m.childGeneration, &pos, nil)
 		detail.rebuild()
 	}
-	return loadChildDetail(m.ctx, m.registry, detail.session, m.detailGeneration, detail.loadGeneration)
+	if previous.stopLoad != nil {
+		previous.stopLoad()
+	}
+	ctx := m.ctx
+	if m.detailLoad != nil {
+		ctx = m.detailLoad.ctx
+	}
+	ctx, detail.stopLoad = context.WithCancel(ctx)
+	detail.progress = &loadProgress{}
+	return loadChildDetail(ctx, detail.progress, m.registry, detail.session, m.detailGeneration, detail.loadGeneration)
 }
 
 func (m *Model) failLoadingChildDetails(err error) {
@@ -410,8 +468,9 @@ func (m *Model) openListSelection() tea.Cmd {
 	var cmd tea.Cmd
 	if m.registry != nil {
 		detail.markLoading(0, nil, nil)
-		m.detailGeneration++
-		cmd = loadDetail(m.ctx, m.registry, detail.session, m.detailGeneration)
+		m.leaveDetail()
+		cmd = m.startDetailLoad(detail.session)
+		detail.progress = m.detailLoad.progress
 	}
 	detail.resize(m.width, m.height)
 	m.detail = detail
@@ -543,6 +602,7 @@ func (m *Model) replaceDetailTree(root *model.Session, reloadChildren bool) tea.
 		replacements = append(replacements, replacement)
 	}
 	if len(replacements) == 0 {
+		m.leaveDetail()
 		m.detail, m.detailStack = nil, nil
 		return nil
 	}
@@ -632,13 +692,6 @@ func refreshSessions(ctx context.Context, registry *source.Registry, generation 
 }
 
 func (m *Model) applySessionUpdate(update source.SessionUpdate) {
-	// Without earlier watcher updates, the discovery result is the whole list,
-	// and discovery has already attributed ownership across it.
-	if update.DiscoveryComplete && len(m.discoveryTouched) == 0 && len(m.sessions) == 0 && len(update.RemovedPaths) == 0 {
-		m.sessions = append([]*model.Session(nil), update.Sessions...)
-		m.rebuildList()
-		return
-	}
 	removed := make(map[string]bool, len(update.RemovedPaths))
 	for _, path := range update.RemovedPaths {
 		removed[path] = true
@@ -657,9 +710,6 @@ func (m *Model) applySessionUpdate(update source.SessionUpdate) {
 		indices[session.Path] = index
 	}
 	for _, session := range update.Sessions {
-		if update.DiscoveryComplete && m.discoveryTouched[session.Path] {
-			continue
-		}
 		if index, exists := indices[session.Path]; exists {
 			m.sessions[index] = session
 		} else {
@@ -719,11 +769,16 @@ func (m *Model) reconcileOpenDetail(open openDetailSnapshot, changed bool) tea.C
 			continue
 		}
 		if m.registry != nil {
-			m.detailGeneration++
-			return loadDetail(m.ctx, m.registry, session, m.detailGeneration)
+			if m.detailLoad != nil && m.detailLoad.running {
+				// An active session can change faster than a long log loads.
+				m.detailLoad = m.detailLoad.outdated()
+				return nil
+			}
+			return m.startDetailLoad(session)
 		}
 		return m.replaceDetailTree(session, false)
 	}
+	m.leaveDetail()
 	m.detail, m.detailStack = nil, nil
 	return nil
 }
@@ -838,21 +893,66 @@ func (m *Model) applyChildDetailLoaded(loaded childDetailLoadedMsg) tea.Cmd {
 	return nil
 }
 
-// loadDetail loads into a copy because the command runs off the update
+// detailLoad is the visit to one session. Its context ends when the reader leaves
+// the session, which also ends the loads of its subagents.
+type detailLoad struct {
+	ctx      context.Context
+	leave    context.CancelFunc
+	progress *loadProgress
+	running  bool
+	stale    bool // The log changed after the running load started.
+}
+
+func (l detailLoad) done() *detailLoad {
+	l.running, l.stale = false, false
+	return &l
+}
+
+func (l detailLoad) outdated() *detailLoad {
+	l.stale = true
+	return &l
+}
+
+type loadProgress struct{ read, total atomic.Int64 }
+
+// percent is empty until the size of the log is known.
+func (p *loadProgress) percent() string {
+	if p == nil || p.total.Load() <= 0 {
+		return ""
+	}
+	return fmt.Sprintf(" %d%%", min(99, 100*p.read.Load()/p.total.Load()))
+}
+
+func (m *Model) leaveDetail() {
+	if m.detailLoad != nil {
+		m.detailLoad.leave()
+		m.detailLoad = nil
+	}
+}
+
+// startDetailLoad loads into a copy because the command runs off the update
 // goroutine while the list keeps reading the original.
-func loadDetail(ctx context.Context, registry *source.Registry, session *model.Session, generation uint64) tea.Cmd {
-	copy := cloneSession(session)
+func (m *Model) startDetailLoad(session *model.Session) tea.Cmd {
+	m.detailGeneration++
+	load := detailLoad{progress: &loadProgress{}, running: true}
+	if m.detailLoad != nil {
+		load.ctx, load.leave = m.detailLoad.ctx, m.detailLoad.leave
+	} else {
+		load.ctx, load.leave = context.WithCancel(m.ctx)
+	}
+	m.detailLoad = &load
+	generation, registry, copy := m.detailGeneration, m.registry, cloneSession(session)
 	return func() tea.Msg {
-		err := registry.LoadNodeDetail(ctx, copy)
+		err := loadNode(load.ctx, load.progress, registry, copy)
 		return detailLoadedMsg{generation: generation, session: copy, err: err}
 	}
 }
 
-func loadChildDetail(ctx context.Context, registry *source.Registry, session *model.Session, detailGeneration, loadGeneration uint64) tea.Cmd {
+func loadChildDetail(ctx context.Context, progress *loadProgress, registry *source.Registry, session *model.Session, detailGeneration, loadGeneration uint64) tea.Cmd {
 	identity := session.Identity()
 	copy := cloneSession(session)
 	return func() tea.Msg {
-		err := registry.LoadNodeDetail(ctx, copy)
+		err := loadNode(ctx, progress, registry, copy)
 		return childDetailLoadedMsg{
 			detailGeneration: detailGeneration,
 			loadGeneration:   loadGeneration,
@@ -860,6 +960,27 @@ func loadChildDetail(ctx context.Context, registry *source.Registry, session *mo
 			session:          copy,
 			err:              err,
 		}
+	}
+}
+
+func loadNode(ctx context.Context, progress *loadProgress, registry *source.Registry, session *model.Session) error {
+	if info, err := os.Stat(session.PhysicalPath()); err == nil {
+		progress.total.Store(info.Size())
+	}
+	return registry.LoadNodeDetail(jsonl.WithProgress(ctx, &progress.read), session)
+}
+
+type detailTickMsg struct{}
+
+func nextDetailTick() tea.Cmd {
+	return tea.Tick(100*time.Millisecond, func(time.Time) tea.Msg { return detailTickMsg{} })
+}
+
+// detailTick repaints the progress of a load. Update keeps the ticks going.
+func (m *Model) detailTick() {
+	m.detailTicking = false
+	if detail, ok := m.detail.(*detailState); ok && detail.loadStatus == detailStatusLoading && detail.previousTimeline == nil {
+		detail.rebuild()
 	}
 }
 
@@ -1016,6 +1137,10 @@ func (m *Model) updateCosts() {
 		m.costs = newCostTable(m.visible, m.by, m.groups)
 	default:
 		m.costs = costTable{}
+	}
+	if m.discoveryLoading && len(m.costs.rows) > 0 {
+		m.costs.rows[0].Label += partialSuffix
+		m.costs.label = max(m.costs.label, ansi.StringWidth(m.costs.rows[0].Label))
 	}
 }
 

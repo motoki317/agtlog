@@ -54,7 +54,7 @@ func TestEveryTabShowsDiscoveryProgressWhileLoading(t *testing.T) {
 	})
 	for _, tab := range []use{"Overview", "Sessions", "Cost"} {
 		shown := view(send(m, tab))
-		if !strings.Contains(shown, "Loading sessions… 7/12") || strings.Contains(shown, "No sessions") || strings.Contains(shown, "↻ refresh") {
+		if !strings.Contains(shown, "Loading sessions…") || !strings.Contains(shown, "loading 7/12 logs ███████░░░░░") || strings.Contains(shown, "No sessions") || strings.Contains(shown, "↻ refresh") {
 			t.Errorf("%s:\n%s", tab, shown)
 		}
 	}
@@ -68,7 +68,7 @@ func TestDiscoveryTickReadsLatestProgress(t *testing.T) {
 	completed = 9
 	m, cmd := step(m, discoveryTickMsg{})
 
-	if cmd == nil || !strings.Contains(ansi.Strip(m.View()), "Loading sessions… 9/12") {
+	if cmd == nil || !strings.Contains(ansi.Strip(m.View()), "loading 9/12 logs") {
 		t.Fatalf("discovery tick did not repaint latest progress:\n%s", ansi.Strip(m.View()))
 	}
 }
@@ -556,7 +556,7 @@ func TestListBackgroundRefreshKeepsScrollOffset(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			m, sessions := scrolledSurveyList(t)
 			if test.discovery {
-				m = m.WithDiscoveryProgress(func() (int, int, bool) { return 0, 0, false })
+				m = send(m.WithDiscoveryProgress(func() (int, int, bool) { return 0, 0, false }), "up", "down")
 			}
 			want := sessions[10].Identity()
 
@@ -607,68 +607,159 @@ func TestSessionUpdateUpsertsRowAndKeepsSelection(t *testing.T) {
 	}
 }
 
-func TestInitialDiscoveryDoesNotOverwriteEarlierWatcherUpdate(t *testing.T) {
-	progress := func() (int, int, bool) { return 1, 1, true }
-	m := NewModel(nil, nil).WithDiscoveryProgress(progress)
-	path := "/workspace/session.jsonl"
-	watcher := &model.Session{
-		ID: "session-a", Agent: model.AgentClaude, Path: path, Title: "Fresh watcher title",
-		UpdatedAt: time.Date(2026, time.August, 15, 10, 0, 1, 0, time.UTC),
-	}
-	m = send(m, source.SessionUpdate{Sessions: []*model.Session{watcher}})
-	stale := &model.Session{
-		ID: "session-a", Agent: model.AgentClaude, Path: path, Title: "Stale discovery title",
-		UpdatedAt: time.Date(2026, time.August, 15, 10, 0, 2, 0, time.UTC),
-	}
-	m = send(m, source.SessionUpdate{Sessions: []*model.Session{stale}, DiscoveryComplete: true})
+func loadingModel(sessions ...*model.Session) Model {
+	m := NewModel(nil, nil).WithDiscoveryProgress(func() (int, int, bool) { return 3, 12, true })
+	return send(m, tea.WindowSizeMsg{Width: 100, Height: 12}, source.SessionUpdate{Sessions: sessions, DiscoveryPartial: true})
+}
 
-	if m.DiscoveryInFlight() || len(m.sessions) != 1 || m.sessions[0] != watcher {
-		t.Fatalf("sessions after watcher then discovery = %#v", m.sessions)
+func startedAt(name string, age time.Duration) *model.Session {
+	return &model.Session{ID: name, Path: name, Title: name, Agent: model.AgentClaude, StartedAt: goldenNow.Add(-age), Cost: model.Cost{USD: 1}, Requests: []model.RequestUsage{{USD: 1}}}
+}
+
+func TestPartialTotalsNeverLookFinal(t *testing.T) {
+	newest, oldest := startedAt("newest", 0), startedAt("oldest", time.Hour)
+	m := loadingModel(newest)
+	for tab, want := range map[use]string{"Overview": "$1.00 so far", "Sessions": "loading 3/12 logs", "Cost": "total so far"} {
+		if shown := view(send(m, tab)); !strings.Contains(shown, want) || !strings.Contains(shown, "loading 3/12 logs") {
+			t.Errorf("%s misses %q:\n%s", tab, want, shown)
+		}
+	}
+	if shown := view(send(m, use(filterField), "zzz")); !strings.Contains(shown, "No sessions match yet.") {
+		t.Errorf("a filter without a match while loading:\n%s", shown)
+	}
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{oldest, newest}, DiscoveryComplete: true})
+	for tab, want := range map[use]string{"Overview": "$2.00", "Sessions": "oldest", "Cost": "total"} {
+		if shown := view(send(m, tab)); !strings.Contains(shown, want) || strings.Contains(shown, "so far") || strings.Contains(shown, "loading") {
+			t.Errorf("%s of a complete list:\n%s", tab, shown)
+		}
 	}
 }
 
-func TestInitialDiscoveryDoesNotDuplicateWatcherReplacementWithChangedIdentity(t *testing.T) {
-	m := NewModel(nil, nil).WithDiscoveryProgress(func() (int, int, bool) {
-		return 1, 1, true
-	})
-	path := "/workspace/replaced.jsonl"
-	replacement := &model.Session{ID: "new-id", Agent: model.AgentClaude, Path: path, Title: "Replacement"}
-	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
-	stale := &model.Session{ID: "old-id", Agent: model.AgentClaude, Path: path, Title: "Stale discovery"}
-	m = send(m, source.SessionUpdate{Sessions: []*model.Session{stale}, DiscoveryComplete: true})
+func TestPartialListKeepsTheFocusAfterTheFirstInput(t *testing.T) {
+	a, b, c, d := startedAt("a", 4*time.Hour), startedAt("b", 3*time.Hour), startedAt("c", 2*time.Hour), startedAt("d", time.Hour)
+	more := source.SessionUpdate{Sessions: []*model.Session{a, b, c, d}, DiscoveryPartial: true}
 
-	if len(m.sessions) != 1 || m.sessions[0] != replacement {
-		t.Fatalf("initial discovery duplicated replaced path: %#v", m.sessions)
+	if m := send(loadingModel(b, c), more); m.visible[m.cursor] != d {
+		t.Errorf("untouched focus is on %q, want the newest session", m.visible[m.cursor].Title)
+	}
+	moved := send(loadingModel(b, c), "up", more)
+	if moved.visible[moved.cursor] != b {
+		t.Errorf("moved focus is on %q, want the row that had it", moved.visible[moved.cursor].Title)
+	}
+	more.DiscoveryPartial, more.DiscoveryComplete = false, true
+	if m := send(moved, more); m.visible[m.cursor] != b {
+		t.Errorf("focus after the load is on %q, want the row that had it", m.visible[m.cursor].Title)
 	}
 }
 
-func TestInitialDiscoveryDoesNotRestoreEarlierWatcherRemoval(t *testing.T) {
-	m := NewModel(nil, nil).WithDiscoveryProgress(func() (int, int, bool) {
-		return 1, 1, true
-	})
-	path := "/workspace/removed.jsonl"
-	m = send(m, source.SessionUpdate{RemovedPaths: []string{path}})
-	removed := &model.Session{ID: "removed", Agent: model.AgentClaude, Path: path}
-	m = send(m, source.SessionUpdate{Sessions: []*model.Session{removed}, DiscoveryComplete: true})
+func TestPartialListReloadsTheOpenSessionOnlyWhenItGainsSubagents(t *testing.T) {
+	registry := source.NewRegistry(nil, source.Options{})
+	parent, linked := startedAt("parent", time.Hour), startedAt("parent", time.Hour)
+	linked.Subagents = []*model.Session{startedAt("child", 0)}
+	m := loadingModel(parent)
+	m.registry = registry
+	m = send(m, "enter")
+	m = send(m, detailLoadedMsg{generation: m.detailGeneration, session: cloneSession(parent)})
 
-	if len(m.sessions) != 0 {
-		t.Fatalf("initial discovery restored removed session: %#v", m.sessions)
+	same, cmd := step(m, source.SessionUpdate{Sessions: []*model.Session{startedAt("old", 9*time.Hour), startedAt("parent", time.Hour)}, DiscoveryPartial: true})
+	if cmd != nil || same.detail == nil {
+		t.Fatal("an unchanged open session was loaded again")
+	}
+	if _, cmd = step(same, source.SessionUpdate{Sessions: []*model.Session{linked}, DiscoveryComplete: true}); cmd == nil {
+		t.Fatal("the open session did not load its new subagent")
 	}
 }
 
-func TestInitialDiscoveryDoesNotOverwriteRecreatedWatcherPath(t *testing.T) {
-	m := NewModel(nil, nil).WithDiscoveryProgress(func() (int, int, bool) {
-		return 1, 1, true
-	})
-	path := "/workspace/recreated.jsonl"
-	m = send(m, source.SessionUpdate{RemovedPaths: []string{path}})
-	recreated := &model.Session{ID: "new-id", Agent: model.AgentClaude, Path: path, Title: "Recreated"}
-	m = send(m, source.SessionUpdate{Sessions: []*model.Session{recreated}})
-	stale := &model.Session{ID: "old-id", Agent: model.AgentClaude, Path: path, Title: "Removed snapshot"}
-	m = send(m, source.SessionUpdate{Sessions: []*model.Session{stale}, DiscoveryComplete: true})
+func TestUnreadableLogsAreCounted(t *testing.T) {
+	m := send(loadingModel(), source.SessionUpdate{Sessions: []*model.Session{startedAt("a", 0)}, DiscoveryComplete: true, Unreadable: 2})
+	if shown := view(m); !strings.Contains(shown, "skipped 2 unreadable logs") {
+		t.Fatalf("missing the count of unreadable logs:\n%s", shown)
+	}
+}
 
-	if len(m.sessions) != 1 || m.sessions[0] != recreated {
-		t.Fatalf("initial discovery overwrote recreated path: %#v", m.sessions)
+func TestLeavingASessionCancelsItsLoad(t *testing.T) {
+	parent := startedAt("parent", time.Hour)
+	parent.Subagents = []*model.Session{startedAt("child", 0)}
+	m := send(NewModel([]*model.Session{parent}, source.NewRegistry(nil, source.Options{})), "enter")
+	visit := m.detailLoad.ctx
+	m = send(m, detailLoadedMsg{generation: m.detailGeneration, session: cloneSession(parent)}, use("Subagents (1)"), row(0), "enter")
+	child := detailStateFromScreen(t, m.detail)
+	stopped := false
+	stop := child.stopLoad
+	child.stopLoad = func() { stopped = true; stop() }
+
+	if m = send(m, "esc"); !stopped || visit.Err() != nil {
+		t.Fatalf("leaving the subagent: stopped its load = %t, session context = %v", stopped, visit.Err())
+	}
+	if m = send(m, "esc"); m.detail != nil || visit.Err() == nil {
+		t.Fatal("leaving the session did not cancel its load")
+	}
+}
+
+func TestAnActiveSessionLoadsAgainOnlyAfterTheRunningLoad(t *testing.T) {
+	session := startedAt("active", time.Hour)
+	m := send(NewModel([]*model.Session{session}, source.NewRegistry(nil, source.Options{})), "enter")
+	loading := m.detailGeneration
+
+	m, cmd := step(m, source.SessionUpdate{Sessions: []*model.Session{startedAt("active", time.Hour)}})
+	if cmd != nil || m.detailGeneration != loading {
+		t.Fatal("a change replaced the running load")
+	}
+	m, cmd = step(m, detailLoadedMsg{generation: loading, session: cloneSession(session)})
+	if cmd == nil || m.detailGeneration == loading || detailStateFromScreen(t, m.detail).loadStatus != detailStatusLoaded {
+		t.Fatal("the finished load must show and start the next one")
+	}
+	if _, cmd = step(m, detailLoadedMsg{generation: m.detailGeneration, session: cloneSession(session)}); cmd != nil {
+		t.Fatal("an unchanged session was loaded again")
+	}
+}
+
+func messagesOf(cmd tea.Cmd) []tea.Msg {
+	if cmd == nil {
+		return nil
+	}
+	batch, ok := cmd().(tea.BatchMsg)
+	if !ok {
+		return []tea.Msg{cmd()}
+	}
+	var messages []tea.Msg
+	for _, cmd := range batch {
+		messages = append(messages, messagesOf(cmd)...)
+	}
+	return messages
+}
+
+func TestAnOpenSubagentLoadsWhileItsActiveSessionLoadsAgain(t *testing.T) {
+	parent := startedAt("parent", time.Hour)
+	parent.Subagents = []*model.Session{startedAt("child", 0)}
+	m := send(NewModel([]*model.Session{parent}, source.NewRegistry(nil, source.Options{})), "enter", use("Subagents (1)"), row(0), "enter")
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{cloneSession(parent)}})
+
+	m, cmd := step(m, detailLoadedMsg{generation: m.detailGeneration, session: cloneSession(parent)})
+
+	for _, message := range messagesOf(cmd) {
+		if child, ok := message.(childDetailLoadedMsg); ok && child.detailGeneration == m.detailGeneration {
+			return
+		}
+	}
+	t.Fatal("the load of the open subagent is missing or outdated")
+}
+
+func TestLoadingNeverClosesTheOpenSession(t *testing.T) {
+	m := send(loadingModel(startedAt("mirror-b", 0)), "enter")
+	m = send(m, source.SessionUpdate{Sessions: []*model.Session{startedAt("mirror-a", 0)}, DiscoveryPartial: true})
+	if m.detail == nil {
+		t.Fatal("the open session closed when the list chose another mirror")
+	}
+}
+
+func TestTimelineShowsHowFarItsLoadIs(t *testing.T) {
+	m := send(NewModel([]*model.Session{startedAt("long", 0)}, source.NewRegistry(nil, source.Options{})), "enter")
+	progress := detailStateFromScreen(t, m.detail).progress
+	progress.total.Store(200)
+	progress.read.Store(86)
+	if shown := view(send(m, detailTickMsg{})); !strings.Contains(shown, "Loading timeline… 43%") {
+		t.Fatalf("missing the progress of the load:\n%s", shown)
 	}
 }
 

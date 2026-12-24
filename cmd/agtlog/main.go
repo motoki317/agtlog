@@ -160,11 +160,6 @@ type tuiRunner func(context.Context, io.Reader, io.Writer, tui.Model, <-chan sou
 
 type registryFactory func(context.Context, cliOptions) (*source.Registry, error)
 
-type discoveryResult struct {
-	sessions []*model.Session
-	err      error
-}
-
 func executeTUI(ctx context.Context, options cliOptions, input io.Reader, output io.Writer, registry *source.Registry, runner tuiRunner) error {
 	theme, err := tui.ResolveTheme(options.theme)
 	if err != nil {
@@ -173,7 +168,6 @@ func executeTUI(ctx context.Context, options cliOptions, input io.Reader, output
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	progress := &discoveryProgress{}
-	discoveryRegistry := registry.WithDiscoveryProgress(progress.update)
 	watchingRoots := 0
 	if !options.noWatch {
 		for _, root := range registry.Roots() {
@@ -188,7 +182,7 @@ func executeTUI(ctx context.Context, options cliOptions, input io.Reader, output
 	updates := make(chan source.SessionUpdate, 16)
 	backgroundDone := make(chan error, 1)
 	go func() {
-		backgroundDone <- discoverAndFollow(runCtx, registry, discoveryRegistry, !options.noWatch, updates)
+		backgroundDone <- discoverAndFollow(runCtx, registry, progress, !options.noWatch, updates)
 	}()
 	runnerErr := runner(runCtx, input, output, initial, updates)
 	cancel()
@@ -202,109 +196,74 @@ func executeTUI(ctx context.Context, options cliOptions, input io.Reader, output
 	return nil
 }
 
-func discoverAndFollow(ctx context.Context, registry, discoveryRegistry *source.Registry, watch bool, updates chan<- source.SessionUpdate) error {
+func discoverAndFollow(ctx context.Context, registry *source.Registry, progress *discoveryProgress, watch bool, updates chan<- source.SessionUpdate) error {
 	defer close(updates)
-	startDiscovery := func(done chan struct{}) <-chan discoveryResult {
-		results := make(chan discoveryResult, 1)
-		go func() {
-			sessions, discoverErr := discoveryRegistry.Discover(ctx)
-			if done != nil {
-				close(done)
-			}
-			results <- discoveryResult{sessions: sessions, err: discoverErr}
-		}()
-		return results
+	var followerUpdates <-chan source.SessionUpdate
+	var discovered chan struct{}
+	if watch {
+		discovered = make(chan struct{})
+		// The follower looks at the logs first, so that it sees what changes while
+		// discovery reads them.
+		follower, err := registry.Follow(ctx, source.WatchOptions{InitialDiscoveryDone: discovered})
+		if err != nil {
+			_ = sendSessionUpdate(ctx, updates, source.SessionUpdate{DiscoveryComplete: true, DiscoveryErr: err})
+			return err
+		}
+		defer func() { _ = follower.Close() }()
+		followerUpdates = follower.Updates()
 	}
-	if !watch {
+	partials, results := startDiscovery(ctx, registry, progress, discovered)
+	for discovering := true; discovering; {
+		var update source.SessionUpdate
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case result := <-startDiscovery(nil):
-			if !sendSessionUpdate(ctx, updates, source.SessionUpdate{Sessions: result.sessions, DiscoveryComplete: true, DiscoveryErr: result.err}) {
-				return ctx.Err()
-			}
-			return result.err
+		case update = <-partials:
+		case update = <-results:
+			discovering = false
+		}
+		if !sendSessionUpdate(ctx, updates, update) {
+			return ctx.Err()
+		}
+		if update.DiscoveryErr != nil {
+			return update.DiscoveryErr
 		}
 	}
-
-	initialDiscoveryDone := make(chan struct{})
-	follower, err := registry.Follow(ctx, source.WatchOptions{InitialDiscoveryDone: initialDiscoveryDone})
-	if err != nil {
-		_ = sendSessionUpdate(ctx, updates, source.SessionUpdate{DiscoveryComplete: true, DiscoveryErr: err})
-		return err
-	}
-	closeFollower := func() { _ = follower.Close() }
-	results := startDiscovery(initialDiscoveryDone)
-
-	followerUpdates := follower.Updates()
-	for {
+	for watch {
 		select {
 		case <-ctx.Done():
-			closeFollower()
 			return ctx.Err()
-		case update, ok := <-followerUpdates:
-			if !ok {
-				result, received := receiveDiscoveryResult(ctx, results)
-				if !received {
-					closeFollower()
-					return ctx.Err()
-				}
-				_ = sendSessionUpdate(ctx, updates, source.SessionUpdate{Sessions: result.sessions, DiscoveryComplete: true, DiscoveryErr: result.err})
-				closeFollower()
-				return result.err
+		case update, open := <-followerUpdates:
+			if !open {
+				return nil
 			}
 			if !sendSessionUpdate(ctx, updates, update) {
-				closeFollower()
 				return ctx.Err()
-			}
-		case result := <-results:
-			followerOpen := true
-			for range len(followerUpdates) {
-				update, ok := <-followerUpdates
-				if !ok {
-					followerOpen = false
-					break
-				}
-				if !sendSessionUpdate(ctx, updates, update) {
-					closeFollower()
-					return ctx.Err()
-				}
-			}
-			if !sendSessionUpdate(ctx, updates, source.SessionUpdate{Sessions: result.sessions, DiscoveryComplete: true, DiscoveryErr: result.err}) {
-				closeFollower()
-				return ctx.Err()
-			}
-			if result.err != nil || !followerOpen {
-				closeFollower()
-				return result.err
-			}
-			for {
-				select {
-				case <-ctx.Done():
-					closeFollower()
-					return ctx.Err()
-				case update, ok := <-followerUpdates:
-					if !ok {
-						closeFollower()
-						return nil
-					}
-					if !sendSessionUpdate(ctx, updates, update) {
-						closeFollower()
-						return ctx.Err()
-					}
-				}
 			}
 		}
 	}
+	return nil
 }
 
-func receiveDiscoveryResult(ctx context.Context, results <-chan discoveryResult) (discoveryResult, bool) {
-	select {
-	case <-ctx.Done():
-		return discoveryResult{}, false
-	case result := <-results:
-		return result, true
-	}
+// startDiscovery sends one result. Before it, partials holds only the latest
+// snapshot, so that a slow terminal does not hold up the reading.
+func startDiscovery(ctx context.Context, registry *source.Registry, progress *discoveryProgress, done chan<- struct{}) (partials, results <-chan source.SessionUpdate) {
+	latest, result := make(chan source.SessionUpdate, 1), make(chan source.SessionUpdate, 1)
+	registry = registry.WithDiscoveryProgress(progress.update, func(sessions []*model.Session) {
+		select {
+		case <-latest:
+		default:
+		}
+		latest <- source.SessionUpdate{Sessions: sessions, DiscoveryPartial: true}
+	})
+	go func() {
+		sessions, diagnostics, err := registry.DiscoverWithDiagnostics(ctx)
+		if done != nil {
+			close(done)
+		}
+		result <- source.SessionUpdate{Sessions: sessions, DiscoveryComplete: true, DiscoveryErr: err, Unreadable: len(diagnostics)}
+	}()
+	return latest, result
 }
 
 func sendSessionUpdate(ctx context.Context, output chan<- source.SessionUpdate, update source.SessionUpdate) bool {
@@ -381,8 +340,10 @@ func executeWithDiagnostics(ctx context.Context, args []string, output, diagnost
 
 func executeApplication(ctx context.Context, args []string, input io.Reader, output, diagnostics io.Writer, factory registryFactory, runner tuiRunner) error {
 	if len(args) > 0 && machinecli.IsCommand(args[0]) {
-		return machinecli.Execute(ctx, args, output, diagnostics, func(ctx context.Context, options machinecli.Options) (machinecli.Registry, error) {
-			registry, err := factory(ctx, cliOptions{
+		var registry *source.Registry
+		err := machinecli.Execute(ctx, args, output, diagnostics, func(ctx context.Context, options machinecli.Options) (machinecli.Registry, error) {
+			var err error
+			registry, err = factory(ctx, cliOptions{
 				offline: options.Offline, refreshPrices: options.RefreshPrices, agent: options.Agent,
 				agentDirs: options.AgentDirs,
 			})
@@ -392,6 +353,7 @@ func executeApplication(ctx context.Context, args []string, input io.Reader, out
 			}
 			return registry, err
 		})
+		return err
 	}
 	var parsedOutput bytes.Buffer
 	options, err := parseOptions(args, &parsedOutput)

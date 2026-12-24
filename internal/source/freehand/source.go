@@ -55,39 +55,15 @@ func (s Source) CacheFingerprint() string { return "freehand-7" }
 
 func (s Source) Discover(ctx context.Context) ([]string, error) {
 	var paths []string
-	for _, root := range s.roots {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		entries, err := os.ReadDir(root)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		for _, entry := range entries {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			if !entry.IsDir() {
-				continue
-			}
-			path := filepath.Join(root, entry.Name(), journalName)
-			info, err := os.Lstat(path)
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			if err != nil {
-				return nil, err
-			}
-			if info.Mode().IsRegular() {
-				paths = append(paths, path)
-			}
-		}
-	}
+	err := s.VisitLogs(ctx, func(path string, _ fs.FileInfo) { paths = append(paths, path) })
 	slices.Sort(paths)
-	return paths, nil
+	return paths, err
+}
+
+// VisitLogs goes straight to each journal, because the outputs beside it are
+// many times as many files.
+func (s Source) VisitLogs(ctx context.Context, visit func(string, fs.FileInfo)) error {
+	return sourceinternal.VisitSessionLogs(ctx, []string{journalName}, s.roots, visit)
 }
 
 func (s Source) Reprice(session *model.Session) { s.calculator.ApplySession(session) }

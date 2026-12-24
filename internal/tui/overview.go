@@ -17,12 +17,10 @@ func (m *Model) textRows() []renderedRow {
 		lines = append(lines, detailLine{text: text, hang: noteIndent, role: role})
 	}
 	switch {
-	case m.discoveryLoading:
-		progress := ""
-		if m.discoveryTotalKnown {
-			progress = fmt.Sprintf(" %d/%d", m.discoveryCompleted, m.discoveryTotal)
-		}
-		add(detailSecondary, "Loading sessions…"+progress)
+	case m.discoveryLoading && len(m.sessions) == 0:
+		add(detailSecondary, "Loading sessions…")
+	case m.discoveryLoading && len(m.visible) == 0:
+		add(detailSecondary, "No sessions match yet.")
 	case m.discoveryErr != nil:
 		add(detailWarning, "Session discovery failed.")
 		add(detailWarning, model.TerminalLine(m.discoveryErr.Error(), 160))
@@ -45,10 +43,28 @@ func (m *Model) textRows() []renderedRow {
 	return layoutLines(lines, contentWidth(m.width))
 }
 
+// partialSuffix keeps a total from looking final while logs load.
+const partialSuffix = " so far"
+
+// loadingLine is short enough for its count to show in a narrow terminal.
+func (m *Model) loadingLine() string {
+	if !m.discoveryTotalKnown {
+		return "loading…"
+	}
+	const cells = 12
+	filled := cells * m.discoveryCompleted / max(1, m.discoveryTotal)
+	return fmt.Sprintf("loading %d/%d logs %s%s", m.discoveryCompleted, m.discoveryTotal,
+		strings.Repeat("█", filled), strings.Repeat("░", cells-filled))
+}
+
 func (m *Model) overviewLines() []detailLine {
 	projects := make(map[string]bool)
 	for _, s := range m.visible {
 		projects[s.Project] = true
+	}
+	soFar := ""
+	if m.discoveryLoading {
+		soFar = partialSuffix
 	}
 	live := "off"
 	if m.watchingRoots > 0 {
@@ -56,9 +72,9 @@ func (m *Model) overviewLines() []detailLine {
 	}
 	return fieldLines(
 		[]field{
-			{label: "Sessions", value: strconv.Itoa(len(m.visible))},
-			{label: "Projects", value: strconv.Itoa(len(projects))},
-			{label: "Total cost", value: totalCost(m.costs.rows[0].Cost)},
+			{label: "Sessions", value: strconv.Itoa(len(m.visible)) + soFar},
+			{label: "Projects", value: strconv.Itoa(len(projects)) + soFar},
+			{label: "Total cost", value: totalCost(m.costs.rows[0].Cost) + soFar},
 		},
 		[]field{{label: "Live updates", value: live}},
 	)

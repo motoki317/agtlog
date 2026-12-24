@@ -17,18 +17,12 @@ position, or expanded detail state.
 # Decision
 
 The TUI starts with an empty loading model and paints without waiting for discovery. In watch mode,
-`Registry.Follow` installs the watches before one asynchronous `Registry.Discover` builds the
+`Registry.Follow` looks at the logs before one asynchronous `Registry.Discover` builds the
 initial snapshot. Watcher changes and the discovery snapshot both reach the TUI as `SessionUpdate`
 values.
 
-The watcher uses fsnotify. It registers every existing directory below each agent root and watches
-each new directory recursively. JSONL create, write, rename, and remove events enter a
-300-millisecond debounce window, so one burst produces one refresh. A pending change flushes at
-most two seconds after its first event, so a file that is written without pause still refreshes.
-
-A stat-based recursive rescan runs every two seconds. It compares path, modification time, and size
-fingerprints to find changes that native notifications missed. It sends those changes through the
-same debounce and parse path.
+The watcher used fsnotify and a stat-based rescan every two seconds. [Poll the
+logs](./20261224-poll-the-logs.md) replaced both.
 
 We parse each changed session from the beginning, and a Claude subagent path maps back to its parent
 session. Two later records changed the Codex path. [Codex summary
@@ -41,9 +35,8 @@ to the file. It then reapplies the active sort and filters and restores the sele
 path, and session ID. A matching open detail keeps its expansion and viewport state. If the open
 session disappears, the TUI returns to the list.
 
-A watcher update can reach the TUI before the discovery snapshot does. While discovery runs, the
-list records the removed paths and the parsed session paths from watcher updates. It then skips
-snapshot entries for those paths, so the snapshot cannot replace or duplicate newer watcher results.
+[Show rows while logs load](./20261224-show-rows-while-logs-load.md) says how the initial snapshot and
+the first watcher updates combine.
 
 `--no-watch` skips the follower but still runs the initial discovery asynchronously. Non-TTY output
 waits for the snapshot before it prints. The `refresh` control calls `Registry.Discover`, so a manual refresh
@@ -52,13 +45,11 @@ uses the same authoritative path as startup.
 # Consequences
 
 Active rows update without polling in the UI layer. Full Claude parsing keeps one parser behavior
-for startup, refresh, and recovery from a half-written line. Startup shows discovery progress
-without streaming or sorting partial session results.
+for startup, refresh, and recovery from a half-written line.
 
 # Impact
 
-`Follower.Close` cancels the follower context before it closes fsnotify. Watch-tree walks and cache
-I/O run in bounded batches. Path mapping, fingerprints, JSONL parsing, parser finalization, graph
+`Follower.Close` cancels the follower context first. Path mapping, fingerprints, JSONL parsing, parser finalization, graph
 linking, and ownership loops check that context. A single filesystem operation or JSON marshal
 finishes before the next context check.
 

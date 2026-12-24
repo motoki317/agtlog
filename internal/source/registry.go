@@ -115,7 +115,19 @@ type Options struct {
 	Workers  int
 	CacheDir string
 	Progress func(completed, total int)
+	// Partial receives what discovery would return from the logs read so far, the
+	// newest first. It leaves out a child until its parent is there. It never runs
+	// after discovery returns, and each call has sessions of its own.
+	Partial func([]*model.Session)
 }
+
+// A snapshot copies and links every session, so partial ones take at most a
+// tenth of the time of the goroutine that collects the results.
+const (
+	firstPartialAfter = 30 * time.Millisecond
+	partialInterval   = 100 * time.Millisecond
+	partialRestFactor = 10
+)
 
 type Registry struct {
 	sources       []Source
@@ -158,9 +170,9 @@ func (r *Registry) Roots() []string {
 	return roots
 }
 
-func (r *Registry) WithDiscoveryProgress(progress func(completed, total int)) *Registry {
+func (r *Registry) WithDiscoveryProgress(progress func(completed, total int), partial func([]*model.Session)) *Registry {
 	copy := *r
-	copy.options.Progress = progress
+	copy.options.Progress, copy.options.Partial = progress, partial
 	return &copy
 }
 
@@ -170,11 +182,12 @@ func (r *Registry) Discover(ctx context.Context) ([]*model.Session, error) {
 }
 
 func (r *Registry) DiscoverWithDiagnostics(ctx context.Context) ([]*model.Session, []DiscoveryDiagnostic, error) {
-	allSessions, diagnostics, _, err := r.discoverSessionsWithDiagnostics(ctx)
+	digests := make(sourceDigests)
+	allSessions, diagnostics, _, err := r.discoverSessionsWithDiagnostics(ctx, digests)
 	if err != nil {
 		return nil, nil, err
 	}
-	sessions, mirrors, err := buildSessionSnapshotWithCandidatesContext(ctx, allSessions)
+	sessions, mirrors, err := buildSessionSnapshotWithCandidatesContext(ctx, allSessions, digests)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -197,10 +210,11 @@ func (r *Registry) prepareDiscoveryContext(ctx context.Context) (context.Context
 	return ctx, nil
 }
 
-func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context) ([]*model.Session, []DiscoveryDiagnostic, []string, error) {
+func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context, digests sourceDigests) ([]*model.Session, []DiscoveryDiagnostic, []string, error) {
 	type job struct {
-		source Source
-		path   string
+		source   Source
+		path     string
+		modified time.Time
 	}
 	type result struct {
 		session     *model.Session
@@ -211,16 +225,25 @@ func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context) ([]*mode
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	diagnostics := make([]DiscoveryDiagnostic, 0)
 	var pending []job
 	for _, adapter := range r.sources {
 		paths, err := adapter.Discover(ctx)
 		if err != nil {
-			return nil, nil, nil, err
+			if len(paths) == 0 || ctx.Err() != nil {
+				return nil, nil, nil, err
+			}
+			diagnostics = append(diagnostics, listingDiagnostics(adapter.Agent(), err)...)
 		}
 		for _, path := range paths {
-			pending = append(pending, job{source: adapter, path: path})
+			item := job{source: adapter, path: path}
+			if info, err := os.Lstat(path); err == nil {
+				item.modified = info.ModTime()
+			}
+			pending = append(pending, item)
 		}
 	}
+	slices.SortStableFunc(pending, func(a, b job) int { return b.modified.Compare(a.modified) })
 	if r.options.Progress != nil {
 		r.options.Progress(0, len(pending))
 	}
@@ -266,20 +289,41 @@ func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context) ([]*mode
 	}()
 
 	allSessions := make([]*model.Session, 0, len(pending))
-	diagnostics := make([]DiscoveryDiagnostic, 0)
 	failedPaths := make([]string, 0)
-	completed := 0
-	for item := range results {
-		completed++
-		if r.options.Progress != nil {
-			r.options.Progress(completed, len(pending))
-		}
-		diagnostics = append(diagnostics, item.diagnostics...)
-		if item.failedPath != "" {
-			failedPaths = append(failedPaths, item.failedPath)
-		}
-		if item.session != nil {
-			allSessions = append(allSessions, item.session)
+	shown := 0
+	var partialDue <-chan time.Time
+	if r.options.Partial != nil {
+		partialDue = time.After(firstPartialAfter)
+	}
+	for completed := 0; completed < len(pending); {
+		select {
+		case item, open := <-results:
+			if !open { // The context ended the workers early.
+				completed = len(pending)
+				break
+			}
+			completed++
+			if r.options.Progress != nil {
+				r.options.Progress(completed, len(pending))
+			}
+			diagnostics = append(diagnostics, item.diagnostics...)
+			if item.failedPath != "" {
+				failedPaths = append(failedPaths, item.failedPath)
+			}
+			if item.session != nil {
+				allSessions = append(allSessions, item.session)
+			}
+		case <-partialDue:
+			started := time.Now()
+			if len(allSessions) > shown {
+				shown = len(allSessions)
+				partial, _, err := buildSessionSnapshotWithCandidatesContext(ctx, allSessions, digests)
+				if err != nil {
+					return nil, nil, nil, err
+				}
+				r.options.Partial(slices.DeleteFunc(partial, func(session *model.Session) bool { return session.ParentID != "" }))
+			}
+			partialDue = time.After(max(partialInterval, partialRestFactor*time.Since(started)))
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -295,13 +339,33 @@ func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context) ([]*mode
 	return allSessions, diagnostics, failedPaths, nil
 }
 
+// listingDiagnostics names each path that the adapter could not list.
+func listingDiagnostics(agent model.AgentKind, err error) []DiscoveryDiagnostic {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		var diagnostics []DiscoveryDiagnostic
+		for _, err := range joined.Unwrap() {
+			diagnostics = append(diagnostics, listingDiagnostics(agent, err)...)
+		}
+		return diagnostics
+	}
+	diagnostic := DiscoveryDiagnostic{Agent: agent, Err: err}
+	if pathError := (*os.PathError)(nil); errors.As(err, &pathError) {
+		diagnostic.Path = pathError.Path
+	}
+	return []DiscoveryDiagnostic{diagnostic}
+}
+
 func buildSessionSnapshotContext(ctx context.Context, parsedSessions []*model.Session) ([]*model.Session, error) {
-	sessions, _, err := buildSessionSnapshotWithCandidatesContext(ctx, parsedSessions)
+	sessions, _, err := buildSessionSnapshotWithCandidatesContext(ctx, parsedSessions, make(sourceDigests))
 	return sessions, err
 }
 
-func buildSessionSnapshotWithCandidatesContext(ctx context.Context, parsedSessions []*model.Session) ([]*model.Session, mirrorCandidates, error) {
-	parsedSessions, mirrors, err := collapseMirroredSessionsWithCandidatesContext(ctx, parsedSessions)
+func buildSessionSnapshotWithCandidatesContext(ctx context.Context, parsedSessions []*model.Session, digests sourceDigests) ([]*model.Session, mirrorCandidates, error) {
+	// The first of two parents gets a contested child, so the order must not
+	// depend on which log was read first.
+	parsedSessions = slices.Clone(parsedSessions)
+	slices.SortStableFunc(parsedSessions, func(a, b *model.Session) int { return strings.Compare(a.Path, b.Path) })
+	parsedSessions, mirrors, err := collapseMirroredSessionsWithCandidatesContext(ctx, parsedSessions, digests)
 	if err != nil {
 		return nil, mirrorCandidates{}, err
 	}

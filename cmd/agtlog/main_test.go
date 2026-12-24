@@ -1158,27 +1158,6 @@ func TestExecuteTUIQuitDoesNotWaitForInFlightParse(t *testing.T) {
 	}
 }
 
-func TestReceiveDiscoveryResultReturnsWhenFollowerClosureRacesCancellation(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	results := make(chan discoveryResult)
-	defer close(results)
-	done := make(chan bool, 1)
-	go func() {
-		_, received := receiveDiscoveryResult(ctx, results)
-		done <- received
-	}()
-
-	select {
-	case received := <-done:
-		if received {
-			t.Fatal("receiveDiscoveryResult() waited for a discovery result after cancellation")
-		}
-	case <-time.After(100 * time.Millisecond):
-		t.Fatal("receiveDiscoveryResult() blocked after cancellation")
-	}
-}
-
 func TestExecuteTUIStartsWatcherBeforeSingleDiscovery(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "session.jsonl"), nil, 0o600); err != nil {
