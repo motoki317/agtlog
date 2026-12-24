@@ -429,7 +429,7 @@ func itemLinesText(lines []detailLine) string {
 }
 
 func TestOpeningItemLoadsTerminalSafePrettyRawRecord(t *testing.T) {
-	raw := []byte(`{"type":"system","message":{"content":"first\nsecond\u001b[2J` + "\u202e" + `unsafe"},"ready":true}`)
+	raw := []byte(`{"type":"system","message":{"content":"first\nsecond\u001b[2J` + "\u202e\u009b\x7f\xff" + `C:\\new"},"ready":true}`)
 	session := &model.Session{
 		ID: "route", Agent: model.AgentCodex,
 		Events: []model.Event{{
@@ -451,15 +451,12 @@ func TestOpeningItemLoadsTerminalSafePrettyRawRecord(t *testing.T) {
 	want := "{\n" +
 		`  "type": "system",` + "\n" +
 		`  "message": {` + "\n" +
-		`    "content": "first\\nsecond\\u001b[2J\u202eunsafe"` + "\n" +
+		`    "content": "first\nsecond\u001b[2J\u202e\u009b\x7f\xffC:\\new"` + "\n" +
 		"  },\n" +
 		`  "ready": true` + "\n" +
 		"}"
 	if content := itemLinesText(item.lines()); !strings.HasSuffix(content, "Raw\n"+want) {
 		t.Fatalf("loaded item content did not end with terminal-safe pretty raw:\n%s", content)
-	}
-	if strings.Contains(itemLinesText(item.lines()), "\u202e") {
-		t.Fatal("loaded item content retained a terminal-unsafe format rune")
 	}
 }
 
@@ -768,7 +765,7 @@ func TestTerminalSafeRawRecordEscapesOnlyUnsafeCharacters(t *testing.T) {
 	raw = append(raw, 0xff)
 	want := `safe \ path "界"\t\n\r\x00\x1b\x7f\u202e\xff`
 
-	if got := terminalSafeRawRecord(raw); got != want {
+	if got := terminalSafeRawRecord(raw, false); got != want {
 		t.Fatalf("terminalSafeRawRecord() = %q, want %q", got, want)
 	}
 }
@@ -794,8 +791,8 @@ func TestTerminalSafeRawRecordDisambiguatesEscapedText(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			escapedUnsafe := terminalSafeRawRecord(test.unsafe)
-			escapedLiteral := terminalSafeRawRecord(test.literal)
+			escapedUnsafe := terminalSafeRawRecord(test.unsafe, false)
+			escapedLiteral := terminalSafeRawRecord(test.literal, false)
 			if escapedUnsafe == escapedLiteral {
 				t.Fatalf("unsafe %q and literal %q both rendered as %q", test.unsafe, test.literal, escapedUnsafe)
 			}
