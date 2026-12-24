@@ -22,3 +22,4 @@ jobs:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
       - run: nix develop -c just pre-commit
       - run: nix develop -c just test-race
+      - run: nix develop -c just nix-build

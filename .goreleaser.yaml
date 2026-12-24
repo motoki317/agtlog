@@ -32,6 +32,7 @@ changelog:
   sort: asc
   filters:
     exclude:
+      - '^Merge pull request'
       - '^docs(\(.+\))?!?:'
       - '^test(\(.+\))?!?:'
       - '^chore(\(.+\))?!?:'
