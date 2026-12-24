@@ -220,8 +220,8 @@ func (c Calculator) card(usage model.Usage, tiered bool) (rateCard, bool) {
 	return card, true
 }
 
-// Find the highest threshold strictly below the prompt size. Fetched tables can have
-// any number of tiers, so binary search bounds the per-request lookup.
+// Fetched tables can have any number of tiers, so binary search bounds the
+// per-request lookup.
 func (p Pricing) tier(promptTokens int64) (PriceTier, bool) {
 	index, _ := slices.BinarySearchFunc(p.Tiers, promptTokens, func(tier PriceTier, tokens int64) int {
 		return cmp.Compare(tier.Threshold, tokens)

@@ -1,5 +1,4 @@
-// Package leakcheck scans tracked and nonignored untracked files before staging.
-// It derives tokens at runtime from kubeconfig context, cluster, user, and namespace names,
-// including AWS account IDs and ARN tails in those names. No private names belong in source.
-// See .leakcheck.example for extra denylist inputs and AGENTS.md for contributor policy.
+// Package leakcheck guards committable files against local names. It reads the names from the
+// kubeconfig at runtime, because no private name belongs in source. .leakcheck.example tells
+// how to add others.
 package leakcheck

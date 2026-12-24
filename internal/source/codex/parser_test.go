@@ -86,7 +86,6 @@ func assertCleanRequests(t *testing.T, session *model.Session, want ...model.Usa
 	}
 }
 
-// usageByModel totals the ledger per model, in the order of each model's first entry.
 func usageByModel(session *model.Session) []model.Usage {
 	var totals []model.Usage
 	for _, request := range session.Requests {

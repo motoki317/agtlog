@@ -177,11 +177,9 @@ func BoundedDetailText(value string, limits ...int) string {
 	return value[:headByte] + "…" + value[tailByte:]
 }
 
-// TerminalText makes log text safe to print. It strips ANSI escape sequences
-// first, because a sequence whose ESC became a space prints its tail, for
-// example "[31m", as text. Then every other control or Unicode format (Cf)
-// character becomes a space, so the text cannot move the cursor or reorder
-// bidirectional text.
+// TerminalText makes log text safe to print. ANSI escape sequences go first,
+// because one whose ESC became a space prints its tail, for example "[31m".
+// Format characters (Cf) can reorder bidirectional text.
 func TerminalText(value string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.In(r, unicode.Cf) {
@@ -191,11 +189,9 @@ func TerminalText(value string) string {
 	}, ansi.Strip(value))
 }
 
-// TerminalLine returns TerminalText of the first maxRunes runes of value, with
-// each whitespace run collapsed to one space. The cap applies to the input, so
-// the cost stays bounded for event text of any length. A sequence cut at the
-// cap leaves no residue, because ansi.Strip drops an unterminated sequence. A
-// maxRunes of zero or less sets no cap.
+// TerminalLine caps the input, so the cost stays bounded for event text of any
+// length. A sequence cut at the cap leaves no residue, because ansi.Strip drops
+// an unterminated sequence. A maxRunes of zero sets no cap.
 func TerminalLine(value string, maxRunes int) string {
 	if maxRunes > 0 {
 		for index := range value {
@@ -210,15 +206,13 @@ func TerminalLine(value string, maxRunes int) string {
 }
 
 // SessionFilterText returns the text that `list --query` and the terminal UI
-// filter match, so that one query selects the same sessions in both. It is the
-// agent, project, and title as the terminal shows them.
+// filter match, so that one query selects the same sessions in both.
 func SessionFilterText(session *Session) string {
 	return strings.ToLower(strings.Join([]string{
 		TerminalLine(string(session.Agent), 0), TerminalLine(session.Project, 0), TerminalLine(session.Title, 0),
 	}, " "))
 }
 
-// SessionFilterQuery normalizes a query for matching against SessionFilterText.
 func SessionFilterQuery(query string) string {
 	return strings.ToLower(TerminalLine(query, 0))
 }

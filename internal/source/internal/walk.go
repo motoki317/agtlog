@@ -45,7 +45,6 @@ func WalkJSONL(ctx context.Context, roots []string, skip func(name string) bool,
 	return errors.Join(failures...)
 }
 
-// JSONLPaths lists what WalkJSONL visits and keep accepts.
 func JSONLPaths(ctx context.Context, roots []string, skip func(name string) bool, keep func(path string) bool) ([]string, error) {
 	var paths []string
 	err := WalkJSONL(ctx, roots, skip, func(path string, _ fs.FileInfo) {
