@@ -135,6 +135,11 @@ func TestDiscoveryKeepsLogsBesideAnUnreadableDirectory(t *testing.T) {
 	if err != nil || len(sessions) != 1 || len(diagnostics) != 2 || diagnostics[0].Path != "first" || diagnostics[1].Path != "second" {
 		t.Fatalf("DiscoverWithDiagnostics() = %v, %v, %v; want the session and both directories", identities(sessions), diagnostics, err)
 	}
+	nothing := gatedSource{listErr: unreadable("third")}
+	sessions, diagnostics, err = NewRegistry([]Source{nothing, adapter}, Options{}).DiscoverWithDiagnostics(t.Context())
+	if err != nil || len(sessions) != 1 || len(diagnostics) != 3 {
+		t.Fatalf("DiscoverWithDiagnostics() = %v, %v, %v; want the session beside an agent without a readable directory", identities(sessions), diagnostics, err)
+	}
 	adapter.paths = nil
 	if _, _, err := NewRegistry([]Source{adapter}, Options{}).DiscoverWithDiagnostics(t.Context()); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("DiscoverWithDiagnostics() error = %v, want the listing error", err)

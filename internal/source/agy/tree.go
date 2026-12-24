@@ -88,10 +88,12 @@ func (s Source) Discover(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	var paths []string
+	var failures []error
 	for _, brain := range s.roots {
 		forest, err := s.forest(ctx, brain)
 		if err != nil {
-			return nil, err
+			failures = append(failures, err)
+			continue
 		}
 		for _, id := range forest.candidates {
 			if _, claimed := forest.parents[id]; !claimed || forest.nodes[id] == nil {
@@ -99,8 +101,11 @@ func (s Source) Discover(ctx context.Context) ([]string, error) {
 			}
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	slices.Sort(paths)
-	return paths, ctx.Err()
+	return paths, errors.Join(failures...)
 }
 
 func (s Source) AffectedPathContext(ctx context.Context, path string) (string, error) {

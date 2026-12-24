@@ -226,12 +226,14 @@ func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context, digests 
 	}
 	diagnostics := make([]DiscoveryDiagnostic, 0)
 	var pending []job
+	var failures []error
 	for _, adapter := range r.sources {
 		paths, err := adapter.Discover(ctx)
 		if err != nil {
-			if len(paths) == 0 || ctx.Err() != nil {
+			if ctx.Err() != nil {
 				return nil, nil, nil, err
 			}
+			failures = append(failures, err)
 			diagnostics = append(diagnostics, listingDiagnostics(adapter.Agent(), err)...)
 		}
 		for _, path := range paths {
@@ -241,6 +243,9 @@ func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context, digests 
 			}
 			pending = append(pending, item)
 		}
+	}
+	if len(pending) == 0 && len(failures) > 0 {
+		return nil, nil, nil, errors.Join(failures...)
 	}
 	slices.SortStableFunc(pending, func(a, b job) int { return b.modified.Compare(a.modified) })
 	if r.options.Progress != nil {
