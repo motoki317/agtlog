@@ -11,7 +11,11 @@ nix run github:motoki317/agtlog                               # with Nix
 go install github.com/motoki317/agtlog/cmd/agtlog@latest      # with Go 1.27.4 or later, then run `agtlog`
 ```
 
-Without Nix or Go, unpack the Linux or macOS archive from [Releases](https://github.com/motoki317/agtlog/releases) and run `./agtlog`.
+Without Nix or Go, extract `agtlog` from the latest release into the current directory, then run `./agtlog`. On a machine other than Linux x86-64, first replace `linux-amd64` in the command with `linux-arm64`, `darwin-arm64` (Apple silicon), or `darwin-amd64` (Intel Mac):
+
+```bash
+curl -fsSL https://github.com/motoki317/agtlog/releases/latest/download/agtlog-linux-amd64.tar.gz | tar -xzf - agtlog
+```
 
 agtlog opens the list of your sessions, with the newest selected at the bottom. If the list is empty, check whether your logs are in [another directory](docs/reference/settings.md#agent-homes). Press `enter` or click the selected row to see each message, tool call, and subagent of the session:
 
