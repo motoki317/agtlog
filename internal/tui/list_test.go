@@ -1220,16 +1220,21 @@ func TestNewerDetailLoadSupersedesOlderResult(t *testing.T) {
 }
 
 func TestAgeTickRefreshesRelativeAge(t *testing.T) {
-	now := time.Date(2026, 1, 2, 6, 0, 30, 0, time.UTC)
-	m := newModelWithClock([]*model.Session{{ID: "lunar", UpdatedAt: time.Date(2026, 1, 2, 6, 0, 0, 0, time.UTC)}}, nil, func() time.Time { return now })
-	if !strings.Contains(m.View().Content, "now") {
-		t.Fatalf("initial view missing now age:\n%s", m.View().Content)
-	}
-	now = now.Add(2 * time.Minute)
+	started := time.Date(2026, 1, 2, 6, 0, 0, 0, time.UTC)
+	lunar := &model.Session{ID: "lunar", UpdatedAt: started, Events: []model.Event{{Timestamp: started, Kind: model.EventUser, Text: "Survey"}}}
+	lunar.Subagents = []*model.Session{{ID: "scout", UpdatedAt: started}}
+	for _, open := range [][]tea.Msg{nil, {"enter"}, {"enter", use("Subagents (1)")}, {"enter", use("Overview")}} {
+		now := started.Add(30 * time.Second)
+		m := send(newModelWithClock([]*model.Session{lunar}, nil, func() time.Time { return now }), open...)
+		if !strings.Contains(view(m), "now") {
+			t.Fatalf("initial view missing now age:\n%s", view(m))
+		}
+		now = now.Add(2 * time.Minute)
 
-	m = send(m, ageTickMsg{})
-	if !strings.Contains(m.View().Content, "2m") {
-		t.Fatalf("ticked view missing updated age:\n%s", m.View().Content)
+		m = send(m, ageTickMsg{})
+		if !strings.Contains(view(m), "2m") {
+			t.Fatalf("ticked view missing updated age:\n%s", view(m))
+		}
 	}
 }
 

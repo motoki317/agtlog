@@ -673,9 +673,13 @@ func (m *Model) refreshDetailTimes() {
 	refresh := func(screen detailScreen) detailScreen {
 		screen = screen.clone()
 		if detail, ok := screen.(*detailState); ok {
+			// The gutter of the Timeline computes the ages when it draws.
+			stale := detail.tab != tabTimeline || detail.clockTime != m.clockTime
 			detail.now = now
 			detail.clockTime = m.clockTime
-			detail.rebuild()
+			if stale {
+				detail.rebuild()
+			}
 		} else if item, ok := screen.(*itemView); ok {
 			item.setNow(now)
 		}
