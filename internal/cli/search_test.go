@@ -243,6 +243,19 @@ func TestSearchRegexAndCaseSensitivity(t *testing.T) {
 	}
 }
 
+func TestSearchCaseInsensitiveRegexKeepsPatternSyntax(t *testing.T) {
+	quoted, err := newTextMatcher(`\Qa.b`, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if start, end, count, ok := quoted.find("axb A.B"); !ok || start != 4 || end != 7 || count != 1 {
+		t.Fatalf("find() = %d, %d, %d, %v", start, end, count, ok)
+	}
+	if _, err := newTextMatcher("a)|(b", true, false); errorCode(err) != "usage" {
+		t.Fatalf("unbalanced pattern error = %#v, want usage", err)
+	}
+}
+
 func TestSearchUnicodeFoldAndDenseRegexUseCorrectRanges(t *testing.T) {
 	folded, err := newTextMatcher("kélvin", false, false)
 	if err != nil {
