@@ -55,7 +55,8 @@ func TestConversation(t *testing.T) {
 		!session.UpdatedAt.Equal(session.StartedAt.Add(8*time.Second)) {
 		t.Fatalf("session times = %v to %v", session.StartedAt, session.UpdatedAt)
 	}
-	if len(session.Requests) != 3 || session.TotalUsage().PromptTokens() != 41 || session.TotalUsage().OutputTokens != 6 ||
+	if len(session.Requests) != 3 || !reflect.DeepEqual(session.Models, []string{"gemini-4-hydrogen-high", "gemini-4-hydrogen-tiered-high", "gemini-9-unknown"}) ||
+		session.TotalUsage().PromptTokens() != 41 || session.TotalUsage().OutputTokens != 6 ||
 		session.Cost.USD != 12.5 || !session.Cost.Estimated ||
 		!reflect.DeepEqual(session.Cost.EstimatedRates, []model.EstimatedRate{{Model: "gemini-4-hydrogen-tiered-high", PricingModel: "gemini/gemini-4-hydrogen"}}) ||
 		!reflect.DeepEqual(session.Cost.MissingPricingModels, []string{"gemini-9-unknown"}) {

@@ -1,7 +1,6 @@
 package source
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -50,10 +49,11 @@ type partMemory struct {
 
 const partCacheVersion = 1
 
-// cacheVersion covers the cacheEntry envelope. A change to what a parser stores
-// in the Session payload bumps that adapter's CacheFingerprint instead. See
+// cacheVersion covers the cacheEntry envelope and the removal of a Session field
+// that an older agtlog still reads. Any other change to what a parser stores in
+// the Session payload bumps that adapter's CacheFingerprint instead. See
 // docs/ADR/20260815-summary-cache-repricing.md.
-const cacheVersion = 4
+const cacheVersion = 5
 
 const maxSummaryCacheBytes = 64 << 20
 
@@ -93,8 +93,7 @@ func loadCachedFromRootContext(ctx context.Context, root *os.Root, adapter Sourc
 		return nil, nil, false
 	}
 	var entry cacheEntry
-	decoder := cacheJSON.NewDecoder(&contextReader{ctx: ctx, reader: bytes.NewReader(data)})
-	if decoder.Decode(&entry) != nil || decoder.Decode(&struct{}{}) != io.EOF || entry.Version != cacheVersion || entry.Agent != adapter.Agent() || entry.Fingerprint != fingerprint || entry.Session == nil || entry.Session.Path != path {
+	if cacheJSON.Unmarshal(data, &entry) != nil || entry.Version != cacheVersion || entry.Agent != adapter.Agent() || entry.Fingerprint != fingerprint || entry.Session == nil || entry.Session.Path != path {
 		return nil, nil, false
 	}
 	if !validCachedSessionTree(ctx, entry.Session) {
@@ -128,8 +127,7 @@ func loadPartFromRootContext(ctx context.Context, root *os.Root, adapter Source,
 		return nil, false
 	}
 	var entry partEntry
-	decoder := cacheJSON.NewDecoder(&contextReader{ctx: ctx, reader: bytes.NewReader(data)})
-	if decoder.Decode(&entry) != nil || decoder.Decode(&struct{}{}) != io.EOF || entry.Version != partCacheVersion || entry.Agent != adapter.Agent() || entry.Path != path || len(entry.Data) == 0 {
+	if cacheJSON.Unmarshal(data, &entry) != nil || entry.Version != partCacheVersion || entry.Agent != adapter.Agent() || entry.Path != path || len(entry.Data) == 0 {
 		return nil, false
 	}
 	return entry.Data, true

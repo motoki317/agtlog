@@ -76,11 +76,11 @@ func TestCostSerializationCarriesEstimatedRates(t *testing.T) {
 
 func TestSessionTotalUsageIncludesNestedSubagents(t *testing.T) {
 	session := Session{
-		Usage: []Usage{{InputTokens: 10, OutputTokens: 2}},
+		Requests: []RequestUsage{{Usage: Usage{InputTokens: 10, OutputTokens: 2}}},
 		Subagents: []*Session{{
-			Usage: []Usage{{InputTokens: 20, CacheReadTokens: 4}},
+			Requests: []RequestUsage{{Usage: Usage{InputTokens: 20, CacheReadTokens: 4}}},
 			Subagents: []*Session{{
-				Usage: []Usage{{OutputTokens: 3, CacheCreation1hTokens: 5}},
+				Requests: []RequestUsage{{Usage: Usage{OutputTokens: 3, CacheCreation1hTokens: 5}}},
 			}},
 		}},
 	}
@@ -252,9 +252,9 @@ func TestSessionOwnedCostSubtractsDuplicatesAcrossSubagents(t *testing.T) {
 
 func TestSessionOwnedUsageEqualsGrossWithoutDuplicates(t *testing.T) {
 	session := Session{
-		Usage: []Usage{{InputTokens: 10, OutputTokens: 2}},
+		Requests: []RequestUsage{{Usage: Usage{InputTokens: 10, OutputTokens: 2}}},
 		Subagents: []*Session{{
-			Usage: []Usage{{InputTokens: 20, CacheReadTokens: 4}},
+			Requests: []RequestUsage{{Usage: Usage{InputTokens: 20, CacheReadTokens: 4}}},
 		}},
 	}
 
@@ -266,19 +266,19 @@ func TestSessionOwnedUsageEqualsGrossWithoutDuplicates(t *testing.T) {
 
 func TestSessionOwnedUsageSubtractsDuplicatesAcrossSubagents(t *testing.T) {
 	session := Session{
-		Usage: []Usage{{
+		Requests: []RequestUsage{{Usage: Usage{
 			InputTokens: 10, OutputTokens: 5,
 			CacheCreation5mTokens: 6, CacheCreation1hTokens: 7, CacheReadTokens: 8,
-		}},
+		}}},
 		DuplicatedUsage: Usage{
 			InputTokens: 2, OutputTokens: 1,
 			CacheCreation5mTokens: 2, CacheCreation1hTokens: 3, CacheReadTokens: 4,
 		},
 		Subagents: []*Session{{
-			Usage: []Usage{{
+			Requests: []RequestUsage{{Usage: Usage{
 				InputTokens: 20, OutputTokens: 4,
 				CacheCreation5mTokens: 8, CacheCreation1hTokens: 10, CacheReadTokens: 12,
-			}},
+			}}},
 			DuplicatedUsage: Usage{
 				InputTokens: 5, OutputTokens: 1,
 				CacheCreation5mTokens: 3, CacheCreation1hTokens: 4, CacheReadTokens: 5,

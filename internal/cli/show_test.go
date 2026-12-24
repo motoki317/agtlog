@@ -233,12 +233,12 @@ func TestChildRefCollisionDoesNotHideRoot(t *testing.T) {
 
 func TestShowRetainsUnaddressableChildUsage(t *testing.T) {
 	children := []*model.Session{
-		{ID: "thread-duplicate", Agent: model.AgentCodex, AgentPath: "/root/orbit_review", Path: "/fictional/orbit/root.jsonl#first", Usage: []model.Usage{{InputTokens: 2}}},
-		{ID: "thread-duplicate", Agent: model.AgentCodex, AgentPath: "/root/orbit_review", Path: "/fictional/orbit/root.jsonl#second", Usage: []model.Usage{{InputTokens: 3}}},
-		{ID: "thread-duplicate", Agent: model.AgentCodex, AgentPath: "/root/orbit_review", Path: "/fictional/orbit/root.jsonl#third", Usage: []model.Usage{{InputTokens: 4}}},
+		{ID: "thread-duplicate", Agent: model.AgentCodex, AgentPath: "/root/orbit_review", Path: "/fictional/orbit/root.jsonl#first", Requests: []model.RequestUsage{{Usage: model.Usage{InputTokens: 2}}}},
+		{ID: "thread-duplicate", Agent: model.AgentCodex, AgentPath: "/root/orbit_review", Path: "/fictional/orbit/root.jsonl#second", Requests: []model.RequestUsage{{Usage: model.Usage{InputTokens: 3}}}},
+		{ID: "thread-duplicate", Agent: model.AgentCodex, AgentPath: "/root/orbit_review", Path: "/fictional/orbit/root.jsonl#third", Requests: []model.RequestUsage{{Usage: model.Usage{InputTokens: 4}}}},
 	}
 	root := &model.Session{
-		ID: "thread-orbit-root", Agent: model.AgentCodex, Path: "/fictional/orbit/root.jsonl", Usage: []model.Usage{{InputTokens: 1}}, Subagents: children,
+		ID: "thread-orbit-root", Agent: model.AgentCodex, Path: "/fictional/orbit/root.jsonl", Requests: []model.RequestUsage{{Usage: model.Usage{InputTokens: 1}}}, Subagents: children,
 	}
 	registry := &fakeRegistry{sessions: []*model.Session{root}}
 	var output bytes.Buffer
@@ -646,8 +646,8 @@ func TestShowFailsSafelyWhenUnboundedMetadataExceedsBudget(t *testing.T) {
 }
 
 func TestShowTotalsSeparateSelfAndDescendants(t *testing.T) {
-	child := &model.Session{Usage: []model.Usage{{InputTokens: 20}}, Cost: model.Cost{USD: 2, Estimated: true}}
-	root := &model.Session{Usage: []model.Usage{{InputTokens: 10}}, Cost: model.Cost{USD: 1}, Subagents: []*model.Session{child}}
+	child := &model.Session{Requests: []model.RequestUsage{{Usage: model.Usage{InputTokens: 20}}}, Cost: model.Cost{USD: 2, Estimated: true}}
+	root := &model.Session{Requests: []model.RequestUsage{{Usage: model.Usage{InputTokens: 10}}}, Cost: model.Cost{USD: 1}, Subagents: []*model.Session{child}}
 	totals := showTotals(root)
 	if totals.Tokens.Self.Total != 10 || totals.Tokens.Descendants.Total != 20 || totals.Tokens.Total.Total != 30 {
 		t.Fatalf("token totals = %#v", totals.Tokens)

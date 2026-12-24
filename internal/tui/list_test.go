@@ -234,9 +234,9 @@ func TestNumericCellsFitStandardColumns(t *testing.T) {
 		name    string
 		session *model.Session
 	}{
-		{name: "representative", session: &model.Session{UpdatedAt: now.Add(-1_000 * 24 * time.Hour), Usage: []model.Usage{{InputTokens: 1_021_000_000}}, Cost: model.Cost{USD: 1_000_000_000, Estimated: true}}},
-		{name: "rounding boundary", session: &model.Session{Usage: []model.Usage{{InputTokens: 999_999_999}}, Cost: model.Cost{USD: 9_999, Estimated: true}, Subagents: subagents(16)}},
-		{name: "maximum scale", session: &model.Session{Usage: []model.Usage{{InputTokens: int64(^uint64(0) >> 1)}}, Cost: model.Cost{USD: 9_000_000_000_000_000_000, Estimated: true, MissingPricingModels: []string{"future-model"}}, Subagents: subagents(100)}},
+		{name: "representative", session: &model.Session{UpdatedAt: now.Add(-1_000 * 24 * time.Hour), Requests: []model.RequestUsage{{Usage: model.Usage{InputTokens: 1_021_000_000}}}, Cost: model.Cost{USD: 1_000_000_000, Estimated: true}}},
+		{name: "rounding boundary", session: &model.Session{Requests: []model.RequestUsage{{Usage: model.Usage{InputTokens: 999_999_999}}}, Cost: model.Cost{USD: 9_999, Estimated: true}, Subagents: subagents(16)}},
+		{name: "maximum scale", session: &model.Session{Requests: []model.RequestUsage{{Usage: model.Usage{InputTokens: int64(^uint64(0) >> 1)}}}, Cost: model.Cost{USD: 9_000_000_000_000_000_000, Estimated: true, MissingPricingModels: []string{"future-model"}}, Subagents: subagents(100)}},
 	}
 
 	for _, test := range tests {
@@ -435,9 +435,9 @@ func TestHeaderShowsTheSortCycle(t *testing.T) {
 func TestSelectionIdentitySurvivesFilterAndResize(t *testing.T) {
 	now := time.Date(2026, 1, 2, 6, 0, 0, 0, time.UTC)
 	sessions := []*model.Session{
-		{ID: "recent", Agent: model.AgentClaude, Path: "/workspace/recent.jsonl", Title: "Recent lunar survey", StartedAt: now, Usage: []model.Usage{{InputTokens: 10}}},
-		{ID: "target", Agent: model.AgentCodex, Path: "/workspace/target.jsonl", Title: "Target lunar survey", StartedAt: now.Add(-time.Hour), Usage: []model.Usage{{InputTokens: 500}}},
-		{ID: "large", Agent: model.AgentClaude, Path: "/workspace/large.jsonl", Title: "Large ocean survey", StartedAt: now.Add(-2 * time.Hour), Usage: []model.Usage{{InputTokens: 900}}},
+		{ID: "recent", Agent: model.AgentClaude, Path: "/workspace/recent.jsonl", Title: "Recent lunar survey", StartedAt: now, Requests: []model.RequestUsage{{Usage: model.Usage{InputTokens: 10}}}},
+		{ID: "target", Agent: model.AgentCodex, Path: "/workspace/target.jsonl", Title: "Target lunar survey", StartedAt: now.Add(-time.Hour), Requests: []model.RequestUsage{{Usage: model.Usage{InputTokens: 500}}}},
+		{ID: "large", Agent: model.AgentClaude, Path: "/workspace/large.jsonl", Title: "Large ocean survey", StartedAt: now.Add(-2 * time.Hour), Requests: []model.RequestUsage{{Usage: model.Usage{InputTokens: 900}}}},
 	}
 	m := newModelWithClock(sessions, nil, func() time.Time { return now })
 	m = send(m, "up")
@@ -591,12 +591,12 @@ func TestListBackgroundRefreshKeepsVisibleSelectionVisible(t *testing.T) {
 
 func TestSessionUpdateUpsertsRowAndKeepsSelection(t *testing.T) {
 	m := NewModel([]*model.Session{
-		{ID: "first", Agent: model.AgentClaude, Path: "/workspace/first.jsonl", Usage: []model.Usage{{InputTokens: 10}}},
-		{ID: "second", Agent: model.AgentCodex, Path: "/workspace/second.jsonl", Usage: []model.Usage{{InputTokens: 20}}},
+		{ID: "first", Agent: model.AgentClaude, Path: "/workspace/first.jsonl", Requests: []model.RequestUsage{{Usage: model.Usage{InputTokens: 10}}}},
+		{ID: "second", Agent: model.AgentCodex, Path: "/workspace/second.jsonl", Requests: []model.RequestUsage{{Usage: model.Usage{InputTokens: 20}}}},
 	}, nil)
 	m = send(m, "down")
 
-	replacement := &model.Session{ID: "second", Agent: model.AgentCodex, Path: "/workspace/second.jsonl", Usage: []model.Usage{{InputTokens: 300}}}
+	replacement := &model.Session{ID: "second", Agent: model.AgentCodex, Path: "/workspace/second.jsonl", Requests: []model.RequestUsage{{Usage: model.Usage{InputTokens: 300}}}}
 	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 
 	if len(m.sessions) != 2 || m.sessions[1].TotalUsage().InputTokens != 300 {

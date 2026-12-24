@@ -29,7 +29,13 @@ func AttributeOwnership(sessions []*model.Session) {
 }
 
 func attributeOwnershipContext(ctx context.Context, sessions []*model.Session) error {
-	owners := make(map[requestOwnershipKey]*model.Session)
+	requests := 0
+	for _, session := range sessions {
+		if session != nil {
+			requests += len(session.Requests)
+		}
+	}
+	owners := make(map[requestOwnershipKey]*model.Session, requests)
 	for _, session := range sessions {
 		if err := ctx.Err(); err != nil {
 			return err

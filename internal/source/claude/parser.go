@@ -1522,7 +1522,6 @@ func (a *fileAccumulator) finish(ctx context.Context) (*model.Session, map[strin
 		return nil, nil, "", err
 	}
 	session := a.Session
-	session.Usage = nil
 	session.Requests = nil
 	session.Models = nil
 	seenModels := make(map[string]bool)
@@ -1534,7 +1533,6 @@ func (a *fileAccumulator) finish(ctx context.Context) (*model.Session, map[strin
 		if err := ctx.Err(); err != nil {
 			return nil, nil, "", err
 		}
-		session.Usage = append(session.Usage, record.Usage)
 		session.Requests = append(session.Requests, model.RequestUsage{
 			MessageID: record.MessageID,
 			RequestID: record.RequestID,

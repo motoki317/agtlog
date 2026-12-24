@@ -496,24 +496,6 @@ func TestTrimCacheRemovesOnlyStaleTemps(t *testing.T) {
 	}
 }
 
-func TestRegistryRejectsClaudeParserV15CacheFingerprint(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "session.jsonl")
-	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	adapter := &countingSource{path: path}
-	registry := NewRegistry([]Source{adapter}, Options{Workers: 1, CacheDir: t.TempDir()})
-	registry.storeCached(adapter, path, "claude-parser-v15:pricing", &model.Session{ID: "cached-session"}, nil)
-
-	if _, _, ok := registry.loadCached(adapter, path, "claude-parser-v16:pricing"); ok {
-		t.Fatal("loadCached() accepted a claude-parser-v15 entry under v16")
-	}
-	if cacheVersion != 4 {
-		t.Fatalf("cacheVersion = %d, want unchanged schema version 4", cacheVersion)
-	}
-}
-
 func TestRegistryRejectsCachedSessionWithNilDescendant(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	adapter := &countingSource{path: path}
@@ -536,7 +518,10 @@ func TestRegistryRejectsCacheEntryTrailingJSON(t *testing.T) {
 	}
 	adapter := &countingSource{path: path}
 	registry := NewRegistry([]Source{adapter}, Options{Workers: 1, CacheDir: t.TempDir()})
-	registry.storeCached(adapter, path, "fingerprint", &model.Session{ID: "cached-session"}, nil)
+	registry.storeCached(adapter, path, "fingerprint", &model.Session{ID: "cached-session", Path: path}, nil)
+	if _, _, ok := registry.loadCached(adapter, path, "fingerprint"); !ok {
+		t.Fatal("loadCached() rejected the intact entry")
+	}
 
 	file, err := os.OpenFile(registry.cachePath(adapter, path), os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
@@ -925,8 +910,8 @@ func TestRegistryRefusesDetailOutsideRegisteredRoots(t *testing.T) {
 }
 
 func TestRegistryLinksSubagentSummariesAndKeepsOnlyTopLevel(t *testing.T) {
-	child := &model.Session{ID: "child", ParentID: "root", Agent: model.AgentCodex, Path: "/fictional/child.jsonl", Messages: 1, Usage: []model.Usage{{InputTokens: 20}}, Cost: model.Cost{USD: 2, Estimated: true}}
-	parent := &model.Session{ID: "root", Agent: model.AgentCodex, Path: "/fictional/root.jsonl", Usage: []model.Usage{{InputTokens: 10}}, Cost: model.Cost{USD: 1, Estimated: true}, Subagents: []*model.Session{{ID: "child", Agent: model.AgentCodex}}}
+	child := &model.Session{ID: "child", ParentID: "root", Agent: model.AgentCodex, Path: "/fictional/child.jsonl", Messages: 1, Requests: []model.RequestUsage{{Usage: model.Usage{InputTokens: 20}}}, Cost: model.Cost{USD: 2, Estimated: true}}
+	parent := &model.Session{ID: "root", Agent: model.AgentCodex, Path: "/fictional/root.jsonl", Requests: []model.RequestUsage{{Usage: model.Usage{InputTokens: 10}}}, Cost: model.Cost{USD: 1, Estimated: true}, Subagents: []*model.Session{{ID: "child", Agent: model.AgentCodex}}}
 	adapter := graphSource{sessions: map[string]*model.Session{parent.Path: parent, child.Path: child}}
 	registry := NewRegistry([]Source{adapter}, Options{Workers: 2})
 

@@ -15,7 +15,6 @@ import (
 func ledgerSession(s Session, requests ...RequestUsage) *Session {
 	s.Requests = requests
 	for _, r := range requests {
-		s.Usage = append(s.Usage, r.Usage)
 		s.Cost.USD += r.USD
 	}
 	return &s

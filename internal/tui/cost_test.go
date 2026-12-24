@@ -16,7 +16,7 @@ import (
 // ledgerSession gives session one request per usage and prices them as its adapter
 // does. Only the Claude and FreeHand adapters take a CostUSD over the rates in table.
 func ledgerSession(session *model.Session, table cost.Table, usages ...model.Usage) *model.Session {
-	session.Usage, session.Requests = usages, nil
+	session.Requests = nil
 	for _, usage := range usages {
 		session.Requests = append(session.Requests, model.RequestUsage{Usage: usage})
 	}

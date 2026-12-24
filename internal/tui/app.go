@@ -1012,7 +1012,6 @@ func cloneSessionGraph(session *model.Session, cloned map[*model.Session]*model.
 	copy := *session
 	cloned[session] = &copy
 	copy.Models = append([]string(nil), session.Models...)
-	copy.Usage = append([]model.Usage(nil), session.Usage...)
 	copy.ModelCosts = make(map[string]float64, len(session.ModelCosts))
 	for name, cost := range session.ModelCosts {
 		copy.ModelCosts[name] = cost

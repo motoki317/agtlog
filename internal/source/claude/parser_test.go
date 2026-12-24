@@ -1072,14 +1072,14 @@ func TestParseBuildsDeduplicatedBillableUsage(t *testing.T) {
 		CacheReadTokens:       5,
 	}
 	var ownUsage model.Usage
-	for _, usage := range session.Usage {
-		ownUsage = ownUsage.Add(usage)
+	for _, request := range session.Requests {
+		ownUsage = ownUsage.Add(request.Usage)
 	}
 	if !reflect.DeepEqual(session.Models, wantModels) {
 		t.Errorf("Parse().Models = %v, want %v", session.Models, wantModels)
 	}
-	if len(session.Usage) != 2 || !reflect.DeepEqual(ownUsage, wantUsage) {
-		t.Errorf("Parse().Usage = %#v, total %#v, want two records totaling %#v", session.Usage, ownUsage, wantUsage)
+	if len(session.Requests) != 2 || !reflect.DeepEqual(ownUsage, wantUsage) {
+		t.Errorf("Parse().Requests = %#v, total %#v, want two records totaling %#v", session.Requests, ownUsage, wantUsage)
 	}
 	wantRequests := []model.RequestUsage{
 		{
@@ -1363,8 +1363,8 @@ func TestParseSkipsOversizedRecordAndContinues(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
-	if len(session.Usage) != 1 || session.Usage[0].InputTokens != 3 {
-		t.Fatalf("Parse().Usage = %#v, want later usage record", session.Usage)
+	if len(session.Requests) != 1 || session.Requests[0].Usage.InputTokens != 3 {
+		t.Fatalf("Parse().Requests = %#v, want later usage record", session.Requests)
 	}
 }
 
@@ -1382,8 +1382,8 @@ func TestParseSkipsNegativeUsageRecord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
-	if len(session.Usage) != 1 || session.Usage[0].InputTokens != 3 {
-		t.Fatalf("Parse().Usage = %#v, want only valid usage", session.Usage)
+	if len(session.Requests) != 1 || session.Requests[0].Usage.InputTokens != 3 {
+		t.Fatalf("Parse().Requests = %#v, want only valid usage", session.Requests)
 	}
 }
 
