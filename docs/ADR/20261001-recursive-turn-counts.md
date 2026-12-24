@@ -24,8 +24,8 @@ every assistant `tool_use` block as a tool call, including Agent, Task, and Work
 tool-only assistant record adds tool calls but no messages. Codex counts `user_message` and
 `agent_message` events as messages, including `item_completed` events that wrap a user or agent
 message item. It counts `function_call` and `custom_tool_call` response items as tool calls. Codex
-counts neither messages nor tool calls inside the
-[fork replay prefix](./20260726-codex-usage-ledger.md).
+counts neither messages nor tool calls inside the fork replay prefix or before the bridge of a subagent,
+because both repeat the parent ([usage ledger](./20260726-codex-usage-ledger.md)).
 
 The TUI Sessions and Subagents tables show recursive `TURNS` counts. The Subagents table replaced
 its former `TOKENS` column with a `TURNS` column 5 cells wide, as in Sessions. The activity columns
