@@ -585,9 +585,7 @@ func claudeResultSummary(toolName, result string, isError bool) string {
 	if toolName != "Bash" {
 		return result
 	}
-	const marker = "Exit code "
-	if start := strings.Index(result, marker); start >= 0 {
-		value := result[start+len(marker):]
+	if value, failed := strings.CutPrefix(strings.TrimPrefix(result, "Error: "), "Exit code "); failed {
 		if end := strings.IndexAny(value, " \r\n"); end >= 0 {
 			value = value[:end]
 		}
