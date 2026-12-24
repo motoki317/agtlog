@@ -57,7 +57,7 @@ func addressableGraph(roots []*model.Session, diagnostics []commandDiagnostic) (
 			continue
 		}
 		reported[node.session] = true
-		diagnostics = append(diagnostics, commandDiagnostic{agent: node.session.Agent, path: node.session.Path, err: errors.New(message), code: "unaddressable_session"})
+		diagnostics = append(diagnostics, commandDiagnostic{agent: node.session.Agent, path: node.session.Path, err: errors.New(message), code: "unaddressable_session", node: node})
 	}
 	valid := make([]*model.Session, 0, len(roots))
 	for _, root := range roots {
@@ -157,7 +157,7 @@ func resolveSelector(selector string, nodes []graphNode, diagnostics []commandDi
 				continue
 			}
 			if diagnostic.code == "unaddressable_session" {
-				return graphNode{}, runtimeError("unaddressable_session", "the selected session cannot be addressed: "+diagnostic.err.Error())
+				return graphNode{}, unaddressableSelection(diagnostic)
 			}
 			if diagnostic.code == "unreadable_session" {
 				return graphNode{}, runtimeError("unreadable_session", fmt.Sprintf("the selected session could not be read: %v", diagnostic.err))
@@ -170,6 +170,11 @@ func resolveSelector(selector string, nodes []graphNode, diagnostics []commandDi
 	if len(exact) > 0 {
 		return uniqueSelector(selector, exact)
 	}
+	for _, diagnostic := range diagnostics {
+		if diagnostic.code == "unaddressable_session" && (diagnostic.node.ref == selector || selector != "" && selectorEligible(diagnostic.node) && diagnostic.node.session.ID == selector) {
+			return graphNode{}, unaddressableSelection(diagnostic)
+		}
+	}
 	if len([]rune(selector)) < 6 {
 		return graphNode{}, UsageError(fmt.Sprintf("selector %q matches no session ID, and an ID prefix needs at least 6 characters", selector))
 	}
@@ -179,7 +184,16 @@ func resolveSelector(selector string, nodes []graphNode, diagnostics []commandDi
 	if len(prefix) > 0 {
 		return uniqueSelector(selector, prefix)
 	}
+	for _, diagnostic := range diagnostics {
+		if diagnostic.code == "unaddressable_session" && selectorEligible(diagnostic.node) && strings.HasPrefix(diagnostic.node.session.ID, selector) {
+			return graphNode{}, unaddressableSelection(diagnostic)
+		}
+	}
 	return graphNode{}, resolutionError("not_found", "no session matches the selector", nil)
+}
+
+func unaddressableSelection(diagnostic commandDiagnostic) error {
+	return runtimeError("unaddressable_session", "the selected session cannot be addressed: "+diagnostic.err.Error())
 }
 
 // selectorEligible rejects an inline child whose ID only repeats its ref path

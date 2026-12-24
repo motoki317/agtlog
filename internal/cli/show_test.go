@@ -423,6 +423,40 @@ func TestShowPathReportsUnaddressableSessionAccurately(t *testing.T) {
 	}
 }
 
+func TestSelectorReportsDivergedCopiesAsUnaddressable(t *testing.T) {
+	copies := make([]*model.Session, 2)
+	for index, home := range []string{"/homes/east", "/homes/west"} {
+		copies[index] = &model.Session{
+			ID: "session-orbit", Agent: model.AgentClaude, Path: home + "/session-orbit.jsonl", Title: home,
+			Subagents: []*model.Session{{ID: "reviewer", Agent: model.AgentClaude, Path: home + "/session-orbit/subagents/agent-reviewer.jsonl"}},
+		}
+	}
+	unnamed := &model.Session{Agent: model.AgentClaude, Path: "/homes/east/unnamed.jsonl"}
+	longer := &model.Session{ID: "reviewer-notes", Agent: model.AgentClaude, Path: "/homes/east/reviewer-notes.jsonl"}
+	registry := &fakeRegistry{sessions: append(copies, unnamed, longer)}
+	for _, test := range []struct{ selector, code string }{
+		{selector: "claude:session-orbit", code: "unaddressable_session"},
+		{selector: "claude:session-orbit#reviewer", code: "unaddressable_session"},
+		{selector: "session-orbit", code: "unaddressable_session"},
+		{selector: "session-o", code: "unaddressable_session"},
+		{selector: "reviewer", code: "unaddressable_session"},
+		{selector: "session-x", code: "not_found"},
+		{selector: "", code: "usage"},
+	} {
+		for _, args := range [][]string{{"show", test.selector}, {"search", "relay", "--session=" + test.selector}} {
+			if test.selector == "" && args[0] == "search" {
+				continue
+			}
+			t.Run(strings.Join(args, " "), func(t *testing.T) {
+				err := Execute(context.Background(), args, io.Discard, io.Discard, func(context.Context, Options) (Registry, error) { return registry, nil })
+				if errorCode(err) != test.code {
+					t.Fatalf("error = %v, want %s", err, test.code)
+				}
+			})
+		}
+	}
+}
+
 func TestShowOperandTolerantFlagsAndFilteredPagination(t *testing.T) {
 	zone := time.FixedZone("fictional", 3*60*60)
 	session := &model.Session{
