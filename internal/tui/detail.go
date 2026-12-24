@@ -212,15 +212,18 @@ func (d *detailState) build(pos anchor) {
 	d.passive = d.lines[0].key == ""
 	d.newestLast = d.tab == tabTimeline || d.tab == tabSubagents && d.sort.newestLast()
 
-	row := pos.row
+	row, found := pos.row, false
 	for i, r := range d.rendered {
 		if pos.key != "" && r.line.key == pos.key {
-			row = i
+			row, found = i, true
 			for row < i+pos.within && row+1 < len(d.rendered) && d.rendered[row+1].owner == i {
 				row++
 			}
 			break
 		}
+	}
+	if !found && d.tab != tabTimeline { // The text that is being read must not move.
+		pos.key = ""
 	}
 	if pos.tail {
 		row = len(d.rendered) - 1

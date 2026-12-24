@@ -537,6 +537,45 @@ func TestANewSessionKeepsTheFocus(t *testing.T) {
 	}
 }
 
+func TestFocusOfAGoneRow(t *testing.T) {
+	update := func(m Model, change func(root *model.Session)) Model {
+		root := cloneSession(m.sessions[len(m.sessions)-1])
+		change(root)
+		return send(m, source.SessionUpdate{Sessions: []*model.Session{root}})
+	}
+	// A page shows 9 subagents.
+	for _, count := range []int{6, 30} {
+		for sort, start := range map[string]int{"STARTED": count - 3, "TITLE": 0} {
+			m := openSubagents(inputModel(count))
+			if sort != "STARTED" {
+				m = send(m, use(sort))
+			}
+			m = update(send(m, row(1)), func(root *model.Session) {
+				root.Subagents = slices.Delete(root.Subagents, 1, 2)
+			})
+			if want := fmt.Sprint("‹Subagents ", start); where(m) != want {
+				t.Errorf("%d by %s: focus at %q, want %q:\n%s", count, sort, where(m), want, view(m))
+			}
+		}
+	}
+
+	m := send(NewModel([]*model.Session{paidSession("Sun", model.AgentClaude, map[string]float64{"atlas": 3, "comet": 2, "orbit": 1})}, nil),
+		tea.WindowSizeMsg{Width: 80, Height: 12}, "enter", use("Cost"))
+	atlas := slices.IndexFunc(m.detail.(*detailState).lines, func(line detailLine) bool { return strings.Contains(line.text, "atlas") })
+	m = send(m, row(atlas), source.SessionUpdate{Sessions: []*model.Session{paidSession("Sun", model.AgentClaude, map[string]float64{"comet": 2, "orbit": 1})}})
+	if where(m) != "‹Cost 0" {
+		t.Errorf("focus at %q, want the total:\n%s", where(m), view(m))
+	}
+
+	// A subagent gets another identity when its own log arrives.
+	m = inputModel(30)
+	m.sessions[29].Events[4] = model.Event{Kind: model.EventSubagent, Subagent: m.sessions[4]}
+	m = update(send(m, "enter", row(4)), func(root *model.Session) { root.Events[4].Subagent.Path = "found" })
+	if where(m) != "‹Timeline 4" {
+		t.Errorf("the text that is read moves to %q:\n%s", where(m), view(m))
+	}
+}
+
 func TestFrameHoldsAtEverySize(t *testing.T) {
 	for _, screen := range screens {
 		for _, width := range []int{1, 2, 3, 4, 5, 8, 12, 20, 24, 40, 60, 80, 120, 200} {
