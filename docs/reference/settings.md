@@ -30,7 +30,7 @@ FreeHand logs live under `sessions`. Set `FREEHAND_HOME` to replace `~/.freehand
 
 ### `--no-watch`
 
-Disable live following. By default the list updates as logs change. Without it, a `refresh` control beside the filter reads them again.
+Do not update the list when logs change. A `refresh` control beside the filter then reads them again.
 
 ### `--theme`, `AGTLOG_THEME`
 

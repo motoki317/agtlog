@@ -18,6 +18,7 @@
 - `internal/source/jsonl` reads size-bounded JSONL lines with their byte offsets and decodes
   records.
 - `internal/source/internal` holds shared adapter root normalization.
+- `internal/cachedir` opens the cache directory, and refuses one that is shared or inside an agent home.
 - `internal/logfile` checks file type and identity when opening regular files for source and pricing reads.
 - `internal/cli` implements the subcommands. `docs/cli.md` is their versioned JSON contract.
 - `internal/tui` contains the top screen, the detail screens, and their styles. Each screen describes
@@ -33,7 +34,8 @@ Run `just` to list the recipes. Every commit must pass `just pre-commit`: the bu
 `go vet`, the leak check, and `go test ./...`. The Nix dev shell installs a Git hook that runs
 it. If a commit changes `go.mod`, `go.sum`, `flake.nix`, or `flake.lock`, the hook also runs
 `just nix-build`. If that build reports a hash mismatch after a dependency change, update
-`vendorHash` in `flake.nix`. CI runs `just pre-commit` and `just test-race`.
+`vendorHash` in `flake.nix`. CI runs `just pre-commit` and
+`just test-race`, and tests `internal/cachedir` on macOS when it changes.
 
 Builds set `CGO_ENABLED=0`, so a dependency must not need cgo. Only `just test-race` enables cgo,
 because the race detector needs it.

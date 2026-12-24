@@ -18,7 +18,7 @@ Filters, checkboxes, and column headers stand above the rows. Press `↑` on the
 
 ## Filter sessions
 
-Click the filter field and type. The filter matches the agent, the project, and the title, and it applies to Overview, Sessions, and Cost. `enter` returns to the rows and keeps the filter. `esc` or `×` clears it. The agent choice next to the field limits all three tabs to one agent.
+Click the filter field and type. The filter matches the agent, the project, and the title, and it applies to Overview, Sessions, and Cost. `enter` or `esc` returns to the rows and keeps the filter. A second `esc`, or `×`, clears it. The agent choice next to the field limits all three tabs to one agent.
 
 ## Sort a table
 

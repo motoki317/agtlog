@@ -24,9 +24,9 @@ values.
 The watcher used fsnotify and a stat-based rescan every two seconds. [Poll the
 logs](./20261224-poll-the-logs.md) replaced both.
 
-We parse each changed session from the beginning, and a Claude subagent path maps back to its parent
-session. Two later records changed the Codex path. [Codex summary
-checkpoints](./20260822-codex-summary-checkpoints.md) resumes a Codex summary from a checkpoint, and
+A Claude subagent path maps back to its parent session. We parsed each changed session from the
+beginning, until [Codex summary checkpoints](./20260822-codex-summary-checkpoints.md) and [Claude part
+checkpoints](./20261115-claude-part-checkpoints.md) let a parse resume where the last one ended. For Codex,
 the [follow session index](./20260822-follow-session-index.md) rebuilds the Codex session graph from
 cached parser output instead of a full discovery.
 
