@@ -235,12 +235,15 @@ func rawUnavailableMessage(err error) string {
 	return "raw unavailable: read failed"
 }
 
-func terminalSafeRawRecord(raw []byte) string {
+// terminalSafeRawRecord doubles a backslash that would read as one of its own
+// escapes. Valid JSON needs none of this, because it holds a backslash only in an
+// escape, and the doubled one would be a different value.
+func terminalSafeRawRecord(raw []byte, validJSON bool) string {
 	var safe strings.Builder
 	safe.Grow(len(raw))
 	for len(raw) > 0 {
 		if raw[0] < utf8.RuneSelf {
-			if raw[0] == '\\' {
+			if raw[0] == '\\' && !validJSON {
 				run := 1
 				for run < len(raw) && raw[run] == '\\' {
 					run++
@@ -296,12 +299,12 @@ func terminalSafeRawRecord(raw []byte) string {
 func terminalSafePrettyRawRecordLines(raw []byte) []string {
 	var indented bytes.Buffer
 	if err := json.Indent(&indented, raw, "", "  "); err != nil {
-		return []string{terminalSafeRawRecord(raw)}
+		return []string{terminalSafeRawRecord(raw, false)}
 	}
 	lines := bytes.Split(indented.Bytes(), []byte{'\n'})
 	safe := make([]string, len(lines))
 	for index, line := range lines {
-		safe[index] = terminalSafeRawRecord(line)
+		safe[index] = terminalSafeRawRecord(line, true)
 	}
 	return safe
 }
