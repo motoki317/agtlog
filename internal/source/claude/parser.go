@@ -182,13 +182,15 @@ func (p Parser) ParseWithDiagnosticsContext(ctx context.Context, path string, re
 	return p.parseSummary(ctx, path, report, partCache{})
 }
 
-func (p Parser) ParseWithPartsContext(ctx context.Context, path string, report func(string, error), load func(string) ([]byte, bool), store func(string, []byte)) (*model.Session, error) {
-	return p.parseSummary(ctx, path, report, partCache{load: load, store: store})
+func (p Parser) ParseWithPartsContext(ctx context.Context, path string, report func(string, error), memory map[string]any, load func(string) ([]byte, bool), store func(string, any)) (*model.Session, error) {
+	return p.parseSummary(ctx, path, report, partCache{memory: memory, load: load, store: store})
 }
 
+// A nil load parses without parts. A nil store keeps new parts in memory only.
 type partCache struct {
+	memory     map[string]any
 	load       func(string) ([]byte, bool)
-	store      func(string, []byte)
+	store      func(string, any)
 	afterParse func(previous, part *filePart)
 }
 

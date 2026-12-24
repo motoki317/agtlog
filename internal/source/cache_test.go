@@ -1240,7 +1240,7 @@ func TestRegistryDoesNotCacheFileChangedDuringResumableParse(t *testing.T) {
 	adapter := &changingResumableFingerprintSource{changingFingerprintSource: changingFingerprintSource{countingSource: countingSource{path: path, agent: model.AgentCodex}}}
 	registry := NewRegistry([]Source{adapter}, Options{Workers: 1, CacheDir: t.TempDir()})
 
-	sessions, failed := registry.refresh(context.Background(), []string{path}, make(followCheckpointIndex))
+	sessions, failed := registry.refresh(context.Background(), []string{path}, make(followedLogs))
 	if len(sessions) != 1 || len(failed) != 0 {
 		t.Fatalf("refresh() = sessions %#v, failed %v", sessions, failed)
 	}

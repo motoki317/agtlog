@@ -15,7 +15,7 @@ append to an active session's main transcript repeated it.
 
 [Codex summary checkpoints](./20260822-codex-summary-checkpoints.md) already resume a grown Codex
 rollout after its last validated complete line, from state that the follower keeps in memory. This
-record reuses its checks and rejects its in-memory storage.
+record reuses its checks but stores the state on disk.
 
 # Decision
 
@@ -57,6 +57,12 @@ After the scan, a resumed parse runs the post-scan checks of
 parser parses the file from byte 0. Both adapters take the checkpoint type, the load checks, and the
 hash helpers from `internal/source/jsonl`.
 
+The live follower also keeps the decoded parts of each session that it refreshes in memory, and
+writes the parts and the summary of a session to disk at most once a minute. An active session
+changes every second, and one refresh decoded the parts of all its transcripts and wrote megabytes.
+On a session with 1.6 GB of subagent transcripts, this lowered the cost of one appended line from
+about 200 ms to 65 ms of CPU time, and from 4 MB to 0.3 MB of writes.
+
 # Consequences
 
 Three rounds timed a build with parts only and a build with this record back to back on the same
@@ -95,7 +101,7 @@ every stale summary.
 
 # Alternatives
 
-We rejected keeping Claude resume state in memory, as the Codex follower does. `show` and `list`
+We rejected keeping Claude resume state only in memory, as the Codex follower does. `show` and `list`
 start a new process on every run, so they get nothing from it.
 
 The Codex record rejected persistence because accumulator state is private to the parser and valid

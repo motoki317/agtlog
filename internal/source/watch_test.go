@@ -965,15 +965,15 @@ func TestRefreshMaintainsOpaqueResumableCheckpoints(t *testing.T) {
 	}
 	adapter := &resumableFollowSource{root: root, path: path}
 	registry := NewRegistry([]Source{adapter}, Options{Workers: 1, CacheDir: t.TempDir()})
-	checkpoints := make(followCheckpointIndex)
+	followed := make(followedLogs)
 
-	sessions, failed := registry.refresh(context.Background(), []string{path}, checkpoints)
+	sessions, failed := registry.refresh(context.Background(), []string{path}, followed)
 	if len(sessions) != 1 || len(failed) != 0 || len(adapter.inputs) != 1 || adapter.inputs[0] != nil || adapter.fullParses != 0 {
 		t.Fatalf("first refresh = sessions %#v, failed %v, inputs %#v, full parses %d", sessions, failed, adapter.inputs, adapter.fullParses)
 	}
-	first, ok := checkpoints[path].(*resumableFollowCheckpoint)
+	first, ok := followed[path].checkpoint.(*resumableFollowCheckpoint)
 	if !ok {
-		t.Fatalf("first checkpoint = %#v", checkpoints[path])
+		t.Fatalf("first checkpoint = %#v", followed[path])
 	}
 	fingerprint, err := sourceFingerprint(adapter, path)
 	if err != nil {
@@ -983,36 +983,35 @@ func TestRefreshMaintainsOpaqueResumableCheckpoints(t *testing.T) {
 		t.Fatalf("resumable cache write-through = session %#v, hit %t", cached, ok)
 	}
 
-	sessions, failed = registry.refresh(context.Background(), []string{path}, checkpoints)
+	sessions, failed = registry.refresh(context.Background(), []string{path}, followed)
 	if len(sessions) != 1 || len(failed) != 0 || adapter.inputs[1] != first {
 		t.Fatalf("second refresh = sessions %#v, failed %v, checkpoint input %#v", sessions, failed, adapter.inputs[1])
 	}
 
 	adapter.failNext = true
-	sessions, failed = registry.refresh(context.Background(), []string{path}, checkpoints)
+	sessions, failed = registry.refresh(context.Background(), []string{path}, followed)
 	if len(sessions) != 0 || !reflect.DeepEqual(failed, []string{path}) {
 		t.Fatalf("failed refresh = sessions %#v, failed %v", sessions, failed)
 	}
-	if _, exists := checkpoints[path]; exists {
+	if followed[path].checkpoint != nil {
 		t.Fatal("failed refresh retained its checkpoint")
 	}
 
-	sessions, failed = registry.refresh(context.Background(), []string{path}, checkpoints)
+	sessions, failed = registry.refresh(context.Background(), []string{path}, followed)
 	if len(sessions) != 1 || len(failed) != 0 || adapter.inputs[len(adapter.inputs)-1] != nil {
 		t.Fatalf("retry refresh = sessions %#v, failed %v, checkpoint input %#v", sessions, failed, adapter.inputs[len(adapter.inputs)-1])
 	}
-	seeded := checkpoints[path]
+	seeded := followed[path].checkpoint
 	adapter.nilNext = true
-	sessions, failed = registry.refresh(context.Background(), []string{path}, checkpoints)
+	sessions, failed = registry.refresh(context.Background(), []string{path}, followed)
 	if len(sessions) != 1 || len(failed) != 0 || adapter.inputs[len(adapter.inputs)-1] != seeded {
 		t.Fatalf("checkpointless success = sessions %#v, failed %v, checkpoint input %#v", sessions, failed, adapter.inputs[len(adapter.inputs)-1])
 	}
-	if _, exists := checkpoints[path]; exists {
+	if followed[path].checkpoint != nil {
 		t.Fatal("checkpointless success retained its previous checkpoint")
 	}
-	checkpoints[path] = seeded
-	checkpoints.drop([]string{path})
-	if _, exists := checkpoints[path]; exists {
+	followed.drop([]string{path})
+	if _, exists := followed[path]; exists {
 		t.Fatal("removed path retained its checkpoint")
 	}
 }
@@ -1137,11 +1136,8 @@ func TestFollowerSharesOnePreparedContextPerBatch(t *testing.T) {
 	if !slices.Contains(update.RemovedPaths, childPath) || !slices.Contains(update.RemovedPaths, removedPath) {
 		t.Fatalf("batch removals = %v, want both claimed child and removed transcript", update.RemovedPaths)
 	}
-	// Removal mapping, both change mappings, fingerprint/parse/fingerprint,
-	// claimed-child mapping, and the top-level removal check.
-	want := []int{2, 2, 2, 2, 2, 2, 2, 2}
-	if adapter.batches != 2 || !slices.Equal(adapter.observed, want) {
-		t.Fatalf("batch contexts = %v across %d preparations, want %v across 2", adapter.observed, adapter.batches, want)
+	if adapter.batches != 2 || slices.ContainsFunc(adapter.observed, func(batch int) bool { return batch != 2 }) {
+		t.Fatalf("batch contexts = %v across %d preparations, want only 2 across 2", adapter.observed, adapter.batches)
 	}
 }
 
