@@ -541,7 +541,7 @@ func newTextMatcher(pattern string, regex, caseSensitive bool) (textMatcher, err
 	}
 	expression := pattern
 	if !caseSensitive {
-		expression = "(?i:" + pattern + ")"
+		expression = "(?i)" + pattern
 	}
 	compiled, err := regexp.Compile(expression)
 	if err != nil {
