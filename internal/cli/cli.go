@@ -36,6 +36,8 @@ type commandDiagnostic struct {
 	path  string
 	err   error
 	code  string
+	// node is set only for an unaddressable session.
+	node graphNode
 }
 
 func commandDiagnostics(diagnostics []source.DiscoveryDiagnostic) []commandDiagnostic {
