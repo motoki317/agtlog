@@ -111,7 +111,7 @@ func textExpandable(text string) bool {
 		}
 		seen = true
 	}
-	return ansi.StringWidth(strings.TrimSpace(text)) > timelinePreviewCap
+	return cells.StringWidth(strings.TrimSpace(text)) > timelinePreviewCap
 }
 
 func (d *detailState) userPromptLines(event model.Event, key string, context int64) []detailLine {
@@ -157,12 +157,12 @@ func composeMetricRow(left, metrics string, width int) string {
 	if metrics == "" {
 		return fitPlain(left, width, false)
 	}
-	metricWidth := ansi.StringWidth(metrics)
+	metricWidth := cells.StringWidth(metrics)
 	if metricWidth+1 >= width {
 		return fitPlain(metrics, width, true)
 	}
-	left = ansi.Truncate(left, width-metricWidth-1, "…")
-	pad := width - ansi.StringWidth(left) - metricWidth
+	left = truncate(left, width-metricWidth-1, "…")
+	pad := width - cells.StringWidth(left) - metricWidth
 	return left + strings.Repeat(" ", pad) + metrics
 }
 
@@ -196,7 +196,7 @@ func (d *detailState) eventLines(session *model.Session, event model.Event, key 
 		if title == "" {
 			title = firstLine(event.Subagent.Title)
 		}
-		title = ansi.Truncate(title, 28, "…")
+		title = truncate(title, 28, "…")
 		typeLabel := glyphSubagent + " " + toolName
 		text := childMarker + typeLabel + "(" + title + ")"
 		if model := model.TerminalLine(shortModels(event.Subagent), 96); model != "" {

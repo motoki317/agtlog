@@ -6,12 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
-	"github.com/muesli/termenv"
 )
 
 func newBodyCursorModel(t *testing.T) Model {
@@ -90,7 +88,7 @@ func TestTimelineLastLineCursorFollowsLiveTail(t *testing.T) {
 	grown.Events = append(grown.Events, model.Event{Kind: model.EventAssistantText, Text: "Newest report\nNewest body row"})
 	m = send(m, source.SessionUpdate{Sessions: []*model.Session{grown}})
 	detail = detailStateFromScreen(t, m.detail)
-	if detail.cursor != len(detail.rendered)-1 || !detail.followingTail() || !strings.Contains(ansi.Strip(m.View()), "Newest body row") {
+	if detail.cursor != len(detail.rendered)-1 || !detail.followingTail() || !strings.Contains(ansi.Strip(m.View().Content), "Newest body row") {
 		t.Fatal("a followed live append must select and reveal the new final body line")
 	}
 }
@@ -111,7 +109,7 @@ func TestTimelineTailCursorStaysVisibleAfterWrappedBody(t *testing.T) {
 				m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 			}
 			detail := detailStateFromScreen(t, m.detail)
-			if detail.cursor != len(detail.rendered)-1 || !detail.followingTail() || !strings.Contains(ansi.Strip(m.View()), "FINAL BODY LINE") {
+			if detail.cursor != len(detail.rendered)-1 || !detail.followingTail() || !strings.Contains(ansi.Strip(m.View().Content), "FINAL BODY LINE") {
 				t.Fatalf("tail cursor line=%d viewport=%d..%d, want final body visible", detail.cursor, detail.offset, detail.offset+detail.page-1)
 			}
 		})
@@ -195,9 +193,6 @@ func TestTimelineClickSelectsBodyLine(t *testing.T) {
 }
 
 func TestTimelineHighlightsOneWrappedRow(t *testing.T) {
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
 	detail := newDetailState(&model.Session{ID: "survey", Agent: model.AgentCodex, Events: []model.Event{{Kind: model.EventAssistantText, Text: "first body\n" + strings.Repeat("wrapped prose ", 4) + "\nlast body"}}}, 28, 16, newStyles(Theme{Name: "mono"}))
 	detail.expandAll(true)
 	detail.place(2)

@@ -15,8 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/model"
@@ -140,7 +140,7 @@ func TestWindowSizeResizesItemAndParentDetailScreens(t *testing.T) {
 	if parent.width != 104 || parent.height != 31 {
 		t.Fatalf("resized item parent = %dx%d, want 104x31", parent.width, parent.height)
 	}
-	for number, line := range strings.Split(m.View(), "\n") {
+	for number, line := range strings.Split(m.View().Content, "\n") {
 		if width := ansi.StringWidth(line); width > 104 {
 			t.Fatalf("resized item line %d width = %d, want <= 104: %q", number+1, width, line)
 		}
@@ -163,7 +163,7 @@ func TestNestedSubagentDrillAccumulatesBreadcrumbs(t *testing.T) {
 	if detailStateFromScreen(t, m.detail).session != verifier || len(m.detailStack) != 2 {
 		t.Fatalf("nested drill detail=%q stack=%d, want verifier over two parents", detailStateFromScreen(t, m.detail).session.ID, len(m.detailStack))
 	}
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "starship › Plan route › Scout ridge › Verify cavern ") {
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "starship › Plan route › Scout ridge › Verify cavern ") {
 		t.Fatalf("nested drill missing accumulated breadcrumb:\n%s", view)
 	}
 }
@@ -671,12 +671,12 @@ func TestLoadingSummaryTabsRemainInteractiveForRootAndChild(t *testing.T) {
 			if cmd == nil {
 				t.Fatal("open returned no node-load command")
 			}
-			if view := ansi.Strip(m.View()); !strings.Contains(view, "Loading timeline…") {
+			if view := ansi.Strip(m.View().Content); !strings.Contains(view, "Loading timeline…") {
 				t.Fatalf("Timeline did not show the loading placeholder:\n%s", view)
 			}
 
 			m = clickText(t, m, "Subagents (")
-			view := ansi.Strip(m.View())
+			view := ansi.Strip(m.View().Content)
 			if detail := detailStateFromScreen(t, m.detail); detail.tab != tabSubagents || !strings.Contains(view, test.firstChild) || strings.Contains(view, "Loading timeline…") {
 				t.Fatalf("loading Subagents table did not render summary rows: tab=%v\n%s", detail.tab, view)
 			}
@@ -693,7 +693,7 @@ func TestLoadingSummaryTabsRemainInteractiveForRootAndChild(t *testing.T) {
 				t.Fatalf("load discarded the Subagents state: tab=%v focus=%q offset=%d", detail.tab, detail.focusKey(), detail.offset)
 			}
 			m = clickText(t, m, "Timeline")
-			if view := ansi.Strip(m.View()); detailStateFromScreen(t, m.detail).tab != tabTimeline || !strings.Contains(view, "Loaded on open") {
+			if view := ansi.Strip(m.View().Content); detailStateFromScreen(t, m.detail).tab != tabTimeline || !strings.Contains(view, "Loaded on open") {
 				t.Fatalf("loaded Timeline did not expose node events:\n%s", view)
 			}
 		})
@@ -861,7 +861,7 @@ func TestMaximumSupportedSubagentDepthDrillsDirectly(t *testing.T) {
 		t.Fatalf("deep direct drill: session=%q stack=%d crumbs=%d", detailStateFromScreen(t, m.detail).session.ID, len(m.detailStack), len(detailStateFromScreen(t, m.detail).crumbs))
 	}
 	m = send(m, tea.WindowSizeMsg{Width: 1, Height: 3})
-	for number, line := range strings.Split(m.View(), "\n") {
+	for number, line := range strings.Split(m.View().Content, "\n") {
 		if width := ansi.StringWidth(line); width > 1 {
 			t.Fatalf("deep drill line %d width = %d, want <= 1: %q", number+1, width, line)
 		}
@@ -881,13 +881,12 @@ func TestEnterOnSubagentsTabDrillsIntoSelection(t *testing.T) {
 	if detailStateFromScreen(t, m.detail).session != mapper || detailStateFromScreen(t, m.detail).tab != tabTimeline || len(m.detailStack) != 1 {
 		t.Fatalf("drilled detail=%q tab=%v stack=%d, want mapper Timeline over one parent", detailStateFromScreen(t, m.detail).session.ID, detailStateFromScreen(t, m.detail).tab, len(m.detailStack))
 	}
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "starship › Plan route › Scout ridge › Map cavern ") {
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "starship › Plan route › Scout ridge › Map cavern ") {
 		t.Fatalf("direct nested drill omitted intermediate breadcrumb:\n%s", view)
 	}
 }
 
 func TestSubagentsRowAppliesCellStylesAfterFitting(t *testing.T) {
-	trueColor(t)
 	first := &model.Session{ID: "scout", Agent: model.AgentClaude, Title: "Scout ridge"}
 	now := time.Date(2026, 1, 2, 6, 0, 0, 0, time.UTC)
 	selected := &model.Session{
@@ -980,7 +979,6 @@ func TestDeepSubagentRowKeepsItsTitleVisible(t *testing.T) {
 }
 
 func TestAssistantLineColorsOnlyTheAgentLabel(t *testing.T) {
-	trueColor(t)
 	styleSet := newStyles(themes["default"])
 	plain := "  codex: ordinary prose"
 
@@ -992,7 +990,6 @@ func TestAssistantLineColorsOnlyTheAgentLabel(t *testing.T) {
 }
 
 func TestWrappedAssistantProseDoesNotColorLabelTextOnContinuation(t *testing.T) {
-	trueColor(t)
 	styleSet := newStyles(themes["default"])
 	// The reply exceeds the preview cap, so its text renders as body rows below the
 	// head. The filler is wider than the body, so the embedded "codex:" wraps onto a
@@ -1018,7 +1015,6 @@ func TestWrappedAssistantProseDoesNotColorLabelTextOnContinuation(t *testing.T) 
 }
 
 func TestUserPromptColorsOnlyTheLabelOverTheFullRowTint(t *testing.T) {
-	trueColor(t)
 	styleSet := newStyles(themes["default"])
 	detail := newDetailState(&model.Session{ID: "lunar", Events: []model.Event{{Kind: model.EventUser, Text: "ordinary prose"}}}, 40, 12, styleSet)
 	body, label := detail.rendered[0].text, "you:"
@@ -1033,7 +1029,6 @@ func TestUserPromptColorsOnlyTheLabelOverTheFullRowTint(t *testing.T) {
 }
 
 func TestRoleLabelsCarryDistinctIdentityColors(t *testing.T) {
-	trueColor(t)
 	styleSet := newStyles(themes["default"])
 
 	roles := map[string]detailLine{
@@ -1053,7 +1048,6 @@ func TestRoleLabelsCarryDistinctIdentityColors(t *testing.T) {
 }
 
 func TestSubagentAndAdvisorRowsWithMetricsColorTheirLabel(t *testing.T) {
-	trueColor(t)
 	styleSet := newStyles(themes["default"])
 	usage := &model.Usage{InputTokens: 1200, OutputTokens: 300}
 	child := &model.Session{ID: "scout", Agent: model.AgentClaude, Title: "Scout the ridge", Events: []model.Event{{Kind: model.EventUser, Text: "Scout"}}}
@@ -1328,7 +1322,6 @@ func TestRowsWithoutUsageShowNoMetrics(t *testing.T) {
 }
 
 func TestSystemAndCompactRowsUseTheSystemPromptTint(t *testing.T) {
-	trueColor(t)
 	styleSet := newStyles(themes["default"])
 	detail := &detailState{styles: styleSet}
 	wantStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#ABB2BF")).Background(lipgloss.Color("#2B2A26"))
@@ -1416,7 +1409,7 @@ func TestSubagentLineHasNoInlineToggle(t *testing.T) {
 	m := NewModel([]*model.Session{parent}, nil)
 	m = send(m, "enter", "right")
 
-	view := m.View()
+	view := m.View().Content
 	if !strings.Contains(view, "Task(Scout terrain) opus-4.8") || strings.Contains(view, "Task(Scout terrain) ▸") {
 		t.Fatalf("subagent line retained an inline toggle:\n%s", view)
 	}
@@ -1448,7 +1441,7 @@ func TestEnterLoadsDetailLazily(t *testing.T) {
 	}
 	m = send(m, cmd())
 
-	if view := m.View(); !strings.Contains(view, "Loaded on open") {
+	if view := m.View().Content; !strings.Contains(view, "Loaded on open") {
 		t.Fatalf("detail view did not apply lazy events:\n%s", view)
 	}
 	if nodeLoads != 1 || recursiveLoads != 0 {
@@ -1481,13 +1474,13 @@ func TestOpeningSubagentReloadsNodeOnRevisit(t *testing.T) {
 	m.detailGeneration = 1
 
 	m, cmd := step(m, "enter")
-	if cmd == nil || detailStateFromScreen(t, m.detail).loadStatus != detailStatusLoading || !strings.Contains(ansi.Strip(m.View()), "Loading timeline…") {
-		t.Fatalf("subagent open did not enter loading state: cmd=%v view=\n%s", cmd != nil, ansi.Strip(m.View()))
+	if cmd == nil || detailStateFromScreen(t, m.detail).loadStatus != detailStatusLoading || !strings.Contains(ansi.Strip(m.View().Content), "Loading timeline…") {
+		t.Fatalf("subagent open did not enter loading state: cmd=%v view=\n%s", cmd != nil, ansi.Strip(m.View().Content))
 	}
 	m = send(m, cmd())
 	childDetail := detailStateFromScreen(t, m.detail)
-	if childDetail.loadStatus != detailStatusLoaded || !strings.Contains(ansi.Strip(m.View()), "Inspect the ridge") {
-		t.Fatalf("loaded child did not render its timeline: status=%v\n%s", childDetail.loadStatus, ansi.Strip(m.View()))
+	if childDetail.loadStatus != detailStatusLoaded || !strings.Contains(ansi.Strip(m.View().Content), "Inspect the ridge") {
+		t.Fatalf("loaded child did not render its timeline: status=%v\n%s", childDetail.loadStatus, ansi.Strip(m.View().Content))
 	}
 	m = send(m, "esc")
 	m, cmd = step(m, "enter")
@@ -1495,8 +1488,8 @@ func TestOpeningSubagentReloadsNodeOnRevisit(t *testing.T) {
 		t.Fatalf("revisit did not start a fresh node load: cmd=%v loads=%d status=%v", cmd != nil, childLoads, detailStateFromScreen(t, m.detail).loadStatus)
 	}
 	m = send(m, cmd())
-	if childLoads != 2 || !strings.Contains(ansi.Strip(m.View()), "Inspect the ridge") {
-		t.Fatalf("revisit did not apply the fresh node load: loads=%d\n%s", childLoads, ansi.Strip(m.View()))
+	if childLoads != 2 || !strings.Contains(ansi.Strip(m.View().Content), "Inspect the ridge") {
+		t.Fatalf("revisit did not apply the fresh node load: loads=%d\n%s", childLoads, ansi.Strip(m.View().Content))
 	}
 }
 
@@ -1564,7 +1557,7 @@ func TestZeroEventSubagentSettlesAsEmptyTimeline(t *testing.T) {
 	m, cmd := step(m, "enter")
 	m = send(m, cmd())
 	detail := detailStateFromScreen(t, m.detail)
-	view := ansi.Strip(m.View())
+	view := ansi.Strip(m.View().Content)
 	if detail.loadStatus != detailStatusLoaded || !strings.Contains(view, "No timeline events.") || strings.Contains(view, "Loading timeline…") {
 		t.Fatalf("zero-event child did not settle: status=%v\n%s", detail.loadStatus, view)
 	}
@@ -1644,8 +1637,8 @@ func TestLateSiblingResultCannotReplaceOpenChild(t *testing.T) {
 	}
 	close(releaseBravo)
 	m = send(m, <-bravoResult)
-	if detail := detailStateFromScreen(t, m.detail); detail.session.ID != bravo.ID || detail.loadStatus != detailStatusLoaded || !strings.Contains(ansi.Strip(m.View()), "Current bravo event") {
-		t.Fatalf("matching sibling result did not settle child: session=%q status=%v\n%s", detail.session.ID, detail.loadStatus, ansi.Strip(m.View()))
+	if detail := detailStateFromScreen(t, m.detail); detail.session.ID != bravo.ID || detail.loadStatus != detailStatusLoaded || !strings.Contains(ansi.Strip(m.View().Content), "Current bravo event") {
+		t.Fatalf("matching sibling result did not settle child: session=%q status=%v\n%s", detail.session.ID, detail.loadStatus, ansi.Strip(m.View().Content))
 	}
 }
 
@@ -1673,11 +1666,11 @@ func TestOlderChildResultCannotReplaceReopenedScreen(t *testing.T) {
 	m, currentCmd := step(m, "enter")
 	m = send(m, oldCmd())
 	if detail := detailStateFromScreen(t, m.detail); detail.loadStatus != detailStatusLoading || loads != 0 {
-		t.Fatalf("older child result replaced reopened screen: status=%v\n%s", detail.loadStatus, ansi.Strip(m.View()))
+		t.Fatalf("older child result replaced reopened screen: status=%v\n%s", detail.loadStatus, ansi.Strip(m.View().Content))
 	}
 	m = send(m, currentCmd())
-	if detail := detailStateFromScreen(t, m.detail); detail.loadStatus != detailStatusLoaded || loads != 1 || !strings.Contains(ansi.Strip(m.View()), "Child load 1") {
-		t.Fatalf("current child result did not settle reopened screen: status=%v\n%s", detail.loadStatus, ansi.Strip(m.View()))
+	if detail := detailStateFromScreen(t, m.detail); detail.loadStatus != detailStatusLoaded || loads != 1 || !strings.Contains(ansi.Strip(m.View().Content), "Child load 1") {
+		t.Fatalf("current child result did not settle reopened screen: status=%v\n%s", detail.loadStatus, ansi.Strip(m.View().Content))
 	}
 }
 
@@ -1710,8 +1703,8 @@ func TestFailedRootRefreshSettlesStaleChildLoad(t *testing.T) {
 	}
 	m = send(m, rootCmd())
 	detail := detailStateFromScreen(t, m.detail)
-	if detail.loadStatus != detailStatusFailed || !strings.Contains(ansi.Strip(m.View()), "detail error: root detail unavailable") {
-		t.Fatalf("failed root refresh stranded child: status=%v\n%s", detail.loadStatus, ansi.Strip(m.View()))
+	if detail.loadStatus != detailStatusFailed || !strings.Contains(ansi.Strip(m.View().Content), "detail error: root detail unavailable") {
+		t.Fatalf("failed root refresh stranded child: status=%v\n%s", detail.loadStatus, ansi.Strip(m.View().Content))
 	}
 }
 
@@ -1734,8 +1727,8 @@ func TestChildLoadErrorUsesDetailErrorState(t *testing.T) {
 	m, cmd := step(m, "enter")
 	m = send(m, cmd())
 	detail := detailStateFromScreen(t, m.detail)
-	if detail.loadStatus != detailStatusFailed || detail.err == nil || !strings.Contains(ansi.Strip(m.View()), "detail error: child detail unavailable") {
-		t.Fatalf("child error did not use detail error state: status=%v err=%v\n%s", detail.loadStatus, detail.err, ansi.Strip(m.View()))
+	if detail.loadStatus != detailStatusFailed || detail.err == nil || !strings.Contains(ansi.Strip(m.View().Content), "detail error: child detail unavailable") {
+		t.Fatalf("child error did not use detail error state: status=%v err=%v\n%s", detail.loadStatus, detail.err, ansi.Strip(m.View().Content))
 	}
 }
 
@@ -1769,8 +1762,8 @@ func TestReplaceDetailTreeReloadsOpenChild(t *testing.T) {
 		t.Fatal("session update did not reload the open root")
 	}
 	m, cmd := step(m, rootCmd())
-	if cmd == nil || detailStateFromScreen(t, m.detail).loadStatus != detailStatusLoading || !strings.Contains(ansi.Strip(m.View()), "Old child event") {
-		t.Fatalf("tree replacement did not reload open child: cmd=%v\n%s", cmd != nil, ansi.Strip(m.View()))
+	if cmd == nil || detailStateFromScreen(t, m.detail).loadStatus != detailStatusLoading || !strings.Contains(ansi.Strip(m.View().Content), "Old child event") {
+		t.Fatalf("tree replacement did not reload open child: cmd=%v\n%s", cmd != nil, ansi.Strip(m.View().Content))
 	}
 	m = send(m, cmd())
 	if detail := detailStateFromScreen(t, m.detail); detail.loadStatus != detailStatusLoaded || detail.session == detailStateFromScreen(t, m.detailStack[0]).session.Subagents[0] {
@@ -1779,7 +1772,7 @@ func TestReplaceDetailTreeReloadsOpenChild(t *testing.T) {
 	if events := detailStateFromScreen(t, m.detailStack[0]).session.Subagents[0].Events; len(events) != 0 {
 		t.Fatalf("refreshed child mutated summary tree with %d events", len(events))
 	}
-	view := ansi.Strip(m.View())
+	view := ansi.Strip(m.View().Content)
 	if !strings.Contains(view, "Fresh child event") || strings.Contains(view, "Old child event") {
 		t.Fatalf("refreshed child timeline is stale:\n%s", view)
 	}
@@ -1819,7 +1812,7 @@ func TestReplaceDetailTreeKeepsChildRowsDuringReload(t *testing.T) {
 		replacement.Subagents[0].Events = nil
 		m, rootCmd := step(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 		m, childCmd := step(m, rootCmd())
-		view := ansi.Strip(m.View())
+		view := ansi.Strip(m.View().Content)
 		if detailStateFromScreen(t, m.detail).loadStatus != detailStatusLoading || childCmd == nil {
 			t.Fatal("parent update did not reload the open child")
 		}
@@ -1854,7 +1847,7 @@ func TestReplaceDetailTreeKeepsChildRowsDuringReload(t *testing.T) {
 
 		m = send(m, childCmd())
 		detail = detailStateFromScreen(t, m.detail)
-		view := ansi.Strip(m.View())
+		view := ansi.Strip(m.View().Content)
 		if detail.loadStatus != detailStatusLoaded || !strings.Contains(view, "Fresh event") || strings.Contains(view, "Old event") {
 			t.Fatalf("loaded rows did not replace the previous rows:\n%s", view)
 		}
@@ -1875,8 +1868,8 @@ func TestReplaceDetailTreeKeepsChildRowsDuringReload(t *testing.T) {
 		}
 		m = send(m, childCmd())
 		detail := detailStateFromScreen(t, m.detail)
-		if !detail.followingTail() || len(detail.lines) != 14 || !strings.Contains(ansi.Strip(m.View()), "Fresh event 13") {
-			t.Fatalf("reloaded child did not follow the new tail: focus=%d of %d\n%s", detail.cursor, len(detail.lines), ansi.Strip(m.View()))
+		if !detail.followingTail() || len(detail.lines) != 14 || !strings.Contains(ansi.Strip(m.View().Content), "Fresh event 13") {
+			t.Fatalf("reloaded child did not follow the new tail: focus=%d of %d\n%s", detail.cursor, len(detail.lines), ansi.Strip(m.View().Content))
 		}
 	})
 }
@@ -2312,7 +2305,6 @@ func TestRemovingActiveDescendantFallsBackToSurvivingAncestor(t *testing.T) {
 }
 
 func TestDetailSanitizesToolAndModelFields(t *testing.T) {
-	t.Setenv("NO_COLOR", "1")
 	session := &model.Session{
 		ID: "unsafe", Agent: model.AgentKind("claude\nforged"), Models: []string{"model\x1b[31mred"},
 		Events: []model.Event{
@@ -2322,16 +2314,16 @@ func TestDetailSanitizesToolAndModelFields(t *testing.T) {
 		},
 	}
 	m := NewModel([]*model.Session{session}, nil)
+	m.styles = newStyles()
 	m = send(m, "enter")
 
-	view := m.View()
+	view := strings.NewReplacer("\x1b[1m", "", "\x1b[m", "").Replace(m.View().Content) // Bold is ours.
 	if strings.ContainsAny(view, "\r\x1b\a") || strings.ContainsRune(view, '\u202e') {
 		t.Fatalf("detail emitted unsafe terminal data %q", view)
 	}
 }
 
 func TestSubagentsAndBreadcrumbsSanitizeTerminalText(t *testing.T) {
-	t.Setenv("NO_COLOR", "1")
 	child := &model.Session{
 		ID:     "mapper",
 		Agent:  model.AgentKind("codex\x1b[31m\nforged"),
@@ -2343,6 +2335,7 @@ func TestSubagentsAndBreadcrumbsSanitizeTerminalText(t *testing.T) {
 		Subagents: []*model.Session{child},
 	}
 	m := NewModel([]*model.Session{root}, nil)
+	m.styles = newStyles()
 	m = openSubagents(send(m, tea.WindowSizeMsg{Width: 20, Height: 8}))
 
 	assertSafe := func(name, view string) {
@@ -2356,9 +2349,9 @@ func TestSubagentsAndBreadcrumbsSanitizeTerminalText(t *testing.T) {
 			}
 		}
 	}
-	assertSafe("Subagents table", m.View())
+	assertSafe("Subagents table", m.View().Content)
 	m = send(m, "enter")
-	assertSafe("drilled breadcrumb", m.View())
+	assertSafe("drilled breadcrumb", m.View().Content)
 }
 
 func TestExpandedToolDetailIsPlainTerminalText(t *testing.T) {
@@ -2759,11 +2752,11 @@ func TestMouseHotPathAvoidsCloningRenderedTimeline(t *testing.T) {
 	before := detailStateFromScreen(t, m.detail)
 	before.place(0)
 
-	m = send(m, tea.MouseMsg{Action: tea.MouseActionMotion, X: 2, Y: 6})
+	m = send(m, tea.MouseMotionMsg{X: 2, Y: 6})
 	if detailStateFromScreen(t, m.detail) != before {
 		t.Fatal("ignored mouse motion cloned the detail timeline")
 	}
-	m = send(m, tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown})
+	m = send(m, tea.MouseWheelMsg{Button: tea.MouseWheelDown})
 	after := detailStateFromScreen(t, m.detail)
 	if after == before || &after.rendered[0] != &before.rendered[0] || after.cursor != 1 {
 		t.Fatalf("wheel clone detail=%t rows shared=%t cursor=%d", after != before, &after.rendered[0] == &before.rendered[0], after.cursor)
@@ -2790,7 +2783,7 @@ func TestPinnedDetailTimelineFollowsLiveUpdate(t *testing.T) {
 	if !(detail.offset+detail.page >= detail.count) || detail.cursor != len(detail.lines)-1 {
 		t.Fatalf("tail-follow state = bottom %t focus %d/%d", (detail.offset+detail.page >= detail.count), detail.cursor, len(detail.lines)-1)
 	}
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "Newest telemetry sample") {
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "Newest telemetry sample") {
 		t.Fatalf("tail-follow did not reveal newest event:\n%s", view)
 	}
 }
@@ -2871,7 +2864,7 @@ func TestPinnedDetailTimelineStaysPinnedAcrossResize(t *testing.T) {
 	replacement.Events = append(replacement.Events, model.Event{Kind: model.EventAssistantText, Text: "Final telemetry sample"})
 	m = send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 	detail := detailStateFromScreen(t, m.detail)
-	view := ansi.Strip(m.View())
+	view := ansi.Strip(m.View().Content)
 	// The appended reply is the last row, so it is on screen only if the resized
 	// Timeline still follows the tail.
 	if !(detail.offset+detail.page >= detail.count) || !strings.Contains(view, "Final") {
@@ -3017,25 +3010,24 @@ func TestClockTimeStaysForSessionsOpenedLater(t *testing.T) {
 	}
 	m := newModelWithClock([]*model.Session{session}, nil, func() time.Time { return now })
 	m = send(m, "enter")
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "  5m ") || strings.Contains(view, "11:55:00") {
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "  5m ") || strings.Contains(view, "11:55:00") {
 		t.Fatalf("relative detail did not start in age mode:\n%s", view)
 	}
 
 	m = send(m, use("clock time"))
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "11:55:00") || strings.Contains(view, "  5m ") {
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "11:55:00") || strings.Contains(view, "  5m ") {
 		t.Fatalf("clock time shows no clock:\n%s", view)
 	}
 	m = send(m, "esc")
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "  5m ") {
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "  5m ") {
 		t.Fatalf("the list must keep the age:\n%s", view)
 	}
-	if view := ansi.Strip(send(m, "enter").View()); !strings.Contains(view, "11:55:00") {
+	if view := ansi.Strip(send(m, "enter").View().Content); !strings.Contains(view, "11:55:00") {
 		t.Fatalf("clock time was forgotten:\n%s", view)
 	}
 }
 
 func TestSelectedTimelineGutterKeepsMutedForeground(t *testing.T) {
-	trueColor(t)
 	now := time.Date(2026, time.July, 20, 12, 0, 0, 0, time.UTC)
 	styleSet := newStyles(themes["default"])
 	for _, harness := range []bool{false, true} {
@@ -3466,7 +3458,6 @@ func TestEnterDoesNotExpandToolInPlace(t *testing.T) {
 }
 
 func TestLongTextWrapsAndTheFocusCoversOneRow(t *testing.T) {
-	trueColor(t)
 	session := &model.Session{ID: "lunar", Agent: model.AgentClaude, Events: []model.Event{{
 		Kind: model.EventAssistantText, Text: strings.Repeat("charted route ", 12),
 	}}}

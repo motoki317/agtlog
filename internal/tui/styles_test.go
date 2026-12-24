@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/motoki317/agtlog/internal/agents"
 	"github.com/motoki317/agtlog/internal/model"
-	"github.com/muesli/termenv"
 )
 
 func TestResolveThemeUsesFlagBeforeEnvironment(t *testing.T) {
@@ -181,10 +181,9 @@ func TestSortedHeaderKeepsItsArrow(t *testing.T) {
 }
 
 func TestColorThemeStylesUsePaletteBackground(t *testing.T) {
-	trueColor(t)
 	styleSet := newStyles(themes["nord"])
-	if got := fmt.Sprint(styleSet.row.GetBackground()); got != "#2E3440" {
-		t.Fatalf("Nord row background = %q, want #2E3440", got)
+	if got := styleSet.row.GetBackground(); got != lipgloss.Color("#2E3440") {
+		t.Fatalf("Nord row background = %v, want #2E3440", got)
 	}
 }
 
@@ -200,14 +199,12 @@ func TestSecondaryStylesUseColorWithoutFaint(t *testing.T) {
 }
 
 func TestDiffStylesUseSemanticPalette(t *testing.T) {
-	trueColor(t)
-
 	styleSet := newStyles(themes["default"])
-	if got := fmt.Sprint(styleSet.diffAdd.GetForeground()); got != "#98C379" {
-		t.Fatalf("diff add foreground = %q, want #98C379", got)
+	if got := styleSet.diffAdd.GetForeground(); got != lipgloss.Color("#98C379") {
+		t.Fatalf("diff add foreground = %v, want #98C379", got)
 	}
-	if got := fmt.Sprint(styleSet.diffRemove.GetForeground()); got != "#E06C75" {
-		t.Fatalf("diff remove foreground = %q, want #E06C75", got)
+	if got := styleSet.diffRemove.GetForeground(); got != lipgloss.Color("#E06C75") {
+		t.Fatalf("diff remove foreground = %v, want #E06C75", got)
 	}
 	if styleSet.diffRemove.GetFaint() {
 		t.Fatal("diff remove is faint, want solid red")
@@ -248,28 +245,21 @@ func TestMonoProseAndPromptStylesAvoidColor(t *testing.T) {
 }
 
 func TestAsciiProfileKeepsSelectedRowsDistinct(t *testing.T) {
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.Ascii)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
-
-	styleSet := newStyles(themes["default"])
+	styleSet := stylesFor(themes["default"], colorprofile.Ascii)
 	if !styleSet.selected.GetReverse() {
 		t.Fatal("ASCII profile selection does not use reverse video")
 	}
 }
 
 func TestPromptBackgroundsStayDistinctAcrossColorProfiles(t *testing.T) {
-	profile := lipgloss.ColorProfile()
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
 	for name := range themes {
-		for _, candidate := range []termenv.Profile{termenv.ANSI, termenv.ANSI256, termenv.TrueColor} {
-			lipgloss.SetColorProfile(candidate)
-			styleSet := newStyles(themes[name])
+		for _, candidate := range []colorprofile.Profile{colorprofile.ANSI, colorprofile.ANSI256, colorprofile.TrueColor} {
+			styleSet := stylesFor(themes[name], candidate)
 			backgrounds := []string{
-				lipgloss.NewStyle().Background(styleSet.row.GetBackground()).Render("x"),
-				lipgloss.NewStyle().Background(styleSet.userPrompt.GetBackground()).Render("x"),
-				lipgloss.NewStyle().Background(styleSet.systemPrompt.GetBackground()).Render("x"),
-				lipgloss.NewStyle().Background(styleSet.selected.GetBackground()).Render("x"),
+				fmt.Sprint(candidate.Convert(styleSet.row.GetBackground())),
+				fmt.Sprint(candidate.Convert(styleSet.userPrompt.GetBackground())),
+				fmt.Sprint(candidate.Convert(styleSet.systemPrompt.GetBackground())),
+				fmt.Sprint(candidate.Convert(styleSet.selected.GetBackground())),
 			}
 			for left := range backgrounds {
 				for right := left + 1; right < len(backgrounds); right++ {
@@ -292,8 +282,6 @@ func TestUnsafeRoundedBorderFallsBackToASCII(t *testing.T) {
 }
 
 func TestEveryThemeRendersListAndDetailAtNarrowAndWideSizes(t *testing.T) {
-	unsetEnv(t, "NO_COLOR")
-	trueColor(t)
 	session := &model.Session{
 		ID: "lunar", Agent: model.AgentClaude, Project: "observatory", CWD: "/workspace/observatory", Title: "Map lunar craters", Models: []string{"claude-opus-4-8"},
 		Events: []model.Event{{Kind: model.EventUser, Text: "Inspect the ridge"}},
@@ -303,7 +291,7 @@ func TestEveryThemeRendersListAndDetailAtNarrowAndWideSizes(t *testing.T) {
 			t.Run(fmt.Sprintf("%s-%d", name, size.width), func(t *testing.T) {
 				m := newModelWithClockAndTheme([]*model.Session{session}, nil, time.Now, themes[name])
 				m = send(m, tea.WindowSizeMsg{Width: size.width, Height: size.height})
-				for _, view := range []string{m.View(), send(m, "enter").View()} {
+				for _, view := range []string{m.View().Content, send(m, "enter").View().Content} {
 					lines := strings.Split(ansi.Strip(view), "\n")
 					if len(lines) != size.height {
 						t.Fatalf("rendered height = %d, want %d", len(lines), size.height)
@@ -315,6 +303,48 @@ func TestEveryThemeRendersListAndDetailAtNarrowAndWideSizes(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+func TestRowsFitTheWidthThatTheRendererUses(t *testing.T) {
+	t.Cleanup(func() { cells = ansi.WcWidth })
+	session := &model.Session{ID: "lunar", Agent: model.AgentClaude, Title: "👍🏽 👨‍💻 ⚠️ Map the craters", Events: []model.Event{{Kind: model.EventUser, Text: "👨‍💻 ⚠️ Inspect the ridge"}}}
+	m := send(NewModel([]*model.Session{session}, nil), tea.WindowSizeMsg{Width: 60, Height: 10})
+	for _, method := range []ansi.Method{ansi.WcWidth, ansi.GraphemeWidth} {
+		if method == ansi.GraphemeWidth {
+			m = send(m, tea.ModeReportMsg{Mode: ansi.ModeUnicodeCore, Value: ansi.ModeReset})
+		}
+		for _, screen := range []string{view(m), view(send(m, "enter"))} {
+			for _, line := range strings.Split(screen, "\n") {
+				if got := method.StringWidth(line); got != 60 {
+					t.Errorf("method %v: width %d, want 60: %q", method, got, line)
+				}
+			}
+		}
+	}
+}
+
+func TestTruncate(t *testing.T) {
+	t.Cleanup(func() { cells = ansi.WcWidth })
+	for _, method := range []ansi.Method{ansi.WcWidth, ansi.GraphemeWidth} {
+		cells = method
+		for text, want := range map[string]string{
+			"route":                           "route",
+			"route map":                       "rout…",
+			"cafe\u0301 cafe\u0301":           "cafe\u0301…",
+			"月面の図":                            "月面…",
+			"\x1b[1mroute map\x1b[m":          "\x1b[1mrout…\x1b[m",
+			"\x1b[1mcafe\u0301 e\u0301\x1b[m": "\x1b[1mcafe\u0301…\x1b[m",
+		} {
+			if got := truncate(text, 5, "…"); got != want {
+				t.Errorf("method %v: truncate(%q) = %q, want %q", method, text, got, want)
+			}
+		}
+		for _, text := range []string{"1️⃣2️⃣3️⃣4️⃣", "abc👍🏽def", "⚠️⚠️⚠️⚠️⚠️⚠️"} {
+			if got := truncate(text, 5, "…"); cells.StringWidth(got) > 5 {
+				t.Errorf("method %v: truncate(%q) = %q, wider than 5", method, text, got)
+			}
 		}
 	}
 }
@@ -336,15 +366,13 @@ func unsetEnv(t *testing.T, name string) {
 
 func TestMonoTerminalKeepsTheFocusVisible(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.Ascii)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
 	m := send(inputModel(20), row(last))
 	if view := m.StaticView(); ansi.Strip(view) != view {
 		t.Fatal("static output contains terminal attributes")
 	}
-	m.styles = stylesFor(themes["default"], true)
-	view := m.View()
+	m.theme = themes["default"]
+	m = send(m, tea.ColorProfileMsg{Profile: colorprofile.Ascii})
+	view := m.View().Content
 	if !strings.Contains(view, "\x1b[1m") || !strings.Contains(view, "\x1b[7m›") {
 		t.Fatalf("missing attributes: %q", view)
 	}

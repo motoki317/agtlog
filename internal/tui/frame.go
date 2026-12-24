@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -100,10 +100,10 @@ type strip struct {
 }
 
 func (s *strip) add(text, styled string, run func(*Model) tea.Cmd) {
-	if ansi.StringWidth(text) > s.room {
-		text, styled = ansi.Truncate(text, s.room, "…"), ansi.Truncate(styled, s.room, "…")
+	if cells.StringWidth(text) > s.room {
+		text, styled = truncate(text, s.room, "…"), truncate(styled, s.room, "…")
 	}
-	width := ansi.StringWidth(text)
+	width := cells.StringWidth(text)
 	s.hit.bind(s.x, s.y, width, run)
 	s.x += width
 	s.room -= width
@@ -187,7 +187,7 @@ func (f frame) content(s *strip, index int) {
 	line := f.line(index)
 	plain, styled := fitPlain(line.plain, s.room, false), line.styled
 	if focused && line.muted > 0 && !f.styles.mono {
-		head := ansi.Truncate(plain, line.muted, "")
+		head := truncate(plain, line.muted, "")
 		styled = style.Foreground(f.styles.muted.GetForeground()).Render(head) + style.Render(strings.TrimPrefix(plain, head))
 	} else if focused || plain != line.plain {
 		styled = style.Render(plain)
@@ -215,7 +215,7 @@ func ruleWidth(row controlRow) int {
 	}
 	width := 1
 	for _, c := range row {
-		width += ansi.StringWidth(c.text) + 2
+		width += cells.StringWidth(c.text) + 2
 	}
 	return width
 }
@@ -226,7 +226,7 @@ func (f frame) rule(cell string, left, right controlRow, h *hit, y int) string {
 	draw := func(row controlRow) {
 		for _, c := range row {
 			if c.hidden {
-				add(strings.Repeat(cell, ansi.StringWidth(c.text)+2))
+				add(strings.Repeat(cell, cells.StringWidth(c.text)+2))
 				continue
 			}
 			add(" ")
@@ -266,7 +266,7 @@ func (f frame) bottomRule(cell string, h *hit) string {
 	if f.view.count > f.view.page || !f.view.passive && f.view.count > 0 {
 		counter := fmt.Sprintf("%d/%d", f.view.cursor+1, f.view.count)
 		counted := append(controlRow{{text: counter, styled: st.muted.Render(counter)}}, right...)
-		if room-ruleWidth(counted)-3 >= min(readable, ansi.StringWidth(here)) {
+		if room-ruleWidth(counted)-3 >= min(readable, cells.StringWidth(here)) {
 			right = counted
 		}
 	}
@@ -285,13 +285,13 @@ func (f frame) bottomRule(cell string, h *hit) string {
 // else is left to cut.
 func shortenPath(parts []string, width int) string {
 	path, last := strings.Join(parts, " › "), parts[len(parts)-1]
-	switch over := ansi.StringWidth(path) - width; {
+	switch over := cells.StringWidth(path) - width; {
 	case over <= 0:
 		return path
-	case ansi.StringWidth(last) >= width:
-		return ansi.Truncate(last, width, "…")
+	case cells.StringWidth(last) >= width:
+		return truncate(last, width, "…")
 	default:
-		return ansi.TruncateLeft(path, over+1, "…")
+		return cells.TruncateLeft(path, over+1, "…")
 	}
 }
 
@@ -301,7 +301,7 @@ func widthSafeBorder(candidate lipgloss.Border) lipgloss.Border {
 		candidate.TopLeft, candidate.TopRight, candidate.BottomLeft, candidate.BottomRight,
 	}
 	for _, glyph := range glyphs {
-		if ansi.StringWidth(glyph) != 1 {
+		if cells.StringWidth(glyph) != 1 {
 			return lipgloss.Border{
 				Top: "-", Bottom: "-", Left: "|", Right: "|",
 				TopLeft: "+", TopRight: "+", BottomLeft: "+", BottomRight: "+",
@@ -312,12 +312,45 @@ func widthSafeBorder(candidate lipgloss.Border) lipgloss.Border {
 	return candidate
 }
 
+// truncate cuts text to a width and keeps the escape sequences behind the cut.
+// ansi.WcWidth.Truncate leaves text alone that is too wide only by code point.
+func truncate(text string, width int, tail string) string {
+	if cells.StringWidth(text) <= width {
+		return text
+	}
+	var cut strings.Builder
+	room, full := width-cells.StringWidth(tail), false
+	for text != "" {
+		var size, n int
+		escape := text[0] == ansi.ESC
+		if escape {
+			_, _, n, _ = cells.DecodeSequenceInString(text, 0, nil)
+		} else {
+			var cluster string
+			cluster, size = ansi.FirstGraphemeCluster(text, cells)
+			n = len(cluster)
+		}
+		if size > room && !full {
+			full = true
+			if room >= 0 {
+				cut.WriteString(tail)
+			}
+		}
+		if escape || !full {
+			cut.WriteString(text[:n])
+			room -= size
+		}
+		text = text[n:]
+	}
+	return cut.String()
+}
+
 func fitPlain(value string, width int, right bool) string {
 	if width <= 0 {
 		return ""
 	}
-	value = ansi.Truncate(value, width, "…")
-	padding := strings.Repeat(" ", max(0, width-ansi.StringWidth(value)))
+	value = truncate(value, width, "…")
+	padding := strings.Repeat(" ", max(0, width-cells.StringWidth(value)))
 	if right {
 		return padding + value
 	}

@@ -7,8 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
+	"charm.land/lipgloss/v2"
 	"github.com/motoki317/agtlog/internal/model"
 )
 
@@ -65,7 +64,7 @@ func newCostTable(roots []*model.Session, by model.Dimensions, folds folds) cost
 	var path []float64
 	hidden := math.MaxInt
 	for i, g := range groups {
-		table.label = max(table.label, 2*g.Level+ansi.StringWidth(costLabel(g)))
+		table.label = max(table.label, 2*g.Level+cells.StringWidth(costLabel(g)))
 		if g.Level == 1 {
 			table.costliest = max(table.costliest, g.Cost.USD)
 		}
@@ -96,7 +95,7 @@ func (t costTable) columns(width int, top bool) []listColumn {
 	if len(names) > 1 {
 		share.title, share.width = "OF GROUP", 8
 	}
-	label := max(t.label, ansi.StringWidth(heading))
+	label := max(t.label, cells.StringWidth(heading))
 	columns := []listColumn{
 		{kind: columnGroup, title: heading, width: min(label, 40)},
 		{kind: columnCost, title: "COST", width: listCostWidth, right: true},
@@ -151,7 +150,7 @@ func (s styles) costLine(t costTable, columns []listColumn, width, index int) pa
 				indent = strings.Repeat(" ", mark.cell) + mark.glyph() + " "
 			}
 			if row.Dimension == model.ByModel {
-				label = cutMiddle(label, c.width-ansi.StringWidth(indent))
+				label = cutMiddle(label, c.width-cells.StringWidth(indent))
 			}
 			return indent + label, name
 		case columnCost:
@@ -203,12 +202,12 @@ func part(usd, whole float64) float64 {
 
 // cutMiddle keeps both ends of a name, because related models differ in either.
 func cutMiddle(name string, width int) string {
-	n := ansi.StringWidth(name)
+	n := cells.StringWidth(name)
 	if n <= width || width < 3 {
 		return name
 	}
 	half := (width - 1) / 2
-	return ansi.Cut(name, 0, half) + "…" + ansi.Cut(name, n-(width-1-half), n)
+	return truncate(name, half, "") + "…" + cells.TruncateLeft(name, n-(width-1-half), "")
 }
 
 func (d *detailState) costLines() []detailLine {
@@ -231,8 +230,8 @@ func (d *detailState) costLines() []detailLine {
 	terms, amount := 0, 0
 	for _, line := range lines {
 		if line.label != "" {
-			terms = max(terms, ansi.StringWidth(line.text))
-			amount = max(amount, ansi.StringWidth(line.label))
+			terms = max(terms, cells.StringWidth(line.text))
+			amount = max(amount, cells.StringWidth(line.label))
 		}
 	}
 	terms = min(terms, max(0, width-amount-3))

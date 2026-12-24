@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
@@ -103,19 +103,24 @@ func TestKeysPerScreen(t *testing.T) {
 }
 
 func TestOtherKeysDoNothing(t *testing.T) {
-	var others []tea.Msg
+	others := []tea.Msg{"space"}
 	for r := '!'; r <= '~'; r++ {
 		if r != '?' {
 			others = append(others, string(r))
 		}
 	}
-	for _, key := range []tea.KeyType{
-		tea.KeySpace, tea.KeyBackspace, tea.KeyDelete, tea.KeyInsert, tea.KeyHome, tea.KeyEnd, tea.KeyPgUp, tea.KeyPgDown,
-		tea.KeyShiftUp, tea.KeyShiftDown, tea.KeyCtrlUp, tea.KeyCtrlDown, tea.KeyF1, tea.KeyCtrlD, tea.KeyCtrlU,
+	for _, code := range []rune{
+		tea.KeyBackspace, tea.KeyDelete, tea.KeyInsert, tea.KeyHome, tea.KeyEnd, tea.KeyPgUp, tea.KeyPgDown, tea.KeyF1,
 	} {
-		others = append(others, tea.KeyMsg{Type: key})
+		others = append(others, tea.KeyPressMsg{Code: code})
 	}
-	others = append(others, tea.KeyMsg{Type: tea.KeyDown, Alt: true}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("?"), Paste: true})
+	for _, code := range []rune{tea.KeyUp, tea.KeyDown, 'd', 'u', '?'} {
+		others = append(others, tea.KeyPressMsg{Code: code, Mod: tea.ModCtrl})
+	}
+	for _, code := range []rune{tea.KeyUp, tea.KeyDown} {
+		others = append(others, tea.KeyPressMsg{Code: code, Mod: tea.ModShift})
+	}
+	others = append(others, tea.KeyPressMsg{Code: tea.KeyDown, Mod: tea.ModAlt}, tea.PasteMsg{Content: "?"})
 	for _, screen := range screens {
 		m := openScreen(screen, 80, 12)
 		starts := []Model{send(m, "down")}
@@ -254,6 +259,35 @@ func TestWalkWithTheArrows(t *testing.T) {
 	}
 }
 
+// Terminals with the Kitty keyboard protocol report these, and others the bare key.
+func TestModifiersWithoutAMeaningChangeNoKey(t *testing.T) {
+	m := send(openScreen("sessions", 100, 12), use(filterField), "flight")
+	for _, test := range []struct {
+		at   Model
+		bare string
+		key  tea.KeyPressMsg
+	}{
+		{send(m, "enter"), "enter", tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift}},
+		{send(m, "enter"), "enter", tea.KeyPressMsg{Code: tea.KeyKpEnter, Mod: tea.ModNumLock}},
+		{send(m, "enter"), "up", tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModCapsLock}},
+		{send(m, "enter", "enter"), "esc", tea.KeyPressMsg{Code: '[', Mod: tea.ModCtrl}},
+		{send(m, "enter"), "tab", tea.KeyPressMsg{Code: 'i', Mod: tea.ModCtrl}},
+		{send(m, "enter"), "enter", tea.KeyPressMsg{Code: 'm', Mod: tea.ModCtrl}},
+		{m, "backspace", tea.KeyPressMsg{Code: tea.KeyBackspace, Mod: tea.ModShift}},
+	} {
+		if got, want := view(send(test.at, test.key)), view(send(test.at, test.bare)); got != want || got == view(test.at) {
+			t.Errorf("%s must act as %s:\n%s", test.key.Keystroke(), test.bare, got)
+		}
+	}
+}
+
+func TestControlCQuitsOnACyrillicKeyboard(t *testing.T) {
+	m := inputModel(1)
+	if !m.View().KeyboardEnhancements.ReportAlternateKeys || !quits(m, tea.KeyPressMsg{Code: 'с', BaseCode: 'c', Mod: tea.ModCtrl}) {
+		t.Fatal("ctrl+c must quit")
+	}
+}
+
 func TestEnterDoesNothingOnARowWithoutAFold(t *testing.T) {
 	m := send(openScreen("detail cost", 120, 6), row(1))
 	if view(send(m, "enter")) != view(m) {
@@ -305,7 +339,7 @@ func TestQuitGuards(t *testing.T) {
 	if !quits(m, "esc") {
 		t.Fatal("esc must quit")
 	}
-	if two := (tea.KeyMsg{Type: tea.KeyEsc, Alt: true}); where(send(m, "enter", two)) != "Sessions 2" {
+	if two := (tea.KeyPressMsg{Code: tea.KeyEscape, Mod: tea.ModAlt}); where(send(m, "enter", two)) != "Sessions 2" {
 		t.Fatal("two presses read as one must go back")
 	}
 }
@@ -322,7 +356,7 @@ func TestFilterField(t *testing.T) {
 		{"empty", nil, "", "agent, project, or title", "Sessions @filter"},
 		{"letters with a meaning elsewhere", []tea.Msg{"q", "?", "space", "x"}, "q? x", "q? x", "Sessions @filter"},
 		{"one read", []tea.Msg{"flight"}, "flight", "flight", "Sessions @filter"},
-		{"a paste", []tea.Msg{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("fli\n\u202eght"), Paste: true}}, "fli  ght", "fli  ght", "Sessions @filter"},
+		{"a paste", []tea.Msg{tea.PasteMsg{Content: "fli\n\u202eght"}}, "fli  ght", "fli  ght", "Sessions @filter"},
 		{"backspace", []tea.Msg{"月面", "backspace"}, "月", "月", "Sessions @filter"},
 		{"backspace of an old terminal", []tea.Msg{"月面", "ctrl+h"}, "月", "月", "Sessions @filter"},
 		{"the end of a long text", []tea.Msg{long}, long, "…" + long[14:] + " ", "Sessions @filter"},
@@ -365,13 +399,13 @@ func TestWheelMovesLikeTheArrowsAndStopsAtTheEnds(t *testing.T) {
 			key    string
 			button tea.MouseButton
 			atEnd  bool
-		}{{"down", tea.MouseButtonWheelDown, true}, {"up", tea.MouseButtonWheelUp, false}} {
+		}{{"down", tea.MouseWheelDown, true}, {"up", tea.MouseWheelUp, false}} {
 			for range 40 {
 				s := keys.frame().view.scroll
 				if direction.key == "down" || s.cursor > 0 {
 					keys = send(keys, direction.key)
 				}
-				wheel = send(wheel, tea.MouseMsg{Action: tea.MouseActionPress, Button: direction.button, Shift: true})
+				wheel = send(wheel, tea.MouseWheelMsg{Button: direction.button, Mod: tea.ModShift})
 				if view(wheel) != view(keys) || wheel.frame().view.onControl {
 					t.Fatalf("%s: wheel at %s, arrow at %s", screen, where(wheel), where(keys))
 				}
@@ -544,7 +578,7 @@ func TestOverviewKeepsItsFirstValueInALowTerminal(t *testing.T) {
 }
 
 func TestNoControlIsMuted(t *testing.T) {
-	trueColor(t)
+	unsetEnv(t, "NO_COLOR")
 	for _, screen := range screens {
 		m := openScreen(screen, 120, 14)
 		m.styles = newStyles(themes["default"])
@@ -566,13 +600,13 @@ func TestClicksHitInATerminalOfTwoRows(t *testing.T) {
 }
 
 func TestColorsChangeNoText(t *testing.T) {
-	trueColor(t)
+	unsetEnv(t, "NO_COLOR")
 	for _, screen := range screens {
 		colored := openScreen(screen, 100, 14)
 		colored.styles = newStyles(themes["default"])
 		mono := openScreen(screen, 100, 14)
 		mono.styles = newStyles(Theme{Name: "mono"})
-		if colored.View() == view(colored) || view(colored) != view(mono) {
+		if colored.View().Content == view(colored) || view(colored) != view(mono) {
 			t.Errorf("%s differs:\n%s\n%s", screen, view(colored), view(mono))
 		}
 	}
@@ -586,6 +620,6 @@ func BenchmarkTimelineWheel(b *testing.B) {
 	m := send(NewModel([]*model.Session{root}, nil), "enter")
 	b.ReportAllocs()
 	for b.Loop() {
-		m = send(m, tea.MouseMsg{Button: tea.MouseButtonWheelUp})
+		m = send(m, tea.MouseWheelMsg{Button: tea.MouseWheelUp})
 	}
 }

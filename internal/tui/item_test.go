@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/model"
@@ -73,7 +73,7 @@ func TestOpenItemFollowsRootLiveUpdate(t *testing.T) {
 	}
 	m = send(m, cmd())
 
-	view := ansi.Strip(m.View())
+	view := ansi.Strip(m.View().Content)
 	item, ok := m.detail.(*itemView)
 	if !ok || len(m.detailStack) != 1 {
 		t.Fatalf("live update left screen=%T stack=%d, want refreshed item", m.detail, len(m.detailStack))
@@ -140,7 +140,7 @@ func TestEnterOnToolOpensFullItemView(t *testing.T) {
 	m := NewModel([]*model.Session{session}, nil)
 	m = send(m, tea.WindowSizeMsg{Width: 80, Height: 140}, "enter", "enter")
 
-	view := ansi.Strip(m.View())
+	view := ansi.Strip(m.View().Content)
 	if len(m.detailStack) != 1 {
 		t.Fatalf("tool open stack depth = %d, want 1:\n%s", len(m.detailStack), view)
 	}
@@ -946,7 +946,7 @@ func TestEnterOnTextRowOpensFullItemView(t *testing.T) {
 	m := NewModel([]*model.Session{session}, nil)
 	m = send(m, tea.WindowSizeMsg{Width: 80, Height: 50}, "enter", "enter")
 
-	view := ansi.Strip(m.View())
+	view := ansi.Strip(m.View().Content)
 	for _, want := range []string{"‹ back  claude message ─", "─ starship › Survey ridge ─", "observation-00", "observation-41"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("text item view missing %q:\n%s", want, view)

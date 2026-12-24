@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/motoki317/agtlog/internal/agents"
 	"github.com/motoki317/agtlog/internal/cost"
@@ -68,8 +68,8 @@ func TestDiscoveryTickReadsLatestProgress(t *testing.T) {
 	completed = 9
 	m, cmd := step(m, discoveryTickMsg{})
 
-	if cmd == nil || !strings.Contains(ansi.Strip(m.View()), "loading 9/12 logs") {
-		t.Fatalf("discovery tick did not repaint latest progress:\n%s", ansi.Strip(m.View()))
+	if cmd == nil || !strings.Contains(ansi.Strip(m.View().Content), "loading 9/12 logs") {
+		t.Fatalf("discovery tick did not repaint latest progress:\n%s", ansi.Strip(m.View().Content))
 	}
 }
 
@@ -78,7 +78,7 @@ func TestEmptyDiscoverySettlesIntoNoSessionsState(t *testing.T) {
 		return 0, 0, true
 	})
 	m = send(m, source.SessionUpdate{DiscoveryComplete: true})
-	view := ansi.Strip(m.View())
+	view := ansi.Strip(m.View().Content)
 
 	if m.DiscoveryInFlight() || !strings.Contains(view, "No sessions found") || strings.Contains(view, "Loading sessions") {
 		t.Fatalf("empty discovery did not settle:\n%s", view)
@@ -94,7 +94,7 @@ func TestDiscoveryErrorIsVisibleAtNarrowWidth(t *testing.T) {
 		DiscoveryErr:      errors.New("fictional root is unreadable"),
 	})
 	m = send(m, tea.WindowSizeMsg{Width: 38, Height: 10})
-	view := ansi.Strip(m.View())
+	view := ansi.Strip(m.View().Content)
 
 	if !strings.Contains(view, "Session discovery failed") || !strings.Contains(view, "fictional root is unreadable") {
 		t.Fatalf("narrow error state hid discovery failure:\n%s", view)
@@ -114,7 +114,7 @@ func TestSuccessfulRefreshClearsDiscoveryError(t *testing.T) {
 	})
 	session := &model.Session{ID: "recovered", Agent: model.AgentClaude, Title: "Recovered session"}
 	m = send(m, refreshedMsg{generation: m.refreshGeneration, sessions: []*model.Session{session}})
-	view := ansi.Strip(m.View())
+	view := ansi.Strip(m.View().Content)
 
 	if m.DiscoveryError() != nil || !strings.Contains(view, "Recovered session") || strings.Contains(view, "Session discovery failed") {
 		t.Fatalf("successful refresh did not clear discovery error:\n%s", view)
@@ -133,7 +133,7 @@ func TestFailedDiscoveryRetryShowsLatestError(t *testing.T) {
 		generation: m.refreshGeneration,
 		err:        errors.New("fictional retry failure"),
 	})
-	view := ansi.Strip(m.View())
+	view := ansi.Strip(m.View().Content)
 
 	if got := m.DiscoveryError(); got == nil || got.Error() != "fictional retry failure" {
 		t.Fatalf("discovery error = %v, want latest retry failure", got)
@@ -160,9 +160,9 @@ func TestListAndOverviewUseOwnedCost(t *testing.T) {
 }
 
 func TestSelectedRowUsesOneFullWidthStyle(t *testing.T) {
-	trueColor(t)
+	unsetEnv(t, "NO_COLOR")
 	m := NewModel([]*model.Session{{ID: "lunar", Agent: model.AgentClaude, Title: "Map craters"}}, nil)
-	line := strings.Split(m.View(), "\n")[3]
+	line := strings.Split(m.View().Content, "\n")[3]
 	plain := ansi.Cut(ansi.Strip(line), 1+cursorWidth, m.width-1)
 	if !strings.Contains(plain, "Map craters") || !strings.Contains(line, m.styles.selected.Render("› ")+m.styles.selected.Render(plain)) {
 		t.Fatalf("%q", line)
@@ -321,13 +321,13 @@ func TestFilterNarrowsRowsByFuzzyTitle(t *testing.T) {
 
 	m = send(m, use(filterField))
 	for _, r := range "lncr" {
-		m = send(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m = send(m, typed(string(r)))
 	}
 
 	if len(m.visible) != 1 || m.visible[0].ID != "lunar" {
 		t.Fatalf("visible sessions = %#v, want lunar session", m.visible)
 	}
-	if view := m.View(); !strings.Contains(view, "Map lunar craters") || strings.Contains(view, "Chart ocean currents") {
+	if view := m.View().Content; !strings.Contains(view, "Map lunar craters") || strings.Contains(view, "Chart ocean currents") {
 		t.Fatalf("filtered table did not match visible sessions:\n%s", view)
 	}
 	m = send(m, "enter", "enter")
@@ -497,7 +497,7 @@ func scrolledSurveyList(t *testing.T) (Model, []*model.Session) {
 	m := NewModel(sessions, nil)
 	m = send(m, tea.WindowSizeMsg{Width: 80, Height: 9}, row(0))
 	for range 10 {
-		m = send(m, tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown})
+		m = send(m, tea.MouseWheelMsg{Button: tea.MouseWheelDown})
 	}
 	if m.offset != 6 || m.cursor != 10 {
 		t.Fatalf("setup offset=%d cursor=%d, want offset 6 with row 10 selected", m.offset, m.cursor)
@@ -1201,14 +1201,14 @@ func TestNewerDetailLoadSupersedesOlderResult(t *testing.T) {
 func TestAgeTickRefreshesRelativeAge(t *testing.T) {
 	now := time.Date(2026, 1, 2, 6, 0, 30, 0, time.UTC)
 	m := newModelWithClock([]*model.Session{{ID: "lunar", UpdatedAt: time.Date(2026, 1, 2, 6, 0, 0, 0, time.UTC)}}, nil, func() time.Time { return now })
-	if !strings.Contains(m.View(), "now") {
-		t.Fatalf("initial view missing now age:\n%s", m.View())
+	if !strings.Contains(m.View().Content, "now") {
+		t.Fatalf("initial view missing now age:\n%s", m.View().Content)
 	}
 	now = now.Add(2 * time.Minute)
 
 	m = send(m, ageTickMsg{})
-	if !strings.Contains(m.View(), "2m") {
-		t.Fatalf("ticked view missing updated age:\n%s", m.View())
+	if !strings.Contains(m.View().Content, "2m") {
+		t.Fatalf("ticked view missing updated age:\n%s", m.View().Content)
 	}
 }
 
@@ -1230,13 +1230,12 @@ func TestModelCellKeepsPricingMarkers(t *testing.T) {
 }
 
 func TestCostAgentLabelUsesAgentColor(t *testing.T) {
-	trueColor(t)
 	m := newModelWithClockAndTheme([]*model.Session{
 		ledgerSession(&model.Session{Agent: model.AgentCodex}, cost.Table{"gpt-5": {Input: 1}}, model.Usage{Model: "gpt-5", InputTokens: 1}),
 		ledgerSession(&model.Session{Agent: model.AgentClaude}, nil, model.Usage{}),
 	}, nil, time.Now, themes["default"])
 	m = send(m, use("Cost"))
-	if !strings.Contains(m.View(), m.styles.agentStyle(model.AgentClaude).Render("  claude")) {
-		t.Fatal(m.View())
+	if !strings.Contains(m.View().Content, m.styles.agentStyle(model.AgentClaude).Render("  claude")) {
+		t.Fatal(m.View().Content)
 	}
 }

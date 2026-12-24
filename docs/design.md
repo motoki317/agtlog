@@ -49,7 +49,7 @@ hides that end.
 ## Width and glyph safety
 
 Sanitize log text with `model.TerminalText` or `model.TerminalLine` **before** measuring it. Fit
-plain text first (`ansi.Truncate`, then pad by `ansi.StringWidth`, as in `fitPlain`), style last.
+plain text first with `fitPlain`, or with `truncate` and `cells.StringWidth`, style last.
 Never fit styled text. A `frame` uses the styled form of a `panelLine` only when its plain form fills
 the width exactly. Pad a selected row to full width and apply selection once.
 

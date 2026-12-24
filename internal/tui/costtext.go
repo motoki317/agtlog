@@ -5,7 +5,6 @@ import (
 	"math"
 	"strings"
 
-	"github.com/charmbracelet/x/ansi"
 	"github.com/motoki317/agtlog/internal/model"
 )
 
@@ -80,14 +79,14 @@ func formatCostRateGroups(groups []costRateGroup) ([]costRateGroup, int) {
 	for _, group := range groups {
 		for _, bucket := range group.buckets {
 			if bucket.Tokens > 0 {
-				tokenWidth = max(tokenWidth, ansi.StringWidth(humanTokens(bucket.Tokens)))
+				tokenWidth = max(tokenWidth, cells.StringWidth(humanTokens(bucket.Tokens)))
 			}
 		}
 	}
 	termsWidth := 0
 	for index := range groups {
 		groups[index].terms = formatRateTerms(groups[index].buckets, tokenWidth)
-		termsWidth = max(termsWidth, ansi.StringWidth(groups[index].terms))
+		termsWidth = max(termsWidth, cells.StringWidth(groups[index].terms))
 	}
 	return groups, termsWidth
 }

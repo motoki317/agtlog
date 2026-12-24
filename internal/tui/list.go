@@ -8,8 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
+	"charm.land/lipgloss/v2"
 	"github.com/motoki317/agtlog/internal/agents"
 	"github.com/motoki317/agtlog/internal/model"
 )
@@ -29,7 +28,7 @@ const (
 var listAgentWidth = func() int {
 	width := 6
 	for _, definition := range agents.All() {
-		width = max(width, ansi.StringWidth(string(definition.Kind)))
+		width = max(width, cells.StringWidth(string(definition.Kind)))
 	}
 	return width
 }()
@@ -199,7 +198,7 @@ type modelLabel struct {
 
 func (label modelLabel) fit(width int) string {
 	name := model.TerminalLine(label.name, 96)
-	return ansi.Truncate(name, max(0, width-ansi.StringWidth(label.markers)), "…") + label.markers
+	return truncate(name, max(0, width-cells.StringWidth(label.markers)), "…") + label.markers
 }
 
 func selectedModelLabel(session *model.Session, cost model.Cost) modelLabel {
@@ -430,7 +429,7 @@ func (column listColumn) sortTitle(order sortState) string {
 	if order.kind != column.kind {
 		return fitPlain(column.title, column.width, column.right)
 	}
-	title := ansi.Truncate(column.title, column.width-1, "")
+	title := truncate(column.title, column.width-1, "")
 	if column.right {
 		return fitPlain(title, column.width-1, true) + sortArrow(order)
 	}
@@ -526,17 +525,17 @@ func (m *Model) filterControl() control {
 	text, style := m.filter, field
 	if text == "" {
 		text, style = placeholder, st.muted.Underline(true)
-	} else if over := ansi.StringWidth(text) - (width - 1); over > 0 {
-		text = ansi.TruncateLeft(text, over+1, "…")
+	} else if over := cells.StringWidth(text) - (width - 1); over > 0 {
+		text = cells.TruncateLeft(text, over+1, "…")
 	}
-	at := ansi.StringWidth(text)
+	at := cells.StringWidth(text)
 	if m.filter == "" {
 		at = 0
 	}
 	text = fitPlain(text, width, false)
 	styled := style.Render(text)
 	if m.focuses(filterField) {
-		styled = style.Render(ansi.Truncate(text, at, "")) + cursor.Render(ansi.Cut(text, at, at+1)) + style.Render(ansi.Cut(text, at+1, width))
+		styled = style.Render(truncate(text, at, "")) + cursor.Render(truncate(cells.TruncateLeft(text, at, ""), 1, "")) + style.Render(cells.TruncateLeft(text, at+1, ""))
 	}
 	return control{
 		name: filterField, text: label + text, styled: st.muted.Render(label) + styled,

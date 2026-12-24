@@ -2,13 +2,13 @@ package tui
 
 import (
 	"fmt"
+	"image/color"
 	"os"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/motoki317/agtlog/internal/agents"
 	"github.com/motoki317/agtlog/internal/model"
-	"github.com/muesli/termenv"
-	"golang.org/x/term"
 )
 
 const (
@@ -112,7 +112,7 @@ type promptFallback struct {
 var promptFallbacks = map[string]promptFallback{
 	"default": {userANSI256: "233", systemANSI256: "234", userANSI: "4", systemANSI: "5"},
 	"nord":    {userANSI256: "24", systemANSI256: "60", userANSI: "4", systemANSI: "5"},
-	"dracula": {userANSI256: "23", systemANSI256: "236", userANSI: "6", systemANSI: "5"},
+	"dracula": {userANSI256: "23", systemANSI256: "237", userANSI: "6", systemANSI: "5"},
 }
 
 func ResolveTheme(selected string) (Theme, error) {
@@ -134,25 +134,11 @@ func ResolveTheme(selected string) (Theme, error) {
 	}
 }
 
-func newStyles(selected ...Theme) styles {
-	theme, err := ResolveTheme("")
-	if len(selected) > 0 {
-		theme, err = selected[0], nil
-	}
-	if err != nil {
-		theme = themes["default"]
-	}
-	return stylesFor(theme, term.IsTerminal(int(os.Stdout.Fd())))
-}
-
-func stylesFor(theme Theme, terminal bool) styles {
-	base := lipgloss.NewStyle()
-	if terminal && lipgloss.ColorProfile() == termenv.Ascii {
+func stylesFor(theme Theme, profile colorprofile.Profile) styles {
+	if profile <= colorprofile.Ascii {
 		theme = Theme{Name: "mono"}
-		renderer := lipgloss.NewRenderer(os.Stdout)
-		renderer.SetColorProfile(termenv.ANSI)
-		base = renderer.NewStyle()
 	}
+	base := lipgloss.NewStyle()
 	result := styles{
 		mono:         theme.Name == "mono",
 		title:        base.Bold(true),
@@ -170,7 +156,7 @@ func stylesFor(theme Theme, terminal bool) styles {
 		userPrompt:   base,
 		systemPrompt: base,
 	}
-	if theme.Name != "mono" && lipgloss.ColorProfile() != termenv.Ascii {
+	if theme.Name != "mono" {
 		background := lipgloss.Color(theme.Background)
 		result.border = base.Foreground(lipgloss.Color(theme.Border)).Background(background)
 		result.title = result.title.Foreground(lipgloss.Color(theme.Title)).Background(background)
@@ -191,7 +177,7 @@ func stylesFor(theme Theme, terminal bool) styles {
 		result.keyHint = result.keyHint.Foreground(lipgloss.Color(theme.KeyHint)).Background(background)
 		result.diffAdd = result.diffAdd.Foreground(lipgloss.Color(theme.DiffAdd)).Background(background)
 		result.diffRemove = result.diffRemove.Foreground(lipgloss.Color(theme.DiffRemove)).Background(background)
-		userBackground, systemBackground := promptBackgrounds(theme)
+		userBackground, systemBackground := promptBackgrounds(theme, profile)
 		result.userPrompt = result.userPrompt.Foreground(lipgloss.Color(theme.Row)).Background(userBackground)
 		result.systemPrompt = result.systemPrompt.Foreground(lipgloss.Color(theme.Row)).Background(systemBackground)
 	}
@@ -205,11 +191,8 @@ func (s styles) agentStyle(kind model.AgentKind) lipgloss.Style {
 	return s.row
 }
 
-func promptBackgrounds(theme Theme) (lipgloss.TerminalColor, lipgloss.TerminalColor) {
-	fallback, ok := promptFallbacks[theme.Name]
-	if !ok {
-		return lipgloss.Color(theme.UserBg), lipgloss.Color(theme.SystemBg)
-	}
-	return lipgloss.CompleteColor{TrueColor: theme.UserBg, ANSI256: fallback.userANSI256, ANSI: fallback.userANSI},
-		lipgloss.CompleteColor{TrueColor: theme.SystemBg, ANSI256: fallback.systemANSI256, ANSI: fallback.systemANSI}
+func promptBackgrounds(theme Theme, profile colorprofile.Profile) (user, system color.Color) {
+	fallback, complete := promptFallbacks[theme.Name], lipgloss.Complete(profile)
+	return complete(lipgloss.Color(fallback.userANSI), lipgloss.Color(fallback.userANSI256), lipgloss.Color(theme.UserBg)),
+		complete(lipgloss.Color(fallback.systemANSI), lipgloss.Color(fallback.systemANSI256), lipgloss.Color(theme.SystemBg))
 }

@@ -62,7 +62,7 @@
             inherit version;
             src = ./.;
             proxyVendor = true;
-            vendorHash = "sha256-nIltmq643mr4z7s9qWlM06Q/0lfAwjIHa4cJ2Mlb1ds=";
+            vendorHash = "sha256-xVf50UJUHE0yTn3K2uIXQyb7gz21K/bb82PLRgC/Xfo=";
             subPackages = [ "cmd/agtlog" ];
             ldflags = [ "-s" "-w" "-X main.version=${version}" ];
             env.CGO_ENABLED = 0;

@@ -16,8 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/x/ansi"
+	tea "charm.land/bubbletea/v2"
 	"github.com/motoki317/agtlog/internal/agents"
 	machinecli "github.com/motoki317/agtlog/internal/cli"
 	"github.com/motoki317/agtlog/internal/cost"
@@ -424,7 +423,7 @@ func runBubbleTea(ctx context.Context, input io.Reader, output io.Writer, initia
 		if err := initial.DiscoveryError(); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintln(output, ansi.Strip(initial.StaticView()))
+		_, err := fmt.Fprintln(output, initial.StaticView())
 		return err
 	}
 	program := newBubbleTeaProgram(ctx, input, output, initial)
@@ -454,5 +453,5 @@ func runBubbleTea(ctx context.Context, input io.Reader, output io.Writer, initia
 }
 
 func newBubbleTeaProgram(ctx context.Context, input io.Reader, output io.Writer, initial tea.Model) *tea.Program {
-	return tea.NewProgram(initial, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithContext(ctx), tea.WithInput(terminalInput(input)), tea.WithOutput(output))
+	return tea.NewProgram(initial, tea.WithContext(ctx), tea.WithInput(input), tea.WithOutput(output))
 }

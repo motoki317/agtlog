@@ -16,14 +16,13 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/motoki317/agtlog/internal/agents"
 	machinecli "github.com/motoki317/agtlog/internal/cli"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
 	"github.com/motoki317/agtlog/internal/tui"
-	"github.com/muesli/termenv"
 )
 
 func TestApplicationContextCancelsOnInterrupt(t *testing.T) {
@@ -379,7 +378,7 @@ func TestMirroredCodexSidecarsStayOneGraphAcrossFrontends(t *testing.T) {
 				}
 				sessions = update.Sessions
 				updated, _ := initial.Update(update)
-				view = updated.(tui.Model).View()
+				view = ansi.Strip(updated.(tui.Model).View().Content)
 			case <-time.After(time.Second):
 				t.Fatal("timed out waiting for TUI discovery")
 			}
@@ -1047,15 +1046,12 @@ func TestExecuteApplicationPassesSelectedThemeToTUI(t *testing.T) {
 			_ = os.Setenv("NO_COLOR", noColor)
 		}
 	})
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
 	factory := func(context.Context, cliOptions) (*source.Registry, error) {
 		return source.NewRegistry(nil, source.Options{}), nil
 	}
 	runner := func(_ context.Context, _ io.Reader, _ io.Writer, initial tui.Model, _ <-chan source.SessionUpdate) error {
-		if nord := "48;2;46;52;64"; !strings.Contains(initial.View(), nord) {
-			t.Fatalf("the TUI does not use the background of nord, %s:\n%q", nord, initial.View())
+		if nord := "48;2;46;52;64"; !strings.Contains(initial.View().Content, nord) {
+			t.Fatalf("the TUI does not use the background of nord, %s:\n%q", nord, initial.View().Content)
 		}
 		return nil
 	}
@@ -1076,8 +1072,8 @@ func TestExecuteTUIDiscoversAfterStartingWithoutWatch(t *testing.T) {
 		if updates == nil {
 			t.Fatal("static launch received no discovery update channel")
 		}
-		if !initial.DiscoveryInFlight() || strings.Contains(initial.View(), "Plan the launch") || !strings.Contains(initial.View(), "Loading sessions") {
-			t.Fatalf("initial view was not a loading frame:\n%s", initial.View())
+		if !initial.DiscoveryInFlight() || strings.Contains(initial.View().Content, "Plan the launch") || !strings.Contains(initial.View().Content, "Loading sessions") {
+			t.Fatalf("initial view was not a loading frame:\n%s", initial.View().Content)
 		}
 		select {
 		case update := <-updates:
@@ -1086,8 +1082,8 @@ func TestExecuteTUIDiscoversAfterStartingWithoutWatch(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("timed out waiting for discovery")
 		}
-		if initial.DiscoveryInFlight() || !strings.Contains(initial.View(), "Plan the launch") {
-			t.Fatalf("discovered session did not settle the model:\n%s", initial.View())
+		if initial.DiscoveryInFlight() || !strings.Contains(initial.View().Content, "Plan the launch") {
+			t.Fatalf("discovered session did not settle the model:\n%s", initial.View().Content)
 		}
 		return nil
 	}
@@ -1140,9 +1136,9 @@ func TestExecuteTUIWatchedRootCountUsesFilteredRegistryRoots(t *testing.T) {
 				for m.(tui.Model).DiscoveryInFlight() {
 					m, _ = m.Update(<-updates)
 				}
-				m, _ = m.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
-				if !strings.Contains(m.View(), test.want) {
-					t.Fatalf("Overview misses %q:\n%s", test.want, m.View())
+				m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+				if !strings.Contains(m.View().Content, test.want) {
+					t.Fatalf("Overview misses %q:\n%s", test.want, m.View().Content)
 				}
 				return nil
 			}
@@ -1212,7 +1208,7 @@ func TestExecuteTUIStartsWatcherBeforeSingleDiscovery(t *testing.T) {
 	registry := source.NewRegistry([]source.Source{adapter}, source.Options{Workers: 1})
 	runner := func(_ context.Context, _ io.Reader, _ io.Writer, initial tui.Model, updates <-chan source.SessionUpdate) error {
 		if !initial.DiscoveryInFlight() {
-			t.Fatalf("initial model was not loading:\n%s", initial.View())
+			t.Fatalf("initial model was not loading:\n%s", initial.View().Content)
 		}
 		select {
 		case <-adapter.discoveryStarted:
@@ -1242,8 +1238,8 @@ func TestExecuteTUIStartsWatcherBeforeSingleDiscovery(t *testing.T) {
 				t.Fatal("timed out waiting for discovery and watcher update")
 			}
 		}
-		if !strings.Contains(initial.View(), "Initial") || !strings.Contains(initial.View(), "Watched") {
-			t.Fatalf("discovery and watcher result =\n%s", initial.View())
+		if !strings.Contains(initial.View().Content, "Initial") || !strings.Contains(initial.View().Content, "Watched") {
+			t.Fatalf("discovery and watcher result =\n%s", initial.View().Content)
 		}
 		return nil
 	}
@@ -1331,12 +1327,13 @@ func TestListQueryMatchesLikeTheTUIFilter(t *testing.T) {
 			var m tea.Model = staticModel(t, []*model.Session{session})
 			m, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
 			// Above the first row stand the column titles, then the filter.
-			for _, key := range []tea.KeyMsg{{Type: tea.KeyUp}, {Type: tea.KeyUp}, {Type: tea.KeyRunes, Runes: []rune(test.query)}} {
+			for _, key := range []tea.KeyPressMsg{{Code: tea.KeyUp}, {Code: tea.KeyUp}, {Code: tea.KeyExtended, Text: test.query}} {
 				m, _ = m.Update(key)
 			}
-			tuiMatched := strings.Contains(m.View(), test.shown)
-			if !strings.Contains(m.View(), "filter "+test.query) {
-				t.Fatalf("the filter did not get the query:\n%s", m.View())
+			view := ansi.Strip(m.View().Content)
+			tuiMatched := strings.Contains(view, test.shown)
+			if !strings.Contains(view, "filter "+test.query) {
+				t.Fatalf("the filter did not get the query:\n%s", view)
 			}
 
 			if cliMatched != test.want || tuiMatched != test.want {
@@ -1360,15 +1357,13 @@ func TestBubbleTeaRunnerPrintsEverySessionOffTerminal(t *testing.T) {
 	}
 }
 
-type quittingTeaModel struct{}
+type quittingTeaModel struct{ tui.Model }
 
-func (quittingTeaModel) Init() tea.Cmd                       { return tea.Quit }
-func (quittingTeaModel) Update(tea.Msg) (tea.Model, tea.Cmd) { return quittingTeaModel{}, nil }
-func (quittingTeaModel) View() string                        { return "" }
+func (quittingTeaModel) Init() tea.Cmd { return tea.Quit }
 
 func TestInteractiveProgramEnablesMouseCellMotion(t *testing.T) {
 	var output bytes.Buffer
-	program := newBubbleTeaProgram(context.Background(), nil, &output, quittingTeaModel{})
+	program := newBubbleTeaProgram(context.Background(), nil, &output, quittingTeaModel{staticModel(t, nil)})
 	if _, err := program.Run(); err != nil {
 		t.Fatal(err)
 	}

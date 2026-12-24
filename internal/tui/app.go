@@ -9,7 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/motoki317/agtlog/internal/agents"
 	"github.com/motoki317/agtlog/internal/model"
@@ -17,6 +18,10 @@ import (
 	"github.com/motoki317/agtlog/internal/source/jsonl"
 	"github.com/sahilm/fuzzy"
 )
+
+// cells measures text as the renderer lays it out: by code point, until the
+// terminal reports that it draws a grapheme cluster as one unit.
+var cells = ansi.WcWidth
 
 type detailScreen interface {
 	clone() detailScreen
@@ -43,7 +48,8 @@ type Model struct {
 	status        string
 	lastEscape    time.Time
 	watchingRoots int
-	styles        styles
+	theme         Theme
+	styles        styles // Of the theme, for the colors that the terminal has.
 	clockTime     bool
 	now           func() time.Time
 	ctx           context.Context
@@ -81,7 +87,7 @@ func newModelWithClockAndTheme(sessions []*model.Session, registry *source.Regis
 	m := Model{
 		viewState: viewState{tab: topSessions, by: model.ByAgent, groups: newFolds(true), sort: defaultSort},
 		registry:  registry, sessions: append([]*model.Session(nil), sessions...),
-		width: 80, height: 24, styles: newStyles(theme), now: now, ctx: context.Background(),
+		width: 80, height: 24, theme: theme, styles: stylesFor(theme, colorprofile.TrueColor), now: now, ctx: context.Background(),
 	}
 	m.rebuildList()
 	return m
@@ -142,7 +148,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
-	if mouse, ok := msg.(tea.MouseMsg); ok && mouse.Action == tea.MouseActionMotion {
+	if _, ok := msg.(tea.MouseMotionMsg); ok {
 		return m, nil
 	}
 	// Update has a value receiver, but detail screens are pointers. Clone the
@@ -169,9 +175,18 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		cmd = m.handleSessionUpdate(msg)
 	case tea.WindowSizeMsg:
 		cmd = m.resize(msg)
-	case tea.KeyMsg:
+	case tea.ColorProfileMsg:
+		m.styles = stylesFor(m.theme, msg.Profile)
+	case tea.ModeReportMsg:
+		if msg.Mode == ansi.ModeUnicodeCore && !msg.Value.IsNotRecognized() && !msg.Value.IsPermanentlyReset() {
+			cells = ansi.GraphemeWidth
+		}
+	case tea.KeyPressMsg:
 		m.discoveryFollows = false
 		cmd = m.updateKey(msg)
+	case tea.PasteMsg:
+		m.discoveryFollows = false
+		m.paste(msg.Content)
 	case tea.MouseMsg:
 		m.discoveryFollows = false
 		cmd = m.updateMouse(msg)
@@ -1140,15 +1155,21 @@ func (m *Model) updateCosts() {
 	}
 	if m.discoveryLoading && len(m.costs.rows) > 0 {
 		m.costs.rows[0].Label += partialSuffix
-		m.costs.label = max(m.costs.label, ansi.StringWidth(m.costs.rows[0].Label))
+		m.costs.label = max(m.costs.label, cells.StringWidth(m.costs.rows[0].Label))
 	}
 }
 
-func (m Model) View() string { return m.frame().render(nil) }
+func (m Model) View() tea.View {
+	view := tea.NewView(m.frame().render(nil))
+	view.AltScreen = true
+	view.MouseMode = tea.MouseModeCellMotion
+	view.KeyboardEnhancements.ReportAlternateKeys = true // For ctrl+c on a layout without a c.
+	return view
+}
 
-// StaticView renders every visible row for output that is not a terminal.
+// StaticView is plain text with every visible row, for output that is not a terminal.
 func (m Model) StaticView() string {
 	m.height = max(m.height, len(m.visible)+m.height-m.page)
 	m.syncList(m.listPlace())
-	return m.View()
+	return ansi.Strip(m.frame().render(nil))
 }

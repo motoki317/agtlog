@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/exp/teatest"
+	"github.com/charmbracelet/x/exp/golden"
 	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/model"
 )
@@ -25,7 +25,7 @@ func goldenModel(width, height int, sessions ...*model.Session) Model {
 
 func requireGolden(t *testing.T, m Model) {
 	t.Helper()
-	teatest.RequireEqualOutput(t, []byte(normalizeGolden(m.View())))
+	golden.RequireEqual(t, []byte(normalizeGolden(m.View().Content)))
 }
 
 func TestGoldenTop(t *testing.T) {
