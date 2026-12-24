@@ -26,7 +26,7 @@ GoReleaser is not in the dev shell. Run it as `nix run nixpkgs#goreleaser -- <ar
    Select the push for tag `vX.Y.Z`, not another tag on the same commit. Then run
    `gh run watch <run-id>` until it succeeds.
 9. Run `gh release view vX.Y.Z --json assets --jq '.assets[].name'`. Check that it lists
-   `checksums.txt` and four archives named `agtlog-X.Y.Z-<os>-<arch>.tar.gz`, one for each of
+   `checksums.txt` and four archives named `agtlog-<os>-<arch>.tar.gz`, one for each of
    `linux` and `darwin` with `amd64` and `arm64`.
 
 If a published release is wrong, cut the next patch release. Never move a published tag.
