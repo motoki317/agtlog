@@ -16,78 +16,29 @@ import (
 	"github.com/motoki317/agtlog/internal/model"
 )
 
-func TestResolveThemeUsesFlagBeforeEnvironment(t *testing.T) {
-	t.Setenv("AGTLOG_THEME", "nord")
-	unsetEnv(t, "NO_COLOR")
-
-	theme, err := ResolveTheme("dracula")
-	if err != nil {
-		t.Fatal(err)
+func TestResolveTheme(t *testing.T) {
+	for _, test := range []struct {
+		name, flag, theme, noColor, want string
+	}{
+		{name: "flag before environment", flag: "dracula", theme: "nord", want: "dracula"},
+		{name: "environment before default", theme: "nord", want: "nord"},
+		{name: "default", want: "default"},
+		{name: "NO_COLOR before flag", flag: "dracula", theme: "nord", noColor: "1", want: "mono"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("AGTLOG_THEME", test.theme)
+			t.Setenv("NO_COLOR", test.noColor)
+			if theme, err := ResolveTheme(test.flag); err != nil || theme.Name != test.want {
+				t.Fatalf("ResolveTheme(%q) = %q, %v, want %q", test.flag, theme.Name, err, test.want)
+			}
+		})
 	}
-	if theme.Name != "dracula" {
-		t.Fatalf("ResolveTheme() = %q, want dracula", theme.Name)
-	}
-}
-
-func TestResolveThemeUsesEnvironmentBeforeDefault(t *testing.T) {
-	t.Setenv("AGTLOG_THEME", "nord")
-	unsetEnv(t, "NO_COLOR")
-
-	theme, err := ResolveTheme("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if theme.Name != "nord" {
-		t.Fatalf("ResolveTheme() = %q, want nord", theme.Name)
-	}
-}
-
-func TestResolveThemeFallsBackToDefault(t *testing.T) {
-	unsetEnv(t, "AGTLOG_THEME")
-	unsetEnv(t, "NO_COLOR")
-
-	theme, err := ResolveTheme("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if theme.Name != "default" {
-		t.Fatalf("ResolveTheme() = %q, want default", theme.Name)
-	}
-}
-
-func TestResolveThemeForcesMonoWhenNoColorIsSet(t *testing.T) {
-	t.Setenv("AGTLOG_THEME", "nord")
-	t.Setenv("NO_COLOR", "1")
-
-	theme, err := ResolveTheme("dracula")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if theme.Name != "mono" {
-		t.Fatalf("ResolveTheme() = %q, want mono", theme.Name)
-	}
-}
-
-func TestResolveThemeIgnoresEmptyNoColor(t *testing.T) {
-	unsetEnv(t, "AGTLOG_THEME")
-	t.Setenv("NO_COLOR", "")
-
-	theme, err := ResolveTheme("nord")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if theme.Name != "nord" {
-		t.Fatalf("ResolveTheme() = %q, want nord because an empty NO_COLOR does not disable color", theme.Name)
-	}
-}
-
-func TestResolveThemeRejectsUnknownName(t *testing.T) {
-	unsetEnv(t, "NO_COLOR")
-
-	_, err := ResolveTheme("solarized")
-	if err == nil || !strings.Contains(err.Error(), "default, nord, dracula") {
-		t.Fatalf("ResolveTheme() error = %v, want valid theme names", err)
-	}
+	t.Run("unknown", func(t *testing.T) {
+		t.Setenv("NO_COLOR", "")
+		if _, err := ResolveTheme("solarized"); err == nil || !strings.Contains(err.Error(), "default, nord, dracula") {
+			t.Fatalf("ResolveTheme() error = %v, want valid theme names", err)
+		}
+	})
 }
 
 func TestBuiltInThemesDefineSemanticPalettes(t *testing.T) {

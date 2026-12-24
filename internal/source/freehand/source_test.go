@@ -57,7 +57,7 @@ func TestFreeHandJournal(t *testing.T) {
 		t.Fatalf("usage = %+v, cost = %+v", total, session.Cost)
 	}
 
-	if err := adapter.LoadEvents(t.Context(), session); err != nil {
+	if err := adapter.LoadNodeEvents(t.Context(), session); err != nil {
 		t.Fatal(err)
 	}
 	wantEvents := []struct {
@@ -237,7 +237,7 @@ func TestFreeHandToolOutputStaysInsideSession(t *testing.T) {
 {"kind":"tool_result","tool":"bash","output":%s}
 `, output))
 			session := &model.Session{Path: path}
-			if err := fixtureSource().LoadEvents(t.Context(), session); err != nil {
+			if err := fixtureSource().LoadNodeEvents(t.Context(), session); err != nil {
 				t.Fatal(err)
 			}
 			if len(session.Events) != 2 || session.Events[0].Detail == nil || session.Events[0].Detail.Output != test.want {
@@ -272,7 +272,7 @@ func TestFreeHandToolOutputCapsReads(t *testing.T) {
 	putFile(t, filepath.Join(root, "limit", "log", "outputs", "build.txt"),
 		strings.Repeat("a", jsonl.MaxLineBytes)+"tail")
 	session := &model.Session{Path: path}
-	if err := fixtureSource().LoadEvents(t.Context(), session); err != nil {
+	if err := fixtureSource().LoadNodeEvents(t.Context(), session); err != nil {
 		t.Fatal(err)
 	}
 	if len(session.Events) != 2 || session.Events[0].Detail == nil {

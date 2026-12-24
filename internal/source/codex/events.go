@@ -32,25 +32,13 @@ type codexItemRecord struct {
 	Content       json.RawMessage `json:"content"`
 }
 
-func (s Source) loadEvents(ctx context.Context, session *model.Session, recursive bool) error {
+func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) error {
 	clearCodexEvents(session)
-	return s.loadEventsRecursive(ctx, session, 0, make(map[string]bool), recursive)
-}
-
-func (s Source) loadEventsRecursive(ctx context.Context, session *model.Session, depth int, visited map[string]bool, recursive bool) error {
-	if depth > maxAgentDepth {
-		return fmt.Errorf("subagent nesting exceeds %d levels", maxAgentDepth)
-	}
 	// Placeholder events belong to the parent, not to a separate sidecar.
 	if session.InlineName() != "" {
-		return s.loadSubagentEvents(ctx, session, depth, visited, recursive)
+		return nil
 	}
 	path := session.Path
-	if visited[path] {
-		return fmt.Errorf("subagent event cycle at %q", path)
-	}
-	visited[path] = true
-	defer delete(visited, path)
 	file, _, err := logfile.OpenRegularPathEntry(path)
 	if err != nil {
 		return err
@@ -78,7 +66,6 @@ func (s Source) loadEventsRecursive(ctx context.Context, session *model.Session,
 	candidateIndex := -1
 	isSubagent := session.AgentPath != ""
 	waitingForBridge := isSubagent
-	initialEventLengths := codexEventLengths(session)
 	var preBridgeUsage []pendingUsage
 	var reader io.Reader = file
 	if session.SourceSize > 0 {
@@ -124,11 +111,10 @@ func (s Source) loadEventsRecursive(ctx context.Context, session *model.Session,
 		}
 		if record.Type == "inter_agent_communication_metadata" {
 			if isSubagent && waitingForBridge {
-				restoreCodexEventLengths(initialEventLengths)
+				clearCodexEvents(session)
 				for _, pending := range preBridgeUsage {
 					s.appendCodexUsageEvent(session, pending.event, pending.usage)
 				}
-				initialEventLengths = nil
 				preBridgeUsage = nil
 				calls = make(map[string]pendingCall)
 				unpaired = make(map[int]codexMessage)
@@ -342,56 +328,7 @@ func (s Source) loadEventsRecursive(ctx context.Context, session *model.Session,
 			}, request.Usage)
 		}
 	}
-	return s.loadSubagentEvents(ctx, session, depth, visited, recursive)
-}
-
-func (s Source) loadSubagentEvents(ctx context.Context, session *model.Session, depth int, visited map[string]bool, recursive bool) error {
-	if !recursive {
-		return nil
-	}
-	for _, subagent := range session.Subagents {
-		if subagent.Path == "" {
-			continue
-		}
-		if err := s.loadEventsRecursive(ctx, subagent, depth+1, visited, true); err != nil {
-			return err
-		}
-	}
 	return nil
-}
-
-func codexEventLengths(root *model.Session) map[*model.Session]int {
-	lengths := make(map[*model.Session]int)
-	var visit func(*model.Session)
-	visit = func(session *model.Session) {
-		if session == nil {
-			return
-		}
-		if _, seen := lengths[session]; seen {
-			return
-		}
-		lengths[session] = len(session.Events)
-		for _, child := range session.Subagents {
-			visit(child)
-		}
-	}
-	visit(root)
-	return lengths
-}
-
-func restoreCodexEventLengths(lengths map[*model.Session]int) {
-	for session, length := range lengths {
-		if len(session.Events) > length {
-			if length == 0 {
-				clear(session.Events)
-				session.Events = nil
-				continue
-			}
-			retained := slices.Clone(session.Events[:length])
-			clear(session.Events)
-			session.Events = retained
-		}
-	}
 }
 
 func (s Source) appendCodexUsageEvent(session *model.Session, event model.Event, usage model.Usage) {

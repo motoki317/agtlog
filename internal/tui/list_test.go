@@ -305,10 +305,10 @@ func (s *refreshTestSource) ParseContext(_ context.Context, path string) (*model
 func (s *refreshTestSource) Reprice(*model.Session) {}
 
 func TestListRowStripsEscapeSequencesFromTitle(t *testing.T) {
-	m := NewModel([]*model.Session{{ID: "alert", Agent: model.AgentClaude, Project: "harbor", Title: "\x1b[31mRed\x1b[0m alert"}}, nil)
-	view := view(send(m, tea.WindowSizeMsg{Width: 120, Height: 20}))
-	if !strings.Contains(view, "Red alert") || strings.Contains(view, "[31m") || strings.Contains(view, "[0m") {
-		t.Fatalf("list row kept escape residue:\n%s", view)
+	m := NewModel([]*model.Session{{ID: "alert", Agent: model.AgentClaude, Project: "harbor", Title: "\x1b[2JRed\x1b[8m alert"}}, nil)
+	content := send(m, tea.WindowSizeMsg{Width: 120, Height: 20}).View().Content // view() would strip a leak.
+	if !strings.Contains(content, "Red alert") || strings.Contains(content, "[2J") || strings.Contains(content, "[8m") {
+		t.Fatalf("list row kept an escape sequence: %q", content)
 	}
 }
 

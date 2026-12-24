@@ -25,7 +25,6 @@ import (
 
 type detailTestSource struct {
 	session        *model.Session
-	loadEvents     func(context.Context, *model.Session) error
 	loadNodeEvents func(context.Context, *model.Session) error
 }
 
@@ -61,19 +60,12 @@ func (s detailTestSource) ParseContext(_ context.Context, path string) (*model.S
 }
 
 func (s detailTestSource) Reprice(*model.Session) {}
-func (s detailTestSource) LoadEvents(ctx context.Context, session *model.Session) error {
-	if s.loadEvents != nil {
-		return s.loadEvents(ctx, session)
-	}
-	session.Events = []model.Event{{Kind: model.EventUser, Text: "Loaded on open"}}
-	return nil
-}
-
 func (s detailTestSource) LoadNodeEvents(ctx context.Context, session *model.Session) error {
 	if s.loadNodeEvents != nil {
 		return s.loadNodeEvents(ctx, session)
 	}
-	return s.LoadEvents(ctx, session)
+	session.Events = []model.Event{{Kind: model.EventUser, Text: "Loaded on open"}}
+	return nil
 }
 
 func TestDrilledSubagentInheritsTheReadersChoices(t *testing.T) {
@@ -94,7 +86,7 @@ func TestRowCounterTracksTimelineCursorNotScroll(t *testing.T) {
 	for i := 0; i < 40; i++ {
 		events = append(events, model.Event{Kind: model.EventAssistantText, Text: fmt.Sprintf("reply %d", i)})
 	}
-	detail := newDetailState(&model.Session{ID: "route", Agent: model.AgentClaude, Events: events}, 80, 20, newStyles())
+	detail := newDetailState(&model.Session{ID: "route", Agent: model.AgentClaude, Events: events}, 80, 20, styles{})
 
 	rows := len(events)
 	if view := ansi.Strip(detail.frame().render(nil)); !strings.Contains(view, fmt.Sprintf("%d/%d", rows, rows)) {
@@ -218,7 +210,7 @@ func TestCostShowsWholeTreeModelRates(t *testing.T) {
 	child := ledgerSession(&model.Session{ID: "scout", Agent: model.AgentClaude, Title: "Scout ridge"}, prices, model.Usage{Model: "model-b", InputTokens: 40, OutputTokens: 10})
 	root := ledgerSession(&model.Session{ID: "route", Agent: model.AgentClaude, Title: "Plan route", Subagents: []*model.Session{child}}, prices,
 		model.Usage{Model: "model-a", InputTokens: 100, OutputTokens: 20, CacheReadTokens: 10})
-	detail := newDetailState(root, 100, 30, newStyles())
+	detail := newDetailState(root, 100, 30, styles{})
 	detail.press(use("Cost"))
 	view := ansi.Strip(detail.frame().render(nil))
 	for _, want := range []string{"CACHE R", "CACHE W", "INPUT", "OUTPUT", "model-a", "input        100 × $1000/Mtok ≈ $0.10", "cache read    10 × $1000/Mtok ≈ $0.01", "model-b", "input        40 × $1000/Mtok  ≈ $0.04"} {
@@ -307,7 +299,7 @@ func TestDuplicateCostRowsWrapWithinNarrowWidth(t *testing.T) {
 			SessionID: "session-origin", Title: "Earlier origin route", USD: 0.25, Count: 1,
 		}},
 	}, nil, model.Usage{CostUSD: new(0.25)}, model.Usage{CostUSD: new(0.75)})
-	detail := newDetailState(session, 40, 30, newStyles())
+	detail := newDetailState(session, 40, 30, styles{})
 	detail.openTab(tabCost)
 	view := ansi.Strip(detail.frame().render(nil))
 
@@ -338,7 +330,7 @@ func TestCostTokenFlowNormalizesInclusiveInputBeforeSessionAggregation(t *testin
 
 func TestCostLeafShowsOnlyOwnActivity(t *testing.T) {
 	session := ledgerSession(&model.Session{ID: "route", Agent: model.AgentCodex}, cost.Table{"gpt-5": {Input: 0.00125, Output: 0.005}}, model.Usage{Model: "gpt-5", InputTokens: 80, OutputTokens: 20})
-	detail := newDetailState(session, 80, 28, newStyles())
+	detail := newDetailState(session, 80, 28, styles{})
 	detail.press(use("Cost"))
 	view := ansi.Strip(detail.frame().render(nil))
 	for _, want := range []string{"[Cost]", "input        80 × $1250/Mtok ≈ $0.10", "output       20 × $5000/Mtok ≈ $0.10"} {
@@ -435,7 +427,7 @@ func TestCostModelBlocksRenderWithinNarrowWidths(t *testing.T) {
 		cost.Table{"gpt-5.6": {Input: 30.0 / 6_000_000, Output: 10.0 / 350_000, CacheRead: new(20.0 / 42_000_000)}},
 		model.Usage{Model: "gpt-5.6-sol", InputTokens: 48_000_000, OutputTokens: 350_000, CacheReadTokens: 42_000_000, InputIncludesCacheRead: true})
 	for _, width := range []int{40, 80} {
-		detail := newDetailState(session, width, 40, newStyles())
+		detail := newDetailState(session, width, 40, styles{})
 		detail.openTab(tabCost)
 		view := ansi.Strip(detail.frame().render(nil))
 		for _, want := range []string{"gpt-5.6-sol", "42M × $0.47619/Mtok", "6.0M × $5/Mtok", "350k × $28.571429/Mtok", "$60"} {
@@ -466,7 +458,7 @@ func TestCostWordWrappingKeepsRatesAndCurrencyAtomic(t *testing.T) {
 	currency := formatCost(session.Cost)
 
 	for _, width := range []int{40, 80} {
-		detail := newDetailState(session, width, 40, newStyles())
+		detail := newDetailState(session, width, 40, styles{})
 		detail.openTab(tabCost)
 		for _, atom := range []string{"200k × $5/Mtok", "450k × $10/Mtok", currency} {
 			found := false
@@ -524,7 +516,7 @@ func TestCostTabRoundTripPreservesTimelineFocus(t *testing.T) {
 		{Kind: model.EventAssistantText, Text: "Cross the ridge"},
 		{Kind: model.EventUser, Text: "Check the pass"},
 	}}
-	detail := newDetailState(session, 80, 12, newStyles())
+	detail := newDetailState(session, 80, 12, styles{})
 	detail.press("up")
 	wantFocus := detail.cursor
 	wantKey := detail.focusKey()
@@ -577,7 +569,7 @@ func TestCostResizePreservesAValidViewport(t *testing.T) {
 	for index := range usage {
 		usage[index] = model.Usage{Model: fmt.Sprintf("very-long-model-name-%02d-with-extra-detail", index), InputTokens: int64(index + 1)}
 	}
-	detail := newDetailState(ledgerSession(&model.Session{ID: "route"}, nil, usage...), 40, 12, newStyles())
+	detail := newDetailState(ledgerSession(&model.Session{ID: "route"}, nil, usage...), 40, 12, styles{})
 	detail.press(use("Cost"))
 	detail.press(row(last))
 	if detail.offset == 0 {
@@ -601,7 +593,7 @@ func TestCostResizePreservesAValidViewport(t *testing.T) {
 }
 
 func TestSubagentsTabShowsEmptyState(t *testing.T) {
-	detail := newDetailState(&model.Session{ID: "route", Agent: model.AgentClaude}, 80, 18, newStyles())
+	detail := newDetailState(&model.Session{ID: "route", Agent: model.AgentClaude}, 80, 18, styles{})
 	detail.openTab(tabSubagents)
 
 	if view := ansi.Strip(detail.frame().render(nil)); !strings.Contains(view, "No subagents") {
@@ -611,7 +603,7 @@ func TestSubagentsTabShowsEmptyState(t *testing.T) {
 
 func TestSubagentsErrorStateClearsHiddenSelection(t *testing.T) {
 	child := &model.Session{ID: "scout", Agent: model.AgentClaude}
-	detail := newDetailState(&model.Session{ID: "route", Subagents: []*model.Session{child}}, 80, 12, newStyles())
+	detail := newDetailState(&model.Session{ID: "route", Subagents: []*model.Session{child}}, 80, 12, styles{})
 	detail.openTab(tabSubagents)
 	detail.markLoadFailed(errors.New("fictional load failure"))
 	detail.rebuild()
@@ -713,7 +705,7 @@ func TestSubagentsTabListsAllDescendantsInPreOrder(t *testing.T) {
 		Cost: model.Cost{USD: 1.00}, Subagents: []*model.Session{mapper},
 	}
 	root := &model.Session{ID: "route", Agent: model.AgentClaude, Subagents: []*model.Session{scout}}
-	detail := newDetailState(root, 120, 24, newStyles())
+	detail := newDetailState(root, 120, 24, styles{})
 	detail.openTab(tabSubagents)
 	view := ansi.Strip(detail.frame().render(nil))
 
@@ -945,7 +937,7 @@ func TestSubagentsRendersModelessWorkflowGroup(t *testing.T) {
 		ID: "wf-expedition", Agent: model.AgentClaude, Title: "Coastal expedition", Group: true,
 		Subagents: []*model.Session{{ID: "observer", Agent: model.AgentClaude, Title: "Observe the inlet"}},
 	}
-	detail := newDetailState(&model.Session{ID: "route", Subagents: []*model.Session{group}}, 100, 14, newStyles())
+	detail := newDetailState(&model.Session{ID: "route", Subagents: []*model.Session{group}}, 100, 14, styles{})
 	detail.openTab(tabSubagents)
 
 	if len(detail.lines) < 2 || !strings.Contains(detail.lines[0].text, "—") {
@@ -1098,7 +1090,7 @@ func TestUserPromptLabelsHarnessAndHumanTurns(t *testing.T) {
 func TestUserPromptFoldRevealsTheFullPrompt(t *testing.T) {
 	prompt := "First instruction line\nSecond instruction line\nThird instruction line"
 	session := &model.Session{ID: "lunar", Agent: model.AgentClaude, Events: []model.Event{{Kind: model.EventUser, Text: prompt}}}
-	detail := newDetailState(session, 80, 14, newStyles())
+	detail := newDetailState(session, 80, 14, styles{})
 	detail.press(use("expand all"))
 
 	joined := func() string { return strings.Join(timelineLineTexts(detail.lines), "\n") }
@@ -1133,7 +1125,7 @@ func TestTimelineFoldGlyphMatchesExpandableRows(t *testing.T) {
 		{Kind: model.EventToolCall, ToolName: "Read", ToolInput: "/workspace/lunar/plain.go"},
 		{Kind: model.EventAssistantText, Text: "Route ready"},
 	}}
-	detail := newDetailState(session, 80, 40, newStyles())
+	detail := newDetailState(session, 80, 40, styles{})
 
 	for _, line := range detail.lines {
 		if line.key == "" {
@@ -1168,7 +1160,7 @@ func TestTimelineIsOneFlatChronologicalList(t *testing.T) {
 		{Kind: model.EventAssistantText, Text: "Route ready",
 			Usage: &model.Usage{InputTokens: 3_000, OutputTokens: 4_000, CacheReadTokens: 37_000}},
 	}}
-	detail := newDetailState(session, 110, 40, newStyles())
+	detail := newDetailState(session, 110, 40, styles{})
 
 	type row struct{ text, metrics string }
 	var got []row
@@ -1202,7 +1194,7 @@ func TestTimelineLabelsWorkflowAndTaskSubagents(t *testing.T) {
 		{Kind: model.EventSubagent, ToolName: "Agent", ToolInput: "Inspect shoreline", Subagent: direct},
 		{Kind: model.EventSubagent, ToolName: "Workflow", ToolInput: `{"workflow":"unresolved-input"}`, Subagent: group},
 	}}
-	detail := newDetailState(session, 100, 20, newStyles())
+	detail := newDetailState(session, 100, 20, styles{})
 	text := strings.Join(timelineLineTexts(detail.lines), "\n")
 	if !strings.Contains(text, "Task(Inspect shoreline)") {
 		t.Fatalf("Task row changed:\n%s", text)
@@ -1223,7 +1215,7 @@ func TestTimelineKeepsGrossEventCost(t *testing.T) {
 		}},
 	}
 
-	detail := newDetailState(session, 100, 20, newStyles())
+	detail := newDetailState(session, 100, 20, styles{})
 
 	if len(detail.lines) != 1 || !strings.Contains(detail.lines[0].metrics, "$0.10") {
 		t.Fatalf("timeline metrics = %#v, want gross event cost", detail.lines)
@@ -1235,7 +1227,7 @@ func TestHarnessPromptKeepsNextRequestContext(t *testing.T) {
 		{Kind: model.EventUser, Text: "Injected instructions", Harness: true},
 		{Kind: model.EventAssistantText, Text: "Ready", Usage: &model.Usage{InputTokens: 2_000, CacheReadTokens: 40_000}},
 	}}
-	detail := newDetailState(session, 80, 20, newStyles())
+	detail := newDetailState(session, 80, 20, styles{})
 
 	if line := detail.lines[0]; line.event.Kind != model.EventUser || line.metrics != "ctx 42k" {
 		t.Fatalf("harness prompt = %#v, want EventUser with next request context", line)
@@ -1255,7 +1247,7 @@ func TestContextColumnShowsPromptStartAndRequestTotals(t *testing.T) {
 		request(model.EventToolCall, 30_000),
 		request(model.EventAssistantText, 40_000),
 	}}
-	detail := newDetailState(session, 120, 40, newStyles())
+	detail := newDetailState(session, 120, 40, styles{})
 
 	var got []string
 	for _, line := range detail.lines {
@@ -1281,7 +1273,7 @@ func TestEventRowsShowTheirOwnRequestMetrics(t *testing.T) {
 		{Kind: model.EventAssistantText, Text: "Route ready",
 			Usage: &model.Usage{InputTokens: 2, OutputTokens: 3_134, CacheReadTokens: 70_000}},
 	}}
-	detail := newDetailState(session, 120, 40, newStyles())
+	detail := newDetailState(session, 120, 40, styles{})
 
 	var tool, reply detailLine
 	for _, line := range detail.lines {
@@ -1311,7 +1303,7 @@ func TestRowsWithoutUsageShowNoMetrics(t *testing.T) {
 		{Kind: model.EventUser, Text: "Chart the route"},
 		{Kind: model.EventAssistantText, Text: "Route ready"},
 	}}
-	detail := newDetailState(session, 80, 40, newStyles())
+	detail := newDetailState(session, 80, 40, styles{})
 
 	for _, line := range detail.lines {
 		if line.metrics != "" {
@@ -1417,17 +1409,11 @@ func TestSubagentLineHasNoInlineToggle(t *testing.T) {
 func TestEnterLoadsDetailLazily(t *testing.T) {
 	child := &model.Session{ID: "scout", Agent: model.AgentClaude, Path: "/workspace/scout.jsonl"}
 	session := &model.Session{ID: "lazy", Agent: model.AgentClaude, Path: "/workspace/session.jsonl", Subagents: []*model.Session{child}}
-	nodeLoads, recursiveLoads := 0, 0
+	loads := 0
 	registry := source.NewRegistry([]source.Source{detailTestSource{
 		session: session,
-		loadEvents: func(_ context.Context, loaded *model.Session) error {
-			recursiveLoads++
-			loaded.Events = []model.Event{{Kind: model.EventUser, Text: "Loaded recursively"}}
-			loaded.Subagents[0].Events = []model.Event{{Kind: model.EventUser, Text: "Loaded child recursively"}}
-			return nil
-		},
 		loadNodeEvents: func(_ context.Context, loaded *model.Session) error {
-			nodeLoads++
+			loads++
 			loaded.Events = []model.Event{{Kind: model.EventUser, Text: "Loaded on open"}}
 			return nil
 		},
@@ -1443,11 +1429,8 @@ func TestEnterLoadsDetailLazily(t *testing.T) {
 	if view := m.View().Content; !strings.Contains(view, "Loaded on open") {
 		t.Fatalf("detail view did not apply lazy events:\n%s", view)
 	}
-	if nodeLoads != 1 || recursiveLoads != 0 {
-		t.Fatalf("detail loads: node=%d recursive=%d, want node-only root load", nodeLoads, recursiveLoads)
-	}
-	if got := len(detailStateFromScreen(t, m.detail).session.Subagents[0].Events); got != 0 {
-		t.Fatalf("root open loaded %d descendant events, want none", got)
+	if loads != 1 {
+		t.Fatalf("detail loads = %d, want one for the root and none for its subagent", loads)
 	}
 }
 
@@ -2313,7 +2296,7 @@ func TestDetailSanitizesToolAndModelFields(t *testing.T) {
 		},
 	}
 	m := NewModel([]*model.Session{session}, nil)
-	m.styles = newStyles()
+	m.styles = styles{}
 	m = send(m, "enter")
 
 	view := strings.NewReplacer("\x1b[1m", "", "\x1b[m", "").Replace(m.View().Content) // Bold is ours.
@@ -2334,7 +2317,7 @@ func TestSubagentsAndBreadcrumbsSanitizeTerminalText(t *testing.T) {
 		Subagents: []*model.Session{child},
 	}
 	m := NewModel([]*model.Session{root}, nil)
-	m.styles = newStyles()
+	m.styles = styles{}
 	m = openSubagents(send(m, tea.WindowSizeMsg{Width: 20, Height: 8}))
 
 	assertSafe := func(name, view string) {
@@ -2362,7 +2345,7 @@ func TestExpandedToolDetailIsPlainTerminalText(t *testing.T) {
 			Input:  "{\n\t\"query\": \"ridge\"\n}",
 		}},
 	}}
-	detail := newDetailState(session, 80, 18, newStyles())
+	detail := newDetailState(session, 80, 18, styles{})
 	detail.press(use("expand all"))
 	var rows []string
 	for _, line := range detail.lines {
@@ -2400,7 +2383,7 @@ func TestExpandedMessageKeepsBlankLinesAndIndentation(t *testing.T) {
 		{Kind: model.EventUser, Text: text},
 		{Kind: model.EventAssistantText, Text: text},
 	}}
-	detail := newDetailState(session, 80, 24, newStyles())
+	detail := newDetailState(session, 80, 24, styles{})
 	detail.press(use("expand all"))
 
 	var body []string
@@ -2710,7 +2693,7 @@ func TestDetailTimelineStartsCollapsed(t *testing.T) {
 		{Kind: model.EventToolCall, ToolName: "exec_command", ToolInput: "survey --ridge", Detail: &model.ToolDetail{Output: "route clear"}},
 		{Kind: model.EventAssistantText, Text: "The ridge route is clear.\nSurvey complete."},
 	}}
-	detail := newDetailState(session, 80, 20, newStyles())
+	detail := newDetailState(session, 80, 20, styles{})
 
 	var rows []string
 	for _, line := range detail.lines {
@@ -2730,7 +2713,7 @@ func TestDetailTimelineOpensAtNewestEvent(t *testing.T) {
 		events = append(events, model.Event{Kind: model.EventThinking, Text: fmt.Sprintf("Observation %02d", index)})
 	}
 	events = append(events, model.Event{Kind: model.EventAssistantText, Text: "Newest route confirmed"})
-	detail := newDetailState(&model.Session{ID: "lunar", Agent: model.AgentCodex, Events: events}, 80, 10, newStyles())
+	detail := newDetailState(&model.Session{ID: "lunar", Agent: model.AgentCodex, Events: events}, 80, 10, styles{})
 
 	wantOffset := max(0, len(detail.rendered)-detail.page)
 	if detail.cursor != len(detail.lines)-1 || detail.offset != wantOffset {
@@ -2877,7 +2860,7 @@ func TestRightExpandsDefaultCollapsedTool(t *testing.T) {
 		{Kind: model.EventToolCall, ToolName: "Read", ToolInput: "/workspace/route.go", Detail: &model.ToolDetail{Output: "the ridge route is clear"}},
 		{Kind: model.EventAssistantText, Text: "The ridge route is clear."},
 	}}
-	detail := newDetailState(session, 80, 20, newStyles())
+	detail := newDetailState(session, 80, 20, styles{})
 	for index, item := range detail.lines {
 		if item.event.Kind == model.EventToolCall {
 			detail.place(detail.firstRenderedRow(index))
@@ -2909,7 +2892,7 @@ func TestShrinkingTimelineAtTheBottomKeepsTheViewportFilled(t *testing.T) {
 		events = append(events, model.Event{Kind: model.EventThinking, Text: fmt.Sprintf("Observation %02d", index)})
 	}
 	events = append(events, model.Event{Kind: model.EventAssistantText, Text: strings.Repeat("ridge telemetry ", 12) + "\nsecond line\nthird line"})
-	detail := newDetailState(&model.Session{ID: "lunar", Agent: model.AgentCodex, Events: events}, 60, 16, newStyles())
+	detail := newDetailState(&model.Session{ID: "lunar", Agent: model.AgentCodex, Events: events}, 60, 16, styles{})
 	detail.press(use("expand all"))
 	detail.press(row(last))
 	rowsBefore := len(detail.rendered)
@@ -2946,7 +2929,7 @@ func TestTimelineGutterShowsRelativeEventTime(t *testing.T) {
 	session := &model.Session{ID: "route", Agent: model.AgentClaude, Events: []model.Event{{
 		Timestamp: now.Add(-5 * time.Minute), Kind: model.EventUser, Text: "Survey the crater",
 	}}}
-	detail := newDetailState(session, 80, 12, newStyles())
+	detail := newDetailState(session, 80, 12, styles{})
 	detail.now = now
 	detail.rebuild()
 
@@ -2965,7 +2948,7 @@ func TestTimelineGutterKeepsAbsoluteAndContinuationWidthsFixed(t *testing.T) {
 			{Kind: model.EventSystem, Text: "timestamp unavailable"},
 		},
 	}
-	detail := newDetailState(session, 40, 16, newStyles())
+	detail := newDetailState(session, 40, 16, styles{})
 	detail.clockTime = true
 	detail.events.open = true
 	detail.rebuild()
@@ -3047,7 +3030,7 @@ func TestToolExpansionRevealsDiffLinesWithSemanticRoles(t *testing.T) {
 		{Kind: model.EventToolCall, ToolName: "Edit", ToolInput: "/workspace/route.go", Detail: &model.ToolDetail{Diff: "-old route\n unchanged\n+new route"}},
 		{Kind: model.EventAssistantText, Text: "Route updated"},
 	}}
-	detail := newDetailState(session, 80, 14, newStyles())
+	detail := newDetailState(session, 80, 14, styles{})
 	detail.press(use("expand all"))
 	for index, item := range detail.lines {
 		if item.event.Kind == model.EventToolCall {
@@ -3092,7 +3075,7 @@ func TestExpandAllMarksEveryExpandableTimelineRow(t *testing.T) {
 		{Kind: model.EventThinking, Text: "Inspect the ridge"},
 		{Kind: model.EventToolCall, ToolName: "exec_command", ToolInput: "check-route", Detail: &model.ToolDetail{Input: "check-route", Output: "route clear"}},
 	}}
-	detail := newDetailState(session, 80, 14, newStyles())
+	detail := newDetailState(session, 80, 14, styles{})
 	var expandableKeys []string
 	for _, item := range detail.lines {
 		if item.fold.expandable {
@@ -3125,7 +3108,7 @@ func TestCollapseAllClearsEveryExpandableTimelineRow(t *testing.T) {
 		{Kind: model.EventThinking, Text: "Inspect the ridge"},
 		{Kind: model.EventToolCall, ToolName: "exec_command", ToolInput: "check-route", Detail: &model.ToolDetail{Input: "check-route", Output: "route clear"}},
 	}}
-	detail := newDetailState(session, 80, 14, newStyles())
+	detail := newDetailState(session, 80, 14, styles{})
 	detail.press(use("expand all"))
 	var expandableKeys []string
 	for _, item := range detail.lines {
@@ -3185,7 +3168,7 @@ func TestCollapseAllKeepsFocusWhereItWas(t *testing.T) {
 		{Kind: model.EventUser, Text: "Check the second route"},
 		{Kind: model.EventToolCall, ToolName: "Read", ToolInput: "/workspace/second.go", Detail: &model.ToolDetail{Output: "second route clear"}},
 	}}
-	detail := newDetailState(session, 80, 14, newStyles())
+	detail := newDetailState(session, 80, 14, styles{})
 	detail.press(use("expand all"))
 	wantKey := ""
 	for index, item := range detail.lines {
@@ -3212,7 +3195,7 @@ func TestToolExpansionShowsReadableOutputUnderSecondaryLabel(t *testing.T) {
 		{Kind: model.EventUser, Text: "Check the route"},
 		{Kind: model.EventToolCall, ToolName: "exec_command", ToolInput: "check-route", Detail: &model.ToolDetail{Input: "check-route", Output: "route clear\ncommand complete"}},
 	}}
-	detail := newDetailState(session, 80, 14, newStyles())
+	detail := newDetailState(session, 80, 14, styles{})
 	detail.press(use("expand all"))
 
 	want := map[string]detailRole{"output:": detailSecondary, "route clear": detailRow, "command complete": detailRow}
@@ -3242,7 +3225,7 @@ func TestExpandedToolHeaderStaysOnOneRowWhileBodyWraps(t *testing.T) {
 		{Kind: model.EventUser, Text: "Check the route"},
 		{Kind: model.EventToolCall, ToolName: "update_plan", ToolInput: input, Detail: &model.ToolDetail{Input: input, Output: output}},
 	}}
-	detail := newDetailState(session, 32, 14, newStyles())
+	detail := newDetailState(session, 32, 14, styles{})
 	detail.press(use("expand all"))
 
 	headerIndex := -1
@@ -3373,7 +3356,7 @@ func TestToolExpansionShowsReadableInputUnderSecondaryLabel(t *testing.T) {
 		{Kind: model.EventUser, Text: "Find the route"},
 		{Kind: model.EventToolCall, ToolName: "Grep", ToolInput: "ridge", Detail: &model.ToolDetail{Input: "{\n  \"query\": \"ridge\"\n}"}},
 	}}
-	detail := newDetailState(session, 80, 14, newStyles())
+	detail := newDetailState(session, 80, 14, styles{})
 	detail.press(use("expand all"))
 
 	want := map[string]detailRole{"input:": detailSecondary, "{": detailRow, `"query": "ridge"`: detailRow, "}": detailRow}
@@ -3403,7 +3386,7 @@ func TestToolExpansionShowsInputBeforeOutput(t *testing.T) {
 			Input: "make build\nmake test", Output: "build ready",
 		}},
 	}}
-	detail := newDetailState(session, 80, 14, newStyles())
+	detail := newDetailState(session, 80, 14, styles{})
 	detail.press(use("expand all"))
 
 	inputIndex, outputIndex := -1, -1
@@ -3425,7 +3408,7 @@ func TestToolExpansionOmitsSingleLineFileInput(t *testing.T) {
 		{Kind: model.EventUser, Text: "Read the route"},
 		{Kind: model.EventToolCall, ToolName: "Read", ToolInput: "/workspace/route.go", Detail: &model.ToolDetail{Input: "/workspace/route.go", Output: "route ready"}},
 	}}
-	detail := newDetailState(session, 80, 14, newStyles())
+	detail := newDetailState(session, 80, 14, styles{})
 	detail.press(use("expand all"))
 
 	var rows []string
@@ -3445,7 +3428,7 @@ func TestEnterDoesNotExpandToolInPlace(t *testing.T) {
 		{Kind: model.EventUser, Text: "Update the route"},
 		{Kind: model.EventToolCall, ToolName: "Edit", ToolInput: "/workspace/route.go", Detail: &model.ToolDetail{Diff: "-old\n+new"}},
 	}}
-	detail := newDetailState(session, 80, 14, newStyles())
+	detail := newDetailState(session, 80, 14, styles{})
 	detail.press(use("expand all"))
 	detail.press(row(1), "left")
 	toolKey := detail.focused().key

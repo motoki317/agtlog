@@ -218,7 +218,7 @@ func (s *countingSource) Reprice(session *model.Session) {
 		s.reprice(session)
 	}
 }
-func (s *countingSource) LoadEvents(_ context.Context, session *model.Session) error {
+func (s *countingSource) LoadNodeEvents(_ context.Context, session *model.Session) error {
 	s.details++
 	session.Events = []model.Event{{Kind: model.EventUser, Text: "Inspect the horizon"}}
 	return nil

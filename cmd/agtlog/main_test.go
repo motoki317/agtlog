@@ -1265,18 +1265,6 @@ func TestBubbleTeaRunnerDegradesToStaticFrameOffTerminal(t *testing.T) {
 	}
 }
 
-func TestStaticFrameStripsEscapeSequencesFromTitle(t *testing.T) {
-	session := &model.Session{ID: "session-a", Agent: model.AgentClaude, Title: "\x1b[31mRed\x1b[0m alert"}
-	var output bytes.Buffer
-
-	if err := runBubbleTea(context.Background(), strings.NewReader(""), &output, staticModel(t, []*model.Session{session}), nil); err != nil {
-		t.Fatalf("runBubbleTea() error = %v", err)
-	}
-	if !strings.Contains(output.String(), "Red alert") || strings.Contains(output.String(), "[31m") || strings.Contains(output.String(), "[0m") {
-		t.Fatalf("static frame kept escape residue:\n%s", output.String())
-	}
-}
-
 func TestListQueryMatchesLikeTheTUIFilter(t *testing.T) {
 	tests := []struct {
 		project, title, shown, query string

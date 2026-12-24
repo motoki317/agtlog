@@ -64,7 +64,7 @@ func TestConversation(t *testing.T) {
 	}
 
 	writeFixture(t, brain, filepath.Join("relay", transcriptName), fixtureSteps+"\n"+`{"step_index":10,"type":"USER_INPUT","content":"Appended after discovery"}`)
-	if err := adapter.LoadEvents(t.Context(), session); err != nil {
+	if err := adapter.LoadNodeEvents(t.Context(), session); err != nil {
 		t.Fatal(err)
 	}
 	var kinds []model.EventKind
@@ -384,7 +384,7 @@ func TestTranscriptStaysInsideConversation(t *testing.T) {
 	if _, err := adapter.ParseContext(t.Context(), path); err == nil {
 		t.Fatal("summary read a transcript outside the conversation")
 	}
-	if err := adapter.LoadEvents(t.Context(), &model.Session{Path: path}); err == nil {
+	if err := adapter.LoadNodeEvents(t.Context(), &model.Session{Path: path}); err == nil {
 		t.Fatal("detail read a transcript outside the conversation")
 	}
 	paths, err := adapter.Discover(t.Context())

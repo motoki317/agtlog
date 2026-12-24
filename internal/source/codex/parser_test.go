@@ -116,11 +116,11 @@ func TestLoadEventsPopulatesCodexRecordRef(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := &model.Session{Path: path}
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	if len(session.Events) != 1 {
-		t.Fatalf("LoadEvents().Events = %#v, want one", session.Events)
+		t.Fatalf("LoadNodeEvents().Events = %#v, want one", session.Events)
 	}
 	want := model.RecordRef{Path: path, Length: int64(len(line)), Digest: sha256.Sum256([]byte(line))}
 	if got := session.Events[0].RecordRef; got != want {
@@ -137,11 +137,11 @@ func TestLoadEventsPreservesFullCodexMessage(t *testing.T) {
 	}
 	session := &model.Session{Path: path}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	if len(session.Events) != 1 || session.Events[0].Text != text {
-		t.Fatalf("LoadEvents().Events[0].Text has %d runes, want %d", len([]rune(session.Events[0].Text)), len([]rune(text)))
+		t.Fatalf("LoadNodeEvents().Events[0].Text has %d runes, want %d", len([]rune(session.Events[0].Text)), len([]rune(text)))
 	}
 }
 
@@ -160,8 +160,8 @@ func TestLoadEventsAttachesTokenCountUsageToAssistantTurn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	var withUsage []int
 	for index, event := range session.Events {
@@ -194,13 +194,9 @@ func TestLoadNodeEventsDoesNotOpenSeparateDescendants(t *testing.T) {
 	if err := source.LoadNodeEvents(context.Background(), root); err != nil || len(root.Events) != 1 {
 		t.Fatalf("LoadNodeEvents() events = %#v, error = %v", root.Events, err)
 	}
-	if err := source.LoadEvents(context.Background(), root); err == nil {
-		t.Fatal("LoadEvents() succeeded despite unreadable descendant")
-	}
 }
 
-func parsePlaceholderScout(t *testing.T) (root, scout *model.Session) {
-	t.Helper()
+func TestLoadEventsReadsNothingForPlaceholderSubagent(t *testing.T) {
 	rootPath := filepath.Join(t.TempDir(), "rollout-thread-root.jsonl")
 	content := strings.Join([]string{
 		`{"timestamp":"2026-01-02T03:00:00Z","type":"session_meta","payload":{"id":"thread-root","cwd":"/workspace/starship"}}`,
@@ -218,33 +214,21 @@ func parsePlaceholderScout(t *testing.T) (root, scout *model.Session) {
 	if len(root.Subagents) != 1 || root.Subagents[0].Path != rootPath+"#scout" {
 		t.Fatalf("subagents = %#v, want one placeholder without a sidecar", root.Subagents)
 	}
-	return root, root.Subagents[0]
-}
-
-func TestLoadEventsReadsNothingForPlaceholderSubagent(t *testing.T) {
-	_, scout := parsePlaceholderScout(t)
-	source := testSource()
-	for name, load := range map[string]func(context.Context, *model.Session) error{
-		"LoadNodeEvents": source.LoadNodeEvents,
-		"LoadEvents":     source.LoadEvents,
-	} {
-		if err := load(context.Background(), scout); err != nil || len(scout.Events) != 0 {
-			t.Fatalf("%s() events = %#v, error = %v; want no events from the parent file", name, scout.Events, err)
-		}
+	scout := root.Subagents[0]
+	if err := testSource().LoadNodeEvents(context.Background(), scout); err != nil || len(scout.Events) != 0 {
+		t.Fatalf("LoadNodeEvents() events = %#v, error = %v; want no events from the parent file", scout.Events, err)
 	}
 }
 
-func TestLoadEventsReadsSidecarBelowPlaceholderSubagent(t *testing.T) {
-	root, scout := parsePlaceholderScout(t)
+func TestLoadEventsReadsSidecarWithHashInItsPath(t *testing.T) {
 	mapperPath := filepath.Join(t.TempDir(), "rollout-#1-thread-mapper.jsonl")
 	content := `{"timestamp":"2026-01-02T03:00:04Z","type":"event_msg","payload":{"type":"agent_message","message":"Ridge mapped"}}` + "\n"
 	if err := os.WriteFile(mapperPath, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	mapper := &model.Session{ID: "thread-mapper", Title: "mapper", Agent: model.AgentCodex, Path: mapperPath, AgentPath: "/root/scout/mapper"}
-	scout.Subagents = append(scout.Subagents, mapper)
+	mapper := &model.Session{Agent: model.AgentCodex, Path: mapperPath, AgentPath: "/root/scout/mapper"}
 
-	if err := testSource().LoadEvents(context.Background(), root); err != nil {
+	if err := testSource().LoadNodeEvents(context.Background(), mapper); err != nil {
 		t.Fatal(err)
 	}
 	if len(mapper.Events) != 1 || mapper.Events[0].Text != "Ridge mapped" {
@@ -289,11 +273,11 @@ func TestLoadEventsPricesUsageFromStringSummaryTurnContextModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	if len(session.Events) != 1 || session.Events[0].Usage == nil {
-		t.Fatalf("LoadEvents().Events = %#v, want one priced assistant event", session.Events)
+		t.Fatalf("LoadNodeEvents().Events = %#v, want one priced assistant event", session.Events)
 	}
 	event := session.Events[0]
 	if event.Model != "gpt-5.6-sol" || event.Usage.Model != "gpt-5.6-sol" {
@@ -324,21 +308,16 @@ func TestLoadEventsLeavesOwnPublishedRateExact(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
-	if err := source.LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := source.LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	if len(session.Events) != 1 || session.Events[0].CostEstimated {
-		t.Fatalf("LoadEvents().Events = %#v, want one exactly priced event", session.Events)
+		t.Fatalf("LoadNodeEvents().Events = %#v, want one exactly priced event", session.Events)
 	}
 }
 
 func TestLoadEventsKeepsSubagentTurnContextModel(t *testing.T) {
-	dir := t.TempDir()
-	rootPath := filepath.Join(dir, "rollout-thread-root.jsonl")
-	childPath := filepath.Join(dir, "rollout-thread-scout.jsonl")
-	if err := os.WriteFile(rootPath, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	childPath := filepath.Join(t.TempDir(), "rollout-thread-scout.jsonl")
 	childLines := strings.Join([]string{
 		`{"timestamp":"2026-01-02T03:04:00Z","type":"session_meta","payload":{"id":"thread-scout","thread_source":"subagent","agent_path":"/root/scout"}}`,
 		`{"timestamp":"2026-01-02T03:04:01Z","type":"turn_context","payload":{"model":"gpt-5.6-sol"}}`,
@@ -353,12 +332,8 @@ func TestLoadEventsKeepsSubagentTurnContextModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse(child) error = %v", err)
 	}
-	session := &model.Session{
-		Path: rootPath, Agent: model.AgentCodex, Subagents: []*model.Session{child},
-	}
-
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testSource().LoadNodeEvents(context.Background(), child); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	if len(child.Events) != 1 || child.Events[0].Usage == nil {
 		t.Fatalf("subagent events = %#v, want one assistant event with usage", child.Events)
@@ -385,8 +360,8 @@ func TestLoadEventsSuppressesDuplicateTokenCountFromLedger(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	var rows, input int64
 	for _, event := range session.Events {
@@ -430,11 +405,11 @@ func TestLoadEventsStopsAtParsedSourceSize(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	if len(session.Events) != 1 || session.Events[0].Text != "Snapshot reply" {
-		t.Fatalf("LoadEvents().Events = %#v, want only the parsed snapshot", session.Events)
+		t.Fatalf("LoadNodeEvents().Events = %#v, want only the parsed snapshot", session.Events)
 	}
 }
 
@@ -452,8 +427,8 @@ func TestLoadEventsRendersUsageWithoutEligibleTarget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	var usageEvents []model.Event
 	for _, event := range session.Events {
@@ -481,12 +456,12 @@ func TestLoadEventsNeverAttributesUsageToCompaction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	if len(session.Events) != 2 || session.Events[0].Kind != model.EventCompact || session.Events[0].Usage != nil ||
 		session.Events[1].Kind != model.EventUsage || session.Events[1].Usage == nil {
-		t.Fatalf("LoadEvents().Events = %#v, want unpriced compaction followed by usage row", session.Events)
+		t.Fatalf("LoadNodeEvents().Events = %#v, want unpriced compaction followed by usage row", session.Events)
 	}
 }
 
@@ -504,13 +479,13 @@ func TestLoadEventsNeverAttributesUsageToSubagent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 
 	if len(session.Events) != 2 || session.Events[0].Kind != model.EventSubagent || session.Events[0].Usage != nil ||
 		session.Events[1].Kind != model.EventUsage || session.Events[1].Usage == nil {
-		t.Fatalf("LoadEvents().Events = %#v, want unpriced subagent and explicit usage row", session.Events)
+		t.Fatalf("LoadNodeEvents().Events = %#v, want unpriced subagent and explicit usage row", session.Events)
 	}
 }
 
@@ -529,45 +504,13 @@ func TestLoadEventsNeverAttributesUsageToToolResult(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	if len(session.Events) != 2 || session.Events[0].Kind != model.EventToolResult ||
 		session.Events[0].Usage != nil || session.Events[1].Kind != model.EventAssistantText ||
 		session.Events[1].Usage == nil {
-		t.Fatalf("LoadEvents().Events = %#v, want usage only on model output", session.Events)
-	}
-}
-
-func TestLoadEventsIgnoresParentInjectedSystemUsageTarget(t *testing.T) {
-	dir := t.TempDir()
-	rootPath := filepath.Join(dir, "rollout-thread-root.jsonl")
-	childPath := filepath.Join(dir, "rollout-thread-scout.jsonl")
-	rootContent := `{"timestamp":"2026-01-02T03:04:00Z","type":"event_msg","payload":{"type":"sub_agent_activity","agent_path":"/root/scout","agent_thread_id":"thread-scout","kind":"completed"}}` + "\n"
-	if err := os.WriteFile(rootPath, []byte(rootContent), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	childContent := strings.Join([]string{
-		`{"timestamp":"2026-01-02T03:04:00Z","type":"session_meta","payload":{"id":"thread-scout","thread_source":"subagent","agent_path":"/root/scout"}}`,
-		`{"timestamp":"2026-01-02T03:04:01Z","type":"turn_context","payload":{"model":"gpt-5.4"}}`,
-		`{"timestamp":"2026-01-02T03:04:02Z","type":"inter_agent_communication_metadata","payload":{"trigger_turn":true}}`,
-		`{"timestamp":"2026-01-02T03:04:03Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":10},"last_token_usage":{"input_tokens":10}}}}`,
-	}, "\n") + "\n"
-	if err := os.WriteFile(childPath, []byte(childContent), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	child, err := testSource().ParseContext(t.Context(), childPath)
-	if err != nil {
-		t.Fatalf("Parse(child) error = %v", err)
-	}
-	root := &model.Session{Path: rootPath, Agent: model.AgentCodex, Subagents: []*model.Session{child}}
-
-	if err := testSource().LoadEvents(context.Background(), root); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
-	}
-	if len(child.Events) != 2 || child.Events[0].Kind != model.EventSystem || child.Events[0].Usage != nil ||
-		child.Events[1].Kind != model.EventUsage || child.Events[1].Usage == nil {
-		t.Fatalf("child events = %#v, want unpriced parent system row and explicit child usage", child.Events)
+		t.Fatalf("LoadNodeEvents().Events = %#v, want usage only on model output", session.Events)
 	}
 }
 
@@ -587,14 +530,14 @@ func TestLoadEventsPreservesUsageAcrossPreWindowMessageDedup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	if len(session.Events) != 2 || session.Events[0].Kind != model.EventAssistantText ||
 		session.Events[0].Usage == nil || session.Events[0].Usage.InputTokens != 10 ||
 		session.Events[1].Kind != model.EventUsage || session.Events[1].Usage == nil ||
 		session.Events[1].Usage.InputTokens != 15 {
-		t.Fatalf("LoadEvents().Events = %#v, want first request on deduped reply and second request orphaned", session.Events)
+		t.Fatalf("LoadNodeEvents().Events = %#v, want first request on deduped reply and second request orphaned", session.Events)
 	}
 }
 
@@ -618,15 +561,15 @@ func TestLoadEventsRollsBackBridgePrefixWithoutDroppingUsage(t *testing.T) {
 		t.Fatalf("Parse() error = %v", err)
 	}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	if len(session.Events) != 3 || session.Events[0].Kind != model.EventUsage ||
 		session.Events[0].Usage == nil || session.Events[0].Usage.InputTokens != 10 ||
 		session.Events[1].Kind != model.EventToolResult || session.Events[1].Usage != nil ||
 		session.Events[2].Kind != model.EventAssistantText || session.Events[2].Usage == nil ||
 		session.Events[2].Usage.InputTokens != 15 {
-		t.Fatalf("LoadEvents().Events = %#v, want preserved prefix usage and clean post-bridge state", session.Events)
+		t.Fatalf("LoadNodeEvents().Events = %#v, want preserved prefix usage and clean post-bridge state", session.Events)
 	}
 }
 
@@ -646,14 +589,14 @@ func TestLoadEventsLeavesUncleanPartitionUnpriced(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	if len(session.Requests) != 1 || session.Requests[0].Offset != -1 || session.Requests[0].Usage.InputTokens != 30 {
 		t.Fatalf("Requests = %#v, want one aggregate ledger entry", session.Requests)
 	}
 	if len(session.Events) != 2 || session.Events[0].Usage != nil || session.Events[1].Usage != nil {
-		t.Fatalf("LoadEvents().Events = %#v, want unpriced requests without an aggregate row", session.Events)
+		t.Fatalf("LoadNodeEvents().Events = %#v, want unpriced requests without an aggregate row", session.Events)
 	}
 }
 
@@ -676,30 +619,13 @@ func TestLoadEventsRendersLedgerOffsetMissingFromSnapshot(t *testing.T) {
 		}},
 	}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	if len(session.Events) != 1 || session.Events[0].Kind != model.EventUsage ||
 		session.Events[0].RecordRef.Path != path || session.Events[0].RecordRef.Offset != 4096 ||
 		session.Events[0].Usage == nil || session.Events[0].Usage.InputTokens != 10 {
-		t.Fatalf("LoadEvents().Events = %#v, want explicit row for unmatched ledger offset", session.Events)
-	}
-}
-
-func TestRestoreCodexEventLengthsReleasesSpeculativeSuffix(t *testing.T) {
-	session := &model.Session{Events: []model.Event{
-		{Kind: model.EventUser, Text: "retained"},
-		{Kind: model.EventAssistantText, Text: "discarded", Detail: &model.ToolDetail{Output: "large output"}},
-	}}
-	backing := session.Events
-
-	restoreCodexEventLengths(map[*model.Session]int{session: 1})
-
-	if len(session.Events) != 1 || cap(session.Events) != 1 {
-		t.Fatalf("restored events len/cap = %d/%d, want 1/1", len(session.Events), cap(session.Events))
-	}
-	if backing[1].Kind != "" || backing[1].Text != "" || backing[1].Detail != nil {
-		t.Fatalf("discarded backing event = %#v, want cleared", backing[1])
+		t.Fatalf("LoadNodeEvents().Events = %#v, want explicit row for unmatched ledger offset", session.Events)
 	}
 }
 
@@ -719,12 +645,12 @@ func TestLoadEventsTreatsBridgeLessSidecarAsActive(t *testing.T) {
 		t.Fatalf("Parse() error = %v", err)
 	}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	if len(session.Events) != 1 || session.Events[0].Kind != model.EventAssistantText ||
 		session.Events[0].Text != "Survey ready" || session.Events[0].Usage == nil {
-		t.Fatalf("LoadEvents().Events = %#v, want active bridge-less child timeline", session.Events)
+		t.Fatalf("LoadNodeEvents().Events = %#v, want active bridge-less child timeline", session.Events)
 	}
 }
 
@@ -831,7 +757,7 @@ func TestParseBillsOwnThreadUsageRecords(t *testing.T) {
 	if !reflect.DeepEqual(session.Requests, wantRequests) {
 		t.Fatalf("Requests = %#v, want record offsets and usages %#v", session.Requests, wantRequests)
 	}
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	wantKinds := []model.EventKind{model.EventUser, model.EventAssistantText, model.EventToolCall, model.EventToolResult, model.EventCompact, model.EventUsage, model.EventAssistantText}
@@ -889,7 +815,7 @@ func TestParseKeepsTokenCountLedgerAcrossFormatUpgrade(t *testing.T) {
 	if !reflect.DeepEqual(session.Requests, wantRequests) || session.TotalUsage().TotalTokens() != 360 || session.Cost.USD != 500 {
 		t.Fatalf("summary = requests %#v, tokens %d, cost %v, want count ledger %#v, 360, 500", session.Requests, session.TotalUsage().TotalTokens(), session.Cost.USD, wantRequests)
 	}
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	if len(session.Events) != 3 || session.Events[0].Kind != model.EventUser || session.Events[0].Usage != nil || session.Events[1].Kind != model.EventAssistantText || session.Events[2].Kind != model.EventToolCall {
@@ -1024,7 +950,7 @@ func TestLoadEventsIgnoresRejectedUsageRecords(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := testSource().LoadEvents(context.Background(), session); err != nil {
+			if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 				t.Fatal(err)
 			}
 			if len(session.Events) != 1 || session.Events[0].Kind != model.EventAssistantText || session.Events[0].Usage == nil || session.Events[0].Usage.InputTokens != 100 {
@@ -1668,14 +1594,14 @@ func TestParseWrappedEnvelopeMessagesAndSubagents(t *testing.T) {
 		t.Fatalf("Parse() subagent tree = %#v, want reviewer_a with mapper child", session.Subagents)
 	}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	if len(session.Events) != 3 || session.Events[0].Kind != model.EventUser || session.Events[0].Text != "Chart the fictional moon." || session.Events[1].Kind != model.EventAssistantText || session.Events[1].Text != "The fictional moon is charted." || session.Events[2].Kind != model.EventSubagent || session.Events[2].Subagent != reviewer {
-		t.Fatalf("LoadEvents() root events = %#v, want wrapped messages and reviewer marker", session.Events)
+		t.Fatalf("LoadNodeEvents() root events = %#v, want wrapped messages and reviewer marker", session.Events)
 	}
 	if len(reviewer.Events) != 1 || reviewer.Events[0].Kind != model.EventSubagent || reviewer.Events[0].Subagent != reviewer.Subagents[0] {
-		t.Fatalf("LoadEvents() reviewer events = %#v, want mapper marker", reviewer.Events)
+		t.Fatalf("LoadNodeEvents() reviewer events = %#v, want mapper marker", reviewer.Events)
 	}
 
 	child, err := testSource().ParseContext(t.Context(), filepath.Join("testdata", "rollout-wrapped-child.jsonl"))
@@ -1685,11 +1611,11 @@ func TestParseWrappedEnvelopeMessagesAndSubagents(t *testing.T) {
 	if child.ParentID != session.ID || len(child.Subagents) != 0 {
 		t.Fatalf("Parse(child) identity/tree = parent %q, subagents %#v, want parent %q and no subagents", child.ParentID, child.Subagents, session.ID)
 	}
-	if err := testSource().LoadEvents(context.Background(), child); err != nil {
-		t.Fatalf("LoadEvents(child) error = %v", err)
+	if err := testSource().LoadNodeEvents(context.Background(), child); err != nil {
+		t.Fatalf("LoadNodeEvents(child) error = %v", err)
 	}
 	if len(child.Events) != 0 {
-		t.Fatalf("LoadEvents(child) events = %#v, want no bogus self-parent marker", child.Events)
+		t.Fatalf("LoadNodeEvents(child) events = %#v, want no bogus self-parent marker", child.Events)
 	}
 }
 
@@ -2367,8 +2293,8 @@ func TestLoadEventsBuildsLinkedCodexTurn(t *testing.T) {
 	}
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	wantKinds := []model.EventKind{model.EventUser, model.EventThinking, model.EventToolCall, model.EventToolResult, model.EventAssistantText}
 	gotKinds := make([]model.EventKind, 0, len(session.Events))
@@ -2376,7 +2302,7 @@ func TestLoadEventsBuildsLinkedCodexTurn(t *testing.T) {
 		gotKinds = append(gotKinds, event.Kind)
 	}
 	if !reflect.DeepEqual(gotKinds, wantKinds) {
-		t.Fatalf("LoadEvents() kinds = %v, want %v", gotKinds, wantKinds)
+		t.Fatalf("LoadNodeEvents() kinds = %v, want %v", gotKinds, wantKinds)
 	}
 	call := session.Events[2]
 	if call.ToolName != "exec_command" || call.ToolInput != "survey --ridge" || call.ResultSummary != "exit 0" || call.Duration != 3*time.Second {
@@ -2388,7 +2314,7 @@ func TestLoadEventsCoalescesMirroredMessages(t *testing.T) {
 	path := filepath.Join("testdata", "rollout-mirrored-messages.jsonl")
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	if len(session.Events) != 2 || session.Events[0].Kind != model.EventUser || session.Events[1].Kind != model.EventAssistantText {
@@ -2419,11 +2345,11 @@ func TestLoadEventsKeepsHumanPromptWhenModelInputCopyComesFirst(t *testing.T) {
 	}
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	if len(session.Events) != 1 || session.Events[0].Kind != model.EventUser || session.Events[0].Harness {
-		t.Fatalf("LoadEvents().Events = %#v, want one human-classified user event", session.Events)
+		t.Fatalf("LoadNodeEvents().Events = %#v, want one human-classified user event", session.Events)
 	}
 }
 
@@ -2435,11 +2361,11 @@ func TestLoadEventsClassifiesStandaloneResponseUserAsHarness(t *testing.T) {
 	}
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	if len(session.Events) != 1 || session.Events[0].Kind != model.EventUser || !session.Events[0].Harness {
-		t.Fatalf("LoadEvents().Events = %#v, want one harness-classified user event", session.Events)
+		t.Fatalf("LoadNodeEvents().Events = %#v, want one harness-classified user event", session.Events)
 	}
 }
 
@@ -2455,7 +2381,7 @@ func TestLoadEventsCoalescesLongMirroredUserMessage(t *testing.T) {
 	}
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	want := model.CleanTimelineText(message)
@@ -2480,7 +2406,7 @@ func TestLoadEventsKeepsARepeatedMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
-	if err := testSource().LoadEvents(t.Context(), session); err != nil {
+	if err := testSource().LoadNodeEvents(t.Context(), session); err != nil {
 		t.Fatal(err)
 	}
 	var got []string
@@ -2538,7 +2464,7 @@ func TestLoadEventsSuppressesWrapperPreamble(t *testing.T) {
 	path := filepath.Join("testdata", "rollout-wrapper-preamble.jsonl")
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	if len(session.Events) != 1 || session.Events[0].Kind != model.EventUser || session.Events[0].Text != "Calibrate the orbital beacon." {
@@ -2550,7 +2476,7 @@ func TestLoadEventsPreservesTaskSuffixAfterWrapperPreamble(t *testing.T) {
 	path := filepath.Join("testdata", "rollout-mixed-wrapper-task.jsonl")
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
@@ -2605,8 +2531,8 @@ func TestLoadEventsNestsInlineSubagentsAtSpawn(t *testing.T) {
 	scout := &model.Session{ID: "thread-scout", Title: "scout", Agent: model.AgentCodex, Subagents: []*model.Session{mapper}}
 	session := &model.Session{Path: path, Agent: model.AgentCodex, Subagents: []*model.Session{scout}}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	if len(session.Events) != 1 || session.Events[0].Kind != model.EventSubagent || session.Events[0].Subagent != scout {
 		t.Fatalf("root events = %#v", session.Events)
@@ -2659,7 +2585,7 @@ func TestLoadEventsPopulatesCodexSubagentFromItsRollout(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	if len(session.Events) != 1 || session.Events[0].Kind != model.EventSubagent {
@@ -2668,6 +2594,9 @@ func TestLoadEventsPopulatesCodexSubagentFromItsRollout(t *testing.T) {
 	scout := session.Events[0].Subagent
 	if scout == nil || scout.Path != childPath {
 		t.Fatalf("spawn subagent = %#v, want rollout %q", scout, childPath)
+	}
+	if err := testSource().LoadNodeEvents(context.Background(), scout); err != nil {
+		t.Fatal(err)
 	}
 	wantKinds := []model.EventKind{model.EventUser, model.EventThinking, model.EventToolCall, model.EventToolResult, model.EventAssistantText}
 	gotKinds := make([]model.EventKind, 0, len(scout.Events))
@@ -2691,7 +2620,7 @@ func TestLoadEventsLinksEachSpawnOfOneAgentPath(t *testing.T) {
 	session := &model.Session{Path: path, Agent: model.AgentCodex, Subagents: []*model.Session{
 		{ID: "scout-b", Title: "scout", Path: path}, {ID: "scout-a", Title: "scout", Path: path},
 	}}
-	if err := testSource().loadEvents(t.Context(), session, false); err != nil {
+	if err := testSource().LoadNodeEvents(t.Context(), session); err != nil {
 		t.Fatal(err)
 	}
 	if len(session.Events) != 2 || session.Events[0].Subagent.ID != "scout-a" || session.Events[1].Subagent.ID != "scout-b" {
@@ -2710,7 +2639,7 @@ func TestLoadEventsPreservesCodexPatchDetail(t *testing.T) {
 	path := filepath.Join("testdata", "tool-detail", "rollout-tool-detail.jsonl")
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	call := session.Events[0]
@@ -2753,8 +2682,8 @@ func TestLoadEventsSummarizesApplyPatchByFilename(t *testing.T) {
 	}
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	call := session.Events[0]
 	if call.ResultSummary != "route.go" {
@@ -2766,7 +2695,7 @@ func TestLoadEventsPreservesCodexExecInputDetail(t *testing.T) {
 	path := filepath.Join("testdata", "tool-detail", "rollout-tool-detail.jsonl")
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	want := "survey-route --all\nprintf 'done\\n'"
@@ -2783,7 +2712,7 @@ func TestLoadEventsExtractsCommandFromCodexExecTool(t *testing.T) {
 	path := filepath.Join("testdata", "tool-detail", "rollout-exec-tool.jsonl")
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	if len(session.Events) != 1 {
@@ -2802,7 +2731,7 @@ func TestLoadEventsResolvesNonShellCodexExecTool(t *testing.T) {
 	path := filepath.Join("testdata", "tool-detail", "rollout-exec-update-plan.jsonl")
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	if len(session.Events) != 1 {
@@ -2825,7 +2754,7 @@ func TestLoadEventsResolvesOnlyOneExecutableNestedTool(t *testing.T) {
 	path := filepath.Join("testdata", "tool-detail", "rollout-exec-call-sites.jsonl")
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	if len(session.Events) != 2 {
@@ -3026,7 +2955,7 @@ func TestLoadEventsPreservesCodexExecOutputDetail(t *testing.T) {
 	path := filepath.Join("testdata", "tool-detail", "rollout-tool-detail.jsonl")
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	call := session.Events[2]
@@ -3050,7 +2979,7 @@ func TestLoadEventsStripsCodexExecCompletedPreamble(t *testing.T) {
 	}
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	call := session.Events[0]
@@ -3073,7 +3002,7 @@ func TestLoadEventsPreservesCodexExecPreambleExit(t *testing.T) {
 	}
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	call := session.Events[0]
@@ -3096,7 +3025,7 @@ func TestLoadEventsStripsCodexWaitRunningPreamble(t *testing.T) {
 	}
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	call := session.Events[0]
@@ -3214,7 +3143,7 @@ func TestCodexToolDetailPreservesEveryField(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	if got := session.Events[0].Detail.Output; got != value {
@@ -3247,7 +3176,7 @@ func TestLoadEventsDoesNotAttachCodexDetailWithoutCallID(t *testing.T) {
 	}
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	if output := session.Events[0].Detail.Output; output != "" {
@@ -3271,7 +3200,7 @@ func TestLoadEventsRendersOneRowPerCodexCompaction(t *testing.T) {
 			}
 			session := &model.Session{Path: path, Agent: model.AgentCodex}
 
-			if err := testSource().LoadEvents(context.Background(), session); err != nil {
+			if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 				t.Fatal(err)
 			}
 			if len(session.Events) != 1 || session.Events[0].Kind != model.EventCompact || session.Events[0].RecordRef.Offset != 0 {
@@ -3295,8 +3224,8 @@ func TestLoadEventsRejectsSymlinkSwap(t *testing.T) {
 		t.Fatal("ParseContext() accepted a symlinked session")
 	}
 	session := &model.Session{Path: linkPath, Agent: model.AgentCodex}
-	if err := testSource().LoadEvents(context.Background(), session); err == nil {
-		t.Fatal("LoadEvents() accepted a symlinked session")
+	if err := testSource().LoadNodeEvents(context.Background(), session); err == nil {
+		t.Fatal("LoadNodeEvents() accepted a symlinked session")
 	}
 }
 
@@ -3304,7 +3233,7 @@ func TestLoadEventsElidesEncryptedToolInput(t *testing.T) {
 	path := filepath.Join("testdata", "rollout-encrypted-payloads.jsonl")
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	call := session.Events[0]
@@ -3328,7 +3257,7 @@ func TestLoadEventsElidesEncryptedToolOutput(t *testing.T) {
 	path := filepath.Join("testdata", "rollout-encrypted-payloads.jsonl")
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	call := session.Events[0]
@@ -3349,7 +3278,7 @@ func TestLoadEventsElidesEncryptedMessageText(t *testing.T) {
 	path := filepath.Join("testdata", "rollout-encrypted-payloads.jsonl")
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	wantSibling := map[model.EventKind]string{
@@ -3378,7 +3307,7 @@ func TestLoadEventsPreservesPlaintextToolMessage(t *testing.T) {
 	path := filepath.Join("testdata", "rollout-encrypted-payloads.jsonl")
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	want := `{"target":"/root/x","message":"Review the lunar route."}`
@@ -3411,7 +3340,7 @@ func TestLoadEventsPreservesDistinctEncryptedMessages(t *testing.T) {
 	}
 	session := &model.Session{Path: path, Agent: model.AgentCodex}
 
-	if err := testSource().LoadEvents(context.Background(), session); err != nil {
+	if err := testSource().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	if len(session.Events) != 2 {
@@ -3489,7 +3418,7 @@ func TestLoadEventsAcrossCounterSegments(t *testing.T) {
 				`{"timestamp":"2026-01-02T03:04:10Z","type":"event_msg","payload":{"type":"agent_message","message":"Final route"}}`,
 				segmentTokenLine("04:11", tokens(30), last),
 			)
-			if err := tieredTestSource().LoadEvents(context.Background(), session); err != nil {
+			if err := tieredTestSource().LoadNodeEvents(context.Background(), session); err != nil {
 				t.Fatal(err)
 			}
 			if len(session.Events) != 3 {

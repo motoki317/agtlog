@@ -37,7 +37,7 @@ func ledgerSession(session *model.Session, table cost.Table, usages ...model.Usa
 }
 
 func costSessionLines(session *model.Session, by model.Dimensions) []detailLine {
-	detail := newDetailState(session, 120, 80, newStyles())
+	detail := newDetailState(session, 120, 80, styles{})
 	detail.by = by
 	detail.openTab(tabCost)
 	return detail.lines
@@ -137,7 +137,7 @@ func TestCostSessionJumpAndInactiveReorder(t *testing.T) {
 func TestCostZeroDollarReplay(t *testing.T) {
 	u := model.Usage{Model: "unpriced", InputTokens: 50, CacheReadTokens: 20, InputIncludesCacheRead: true, OutputTokens: 5}
 	session := ledgerSession(&model.Session{Agent: model.AgentCodex, DuplicatedCount: 1, DuplicatedUsage: u, DuplicatedRequests: []bool{true, false}}, nil, u, u)
-	d := newDetailState(session, 80, 18, newStyles())
+	d := newDetailState(session, 80, 18, styles{})
 	d.openTab(tabCost)
 	view := ansi.Strip(d.frame().render(nil))
 	if strings.ContainsAny(view, "█░%") || !strings.Contains(view, "—") || !strings.Contains(view, "replayed     ↑20/0/30 ↓5 ≈ −~$0.00") {
@@ -166,7 +166,7 @@ func TestCostColumnsDropInPriorityOrder(t *testing.T) {
 		for _, column := range columns {
 			titles = append(titles, cmp.Or(column.title, "BAR"))
 		}
-		row := newStyles().costLine(table, columns, tc.width, 1).plain
+		row := styles{}.costLine(table, columns, tc.width, 1).plain
 		if got := strings.Join(titles, " "); got != tc.want || ansi.StringWidth(row) != tc.width || !strings.Contains(row, "$1.00") {
 			t.Errorf("width %d: %s, want %s\n%s", tc.width, got, tc.want, row)
 		}

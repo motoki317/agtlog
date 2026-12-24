@@ -71,20 +71,13 @@ func (r *Registry) LoadNodeDetail(ctx context.Context, session *model.Session) e
 			continue
 		}
 		if insideAnyRoot(path, adapter.Roots()) {
-			if nodeLoader, supported := adapter.(nodeDetailLoader); supported {
-				return nodeLoader.LoadNodeEvents(ctx, session)
-			}
-			return loader.LoadEvents(ctx, session)
+			return loader.LoadNodeEvents(ctx, session)
 		}
 	}
 	return errors.New("detail loader unavailable")
 }
 
 type detailLoader interface {
-	LoadEvents(context.Context, *model.Session) error
-}
-
-type nodeDetailLoader interface {
 	LoadNodeEvents(context.Context, *model.Session) error
 }
 

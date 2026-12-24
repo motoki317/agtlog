@@ -728,14 +728,6 @@ func codexTitleBoilerplate(line string) bool {
 	return false
 }
 
-func (s Source) LoadEvents(ctx context.Context, session *model.Session) error {
-	return s.loadEvents(ctx, session, true)
-}
-
-func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) error {
-	return s.loadEvents(ctx, session, false)
-}
-
 func validTokenUsage(usage *tokenUsage) bool {
 	return usage.InputTokens >= 0 && usage.CachedInputTokens >= 0 && usage.OutputTokens >= 0 &&
 		usage.ReasoningOutputTokens >= 0 && usage.TotalTokens >= 0 && usage.CachedInputTokens <= usage.InputTokens

@@ -206,21 +206,9 @@ func selectedModelLabel(session *model.Session, cost model.Cost) modelLabel {
 		return modelLabel{name: "—"}
 	}
 	selected := session.Models[0]
-	if len(session.ModelCosts) > 0 {
-		for _, candidate := range session.Models[1:] {
-			if session.ModelCosts[candidate] > session.ModelCosts[selected] {
-				selected = candidate
-			}
-		}
-	} else {
-		tokens := make(map[string]int64)
-		for _, request := range session.Requests {
-			tokens[request.Usage.Model] += request.Usage.TotalTokens()
-		}
-		for _, candidate := range session.Models[1:] {
-			if tokens[candidate] > tokens[selected] {
-				selected = candidate
-			}
+	for _, candidate := range session.Models[1:] {
+		if session.ModelCosts[candidate] > session.ModelCosts[selected] {
+			selected = candidate
 		}
 	}
 	label := modelLabel{name: shortModelName(selected)}

@@ -195,29 +195,9 @@ func (p Parser) parseSummary(ctx context.Context, path string, report func(strin
 	return session, err
 }
 
-func (p Parser) LoadEvents(ctx context.Context, session *model.Session) error {
-	return p.loadEvents(ctx, session, 0, make(map[*model.Session]bool), true)
-}
-
 func (p Parser) LoadNodeEvents(ctx context.Context, session *model.Session) error {
-	return p.loadEvents(ctx, session, 0, make(map[*model.Session]bool), false)
-}
-
-func (p Parser) loadEvents(ctx context.Context, session *model.Session, depth int, visited map[*model.Session]bool, recursive bool) error {
-	if depth > maxSubagentDepth || visited[session] {
-		return errors.New("subagent event cycle detected")
-	}
-	visited[session] = true
-	defer delete(visited, session)
 	if session.Group {
 		session.Events = nil
-		if recursive {
-			for _, subagent := range session.Subagents {
-				if err := p.loadEvents(ctx, subagent, depth+1, visited, true); err != nil {
-					continue
-				}
-			}
-		}
 		return nil
 	}
 
@@ -475,13 +455,6 @@ func (p Parser) loadEvents(ctx context.Context, session *model.Session, depth in
 			usage := usages[ref.advisorIndex]
 			session.Events[ref.eventIndex].Model = usage.Model
 			p.setEventUsage(&session.Events[ref.eventIndex], usage)
-		}
-	}
-	if recursive {
-		for _, subagent := range session.Subagents {
-			if err := p.loadEvents(ctx, subagent, depth+1, visited, true); err != nil {
-				continue
-			}
 		}
 	}
 	return nil
