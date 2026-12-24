@@ -97,18 +97,10 @@ type nodeDetailLoader interface {
 	LoadNodeEvents(context.Context, *model.Session) error
 }
 
-func (r *Registry) ReleaseDetail(session *model.Session) {
-	var release func(*model.Session)
-	release = func(current *model.Session) {
-		if current == nil {
-			return
-		}
-		current.Events = nil
-		for _, child := range current.Subagents {
-			release(child)
-		}
-	}
-	release(session)
+// ReleaseNodeDetail keeps the events of the children, because one load can fill
+// a Codex session and the children that its log contains.
+func (r *Registry) ReleaseNodeDetail(session *model.Session) {
+	session.Events = nil
 }
 
 type Options struct {

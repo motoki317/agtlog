@@ -509,6 +509,82 @@ func TestSearchKeepsReadableRootHitsWhenDescendantFails(t *testing.T) {
 	}
 }
 
+type releasingRegistry struct {
+	fakeRegistry
+}
+
+func (*releasingRegistry) ReleaseNodeDetail(session *model.Session) { session.Events = nil }
+
+func TestSearchHoldsOneLogAtATime(t *testing.T) {
+	const parentPath = "/fictional/orbit/root.jsonl"
+	inline := &model.Session{ID: "thread-inline", Agent: model.AgentCodex, AgentPath: "/root/probe"}
+	inline.SetSourcePath(parentPath, "probe")
+	sidecars := []*model.Session{
+		{ID: "thread-antenna", Agent: model.AgentCodex, AgentPath: "/root/antenna", Path: "/fictional/orbit/antenna.jsonl"},
+		{ID: "thread-rover", Agent: model.AgentCodex, AgentPath: "/root/rover", Path: "/fictional/orbit/rover.jsonl"},
+	}
+	root := &model.Session{ID: "thread-root", Agent: model.AgentCodex, Path: parentPath, Subagents: []*model.Session{sidecars[0], inline, sidecars[1]}}
+	registry := &releasingRegistry{fakeRegistry{sessions: []*model.Session{root}}}
+	registry.load = func(session *model.Session) error {
+		for _, other := range append([]*model.Session{root}, sidecars...) {
+			if other.Events != nil {
+				t.Errorf("%s is still loaded when %s loads", other.ID, session.ID)
+			}
+		}
+		session.Events = []model.Event{{Kind: model.EventUser, Text: "relay signal"}}
+		if session == root {
+			inline.Events = []model.Event{{Kind: model.EventSystem, Text: "relay started"}}
+		}
+		return nil
+	}
+	var output bytes.Buffer
+	if err := Execute(context.Background(), []string{"search", "relay"}, &output, io.Discard, func(context.Context, Options) (Registry, error) { return registry, nil }); err != nil {
+		t.Fatal(err)
+	}
+	var response SearchResponse
+	if err := json.Unmarshal(output.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	var refs []string
+	for _, hit := range response.Hits {
+		refs = append(refs, hit.Session.Ref)
+	}
+	want := []string{"codex:thread-root", "codex:thread-root#antenna", "codex:thread-root#probe", "codex:thread-root#rover"}
+	if !reflect.DeepEqual(refs, want) || !response.Page.Complete || response.Page.SessionsScanned != len(want) {
+		t.Fatalf("refs = %#v, page = %#v; want %#v", refs, response.Page, want)
+	}
+}
+
+func TestSearchReportsUnreadableDescendantAfterAFullPage(t *testing.T) {
+	child := &model.Session{ID: "child-session", Agent: model.AgentClaude, Path: "/fictional/orbit/child.jsonl"}
+	root := &model.Session{
+		ID: "root-session", Agent: model.AgentClaude, Path: "/fictional/orbit/root.jsonl", Subagents: []*model.Session{child},
+		Events: []model.Event{{Kind: model.EventUser, Text: "relay one"}, {Kind: model.EventUser, Text: "relay two"}},
+	}
+	registry := &fakeRegistry{sessions: []*model.Session{root}, load: func(session *model.Session) error {
+		if session == child {
+			return errors.New("fictional child failure")
+		}
+		return nil
+	}}
+	factory := func(context.Context, Options) (Registry, error) { return registry, nil }
+	var output bytes.Buffer
+	if err := Execute(context.Background(), []string{"search", "relay", "--limit", "1"}, &output, io.Discard, factory); err != nil {
+		t.Fatal(err)
+	}
+	var response SearchResponse
+	if err := json.Unmarshal(output.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Hits) != 1 || len(response.Warnings) != 1 || response.Warnings[0].Ref != "claude:root-session#child-session" {
+		t.Fatalf("response = %#v", response)
+	}
+	err := Execute(context.Background(), []string{"search", "relay", "--limit", "1", "--session", "root-session"}, io.Discard, io.Discard, factory)
+	if errorCode(err) != "unreadable_session" {
+		t.Fatalf("scoped error = %v, want unreadable_session", err)
+	}
+}
+
 func TestSearchSkipsUnaddressableChildWithoutEmptyRefs(t *testing.T) {
 	children := []*model.Session{
 		{ID: "thread-duplicate", Agent: model.AgentCodex, AgentPath: "/root/orbit_review", Path: "/fictional/orbit/root.jsonl#first", Events: []model.Event{{Kind: model.EventUser, Text: "collision marker"}}},
