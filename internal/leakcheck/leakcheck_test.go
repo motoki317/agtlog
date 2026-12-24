@@ -8,11 +8,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
-	"k8s.io/client-go/tools/clientcmd"
+	"go.yaml.in/yaml/v2"
 )
 
 var allowlist = map[string]bool{
@@ -89,17 +91,8 @@ func collectForbidden(root string) []string {
 		addToken(set, name, false)
 	}
 
-	if cfg, err := clientcmd.NewDefaultClientConfigLoadingRules().Load(); err == nil {
-		for name, context := range cfg.Contexts {
-			add(name)
-			add(context.Namespace)
-		}
-		for name := range cfg.Clusters {
-			add(name)
-		}
-		for name := range cfg.AuthInfos {
-			add(name)
-		}
+	for _, name := range kubeconfigNames() {
+		add(name)
 	}
 
 	for _, token := range readDenylist(root) {
@@ -114,6 +107,68 @@ func collectForbidden(root string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// kubeconfigNames keeps the names that it can read from a file with errors,
+// because a skipped name is a leak that nobody sees.
+func kubeconfigNames() []string {
+	paths := filepath.SplitList(os.Getenv("KUBECONFIG"))
+	if len(paths) == 0 {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil
+		}
+		paths = []string{filepath.Join(home, ".kube", "config")}
+	}
+	var names []string
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		type named struct {
+			Name string `yaml:"name"`
+		}
+		var config struct {
+			Clusters []named `yaml:"clusters"`
+			Users    []named `yaml:"users"`
+			Contexts []struct {
+				Name    string `yaml:"name"`
+				Context struct {
+					Namespace string `yaml:"namespace"`
+				} `yaml:"context"`
+			} `yaml:"contexts"`
+		}
+		_ = yaml.Unmarshal(data, &config)
+		for _, entry := range slices.Concat(config.Clusters, config.Users) {
+			names = append(names, entry.Name)
+		}
+		for _, entry := range config.Contexts {
+			names = append(names, entry.Name, entry.Context.Namespace)
+		}
+	}
+	return names
+}
+
+func TestKubeconfigNamesSurviveFilesWithErrors(t *testing.T) {
+	dir := t.TempDir()
+	contents := []string{
+		"clusters: [{name: east}]\ncurrent-context: one\ncurrent-context: two\n",
+		"clusters: [\n",
+		"users: [{name: pilot}]\ncontexts: [{name: orbit, context: {namespace: relay}}]\n",
+	}
+	paths := []string{filepath.Join(dir, "missing")}
+	for index, content := range contents {
+		path := filepath.Join(dir, strconv.Itoa(index))
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, path)
+	}
+	t.Setenv("KUBECONFIG", strings.Join(paths, string(filepath.ListSeparator)))
+	if got, want := kubeconfigNames(), []string{"east", "pilot", "orbit", "relay"}; !slices.Equal(got, want) {
+		t.Fatalf("kubeconfigNames() = %q, want %q", got, want)
+	}
 }
 
 func addToken(set map[string]bool, token string, isAccountID bool) {
