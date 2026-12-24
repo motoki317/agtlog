@@ -95,8 +95,10 @@ a date and time, and the last update as an age. `SUBS` excludes [Workflow group
 nodes](ADR/20260805-workflow-subagent-groups.md) and stays blank at zero. Show the costliest **own**
 model plus the count of others. **Own** excludes descendants.
 [**Owned**](ADR/20260724-cross-session-cost-dedup.md) excludes replay billed to an earlier session. Use
-the [pricing markers](pricing.md#read-the-estimate), never `!` for an API error. Show discovery
-progress instead of premature rows, and offer `↻ refresh` when nothing watches the logs.
+the [pricing markers](pricing.md#read-the-estimate), never `!` for an API error. [Show rows while
+logs load](ADR/20261224-show-rows-while-logs-load.md): count the logs in the bottom border, end every
+total with "so far", and never move the row that has the focus after the first input. Offer `↻ refresh`
+when nothing watches the logs.
 
 Share widths and alignment between headers and rows, with a two-cell cursor and one-cell gaps.
 Grow title to its preferred width, then project to its cap, then title again. Drop model, updated,

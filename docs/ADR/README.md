@@ -68,3 +68,6 @@ links to the later record, and the later record names what it replaces.
 | 2026-12-23 | [Controls on screen](./20261223-controls-on-screen.md) | Put every command on the screen as a control that the pointer alone or the arrow keys alone can reach, and remove the letter keys, the key bar, and the header panels |
 | 2026-12-23 | [Cost outline](./20261223-cost-outline.md) | Combine the cost dimensions in one outline, and add the month and the day that each request was billed |
 | 2026-12-23 | [Start time order](./20261223-start-time-order.md) | Order Sessions and Subagents by start time, oldest first, so that live updates move no row and time runs downward in every list, and show the last update in its own column |
+| 2026-12-24 | [Show rows while logs load](./20261224-show-rows-while-logs-load.md) | Read the newest logs first, and fill the lists with snapshots that never look final |
+| 2026-12-24 | [Poll the logs](./20261224-poll-the-logs.md) | Follow changes by comparing the logs once a second, because file notifications open every file beside them on macOS |
+| 2026-12-24 | [Cache limit](./20261224-cache-limit.md) | Remove cache entries unused for 30 days, then the least recently used beyond 256 MB |

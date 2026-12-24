@@ -1672,11 +1672,11 @@ func TestOlderChildResultCannotReplaceReopenedScreen(t *testing.T) {
 	m = send(m, "esc")
 	m, currentCmd := step(m, "enter")
 	m = send(m, oldCmd())
-	if detail := detailStateFromScreen(t, m.detail); detail.loadStatus != detailStatusLoading || strings.Contains(ansi.Strip(m.View()), "Child load 1") {
+	if detail := detailStateFromScreen(t, m.detail); detail.loadStatus != detailStatusLoading || loads != 0 {
 		t.Fatalf("older child result replaced reopened screen: status=%v\n%s", detail.loadStatus, ansi.Strip(m.View()))
 	}
 	m = send(m, currentCmd())
-	if detail := detailStateFromScreen(t, m.detail); detail.loadStatus != detailStatusLoaded || !strings.Contains(ansi.Strip(m.View()), "Child load 2") {
+	if detail := detailStateFromScreen(t, m.detail); detail.loadStatus != detailStatusLoaded || loads != 1 || !strings.Contains(ansi.Strip(m.View()), "Child load 1") {
 		t.Fatalf("current child result did not settle reopened screen: status=%v\n%s", detail.loadStatus, ansi.Strip(m.View()))
 	}
 }

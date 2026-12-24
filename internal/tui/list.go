@@ -451,7 +451,9 @@ func (m *Model) topFrame() frame {
 		rows: []controlRow{m.filterRow()},
 		open: (*Model).openListSelection,
 	}
-	if m.status != "" {
+	if m.discoveryLoading {
+		f.path = []string{m.loadingLine()}
+	} else if m.status != "" {
 		f.path = []string{m.status}
 	}
 	if m.tab == topCost {

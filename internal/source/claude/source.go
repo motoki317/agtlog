@@ -6,11 +6,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/motoki317/agtlog/internal/model"
@@ -57,39 +55,9 @@ func (s Source) CacheFingerprint() string {
 }
 
 func (s Source) Discover(ctx context.Context) ([]string, error) {
-	seen := make(map[string]bool)
-	for _, root := range s.roots {
-		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if entry.IsDir() && entry.Name() == "subagents" {
-				return filepath.SkipDir
-			}
-			if !entry.IsDir() && filepath.Ext(path) == ".jsonl" && !isLegacyAgentFile(path) {
-				info, infoErr := entry.Info()
-				if infoErr != nil {
-					return infoErr
-				}
-				if info.Mode().IsRegular() {
-					seen[path] = true
-				}
-			}
-			return nil
-		})
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, err
-		}
-	}
-	paths := make([]string, 0, len(seen))
-	for path := range seen {
-		paths = append(paths, path)
-	}
-	sort.Strings(paths)
-	return paths, nil
+	return sourceinternal.JSONLPaths(ctx, s.roots,
+		func(directory string) bool { return directory == "subagents" },
+		func(path string) bool { return !isLegacyAgentFile(path) })
 }
 
 func (s Source) ParseContext(ctx context.Context, path string) (*model.Session, error) {

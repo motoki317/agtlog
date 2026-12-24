@@ -56,15 +56,10 @@ old parser until their log files change.
 
 # Impact
 
-Namespace eviction and cleanup of root entries from before namespaces stay outside this decision.
-Two pricing costs also stay outside it: allocation in `Table.Resolve`, and startup cost in
-`RuntimeTable`. Repricing calls `Table.Resolve` for every request, and `RuntimeTable` decodes the
-embedded LiteLLM table on every launch.
-
-A future eviction pass must keep the namespaces for the running binary's Claude and Codex
-`CacheFingerprint()` values, regardless of `--agent`. It can evict other namespaces by directory
-modification time after a grace period. A cache-entry write updates the modification time of its
-namespace directory, and a cache read does not, so eviction needs no marker file.
+[Cache limit](./20261224-cache-limit.md) removes old entries. Two pricing costs stay outside this
+decision: allocation in `Table.Resolve`, and startup cost in `RuntimeTable`. Repricing calls
+`Table.Resolve` for every request, and `RuntimeTable` decodes the embedded LiteLLM table on every
+launch.
 
 # Alternatives
 

@@ -56,7 +56,7 @@ Download prices before running the command or opening the session list. Cannot b
 
 ### `XDG_CACHE_HOME`
 
-agtlog reads agent logs and configuration without modifying them. It writes session and price caches under `$XDG_CACHE_HOME/agtlog`. An unset or relative value uses `~/.cache/agtlog`.
+agtlog reads agent logs and configuration without modifying them. It writes session and price caches under `$XDG_CACHE_HOME/agtlog`. It removes session entries that it did not use for 30 days, and keeps the rest [below 256 MB](../ADR/20261224-cache-limit.md). An unset or relative value uses `~/.cache/agtlog`.
 
 ### `XDG_CONFIG_HOME`
 

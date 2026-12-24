@@ -61,8 +61,7 @@ func step(m Model, input tea.Msg) (Model, tea.Cmd) {
 		}
 		input = key
 	}
-	next, cmd := m.Update(input)
-	return next.(Model), cmd
+	return m.update(input)
 }
 
 func send(m Model, inputs ...tea.Msg) Model {

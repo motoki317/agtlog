@@ -22,6 +22,10 @@ type sourceDigest struct {
 	ok  bool
 }
 
+// sourceDigests holds what was read by path, so that the snapshots of one
+// discovery hash a mirrored log once.
+type sourceDigests map[string]sourceDigest
+
 type mirrorCandidates struct {
 	identities map[mirrorIdentity]bool
 	paths      map[string]bool
@@ -43,10 +47,9 @@ type mirrorFollowState struct {
 // state and source digests match. The returned candidates name the collapsed
 // identities and source paths, so that the follower knows which changes need a
 // snapshot rebuild. See docs/ADR/20260823-extra-agent-home-directories.md.
-func collapseMirroredSessionsWithCandidatesContext(ctx context.Context, sessions []*model.Session) ([]*model.Session, mirrorCandidates, error) {
+func collapseMirroredSessionsWithCandidatesContext(ctx context.Context, sessions []*model.Session, digests sourceDigests) ([]*model.Session, mirrorCandidates, error) {
 	collapsed := make([]*model.Session, 0, len(sessions))
 	byIdentity := make(map[mirrorIdentity][]int)
-	digests := make(map[string]sourceDigest)
 	mirroredIdentities := make(map[mirrorIdentity]bool)
 	for _, session := range sessions {
 		if err := ctx.Err(); err != nil {
@@ -141,7 +144,7 @@ func (snapshot *mirrorFollowSnapshot) cloneSessions() followSessionIndex {
 	return cloned
 }
 
-func mirroredSessionsEqualContext(ctx context.Context, left, right *model.Session, digests map[string]sourceDigest) (bool, error) {
+func mirroredSessionsEqualContext(ctx context.Context, left, right *model.Session, digests sourceDigests) (bool, error) {
 	if left.SourceSize != right.SourceSize {
 		return false, nil
 	}
@@ -151,7 +154,7 @@ func mirroredSessionsEqualContext(ctx context.Context, left, right *model.Sessio
 	return mirrorSourcesEqualContext(ctx, left, right, digests)
 }
 
-func mirrorSourcesEqualContext(ctx context.Context, left, right *model.Session, digests map[string]sourceDigest) (bool, error) {
+func mirrorSourcesEqualContext(ctx context.Context, left, right *model.Session, digests sourceDigests) (bool, error) {
 	leftDigest, err := digestSessionSourceContext(ctx, left, digests)
 	if err != nil {
 		return false, err
@@ -174,7 +177,7 @@ func mirrorSourcesEqualContext(ctx context.Context, left, right *model.Session, 
 
 // digestSessionSourceContext reports a read failure as a digest with ok false,
 // so the copies do not collapse. Only cancellation returns an error.
-func digestSessionSourceContext(ctx context.Context, session *model.Session, digests map[string]sourceDigest) (sourceDigest, error) {
+func digestSessionSourceContext(ctx context.Context, session *model.Session, digests sourceDigests) (sourceDigest, error) {
 	if err := ctx.Err(); err != nil {
 		return sourceDigest{}, err
 	}

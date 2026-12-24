@@ -29,6 +29,8 @@ type detailState struct {
 	loadGeneration   uint64
 	loadRestore      *anchor
 	previousTimeline *model.Session
+	progress         *loadProgress
+	stopLoad         func() // Of a subagent.
 	err              error
 	styles           styles
 	subagentTotal    int
@@ -230,7 +232,7 @@ func (d *detailState) timelineLines() []detailLine {
 	if timeline := d.timelineSession(); timeline != nil {
 		return d.sessionLines(timeline, d.session.Identity())
 	}
-	return []detailLine{{text: "Loading timeline…", role: detailSecondary}}
+	return []detailLine{{text: "Loading timeline…" + d.progress.percent(), role: detailSecondary}}
 }
 
 func (d *detailState) path() []string {

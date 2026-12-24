@@ -127,12 +127,6 @@ func (p Parser) setEventUsage(event *model.Event, usage model.Usage) {
 	event.Priced = p.calculator.HasPricing(usage)
 }
 
-type userContentRecord struct {
-	Message struct {
-		Content json.RawMessage `json:"content"`
-	} `json:"message"`
-}
-
 type claudeUserOrigin struct {
 	Kind string `json:"kind"`
 }
@@ -1405,25 +1399,31 @@ func newFileAccumulator(path string) *fileAccumulator {
 
 func (a *fileAccumulator) ingest(line []byte) {
 	session := &a.Session
-	var envelope struct {
-		Type      string `json:"type"`
-		Timestamp string `json:"timestamp"`
-	}
-	if jsonl.Unmarshal(line, &envelope) != nil {
-		return
+	// Tool results make lines of many megabytes, so a line that counts is decoded
+	// once. Only a line that logRecord rejects needs the narrow second look.
+	var record logRecord
+	decoded := mayCount(line) && jsonl.Unmarshal(line, &record) == nil
+	if !decoded {
+		var envelope struct {
+			Type      string `json:"type"`
+			Timestamp string `json:"timestamp"`
+		}
+		if jsonl.Unmarshal(line, &envelope) != nil {
+			return
+		}
+		record = logRecord{Type: envelope.Type, Timestamp: envelope.Timestamp}
 	}
 	var unix int64
-	if timestamp, parseErr := time.Parse(time.RFC3339Nano, envelope.Timestamp); parseErr == nil {
+	if timestamp, parseErr := time.Parse(time.RFC3339Nano, record.Timestamp); parseErr == nil {
 		session.ObserveTimestamp(timestamp)
 		unix = timestamp.Unix()
 	}
 	hasUsage := bytes.Contains(line, []byte(`"usage"`))
-	if envelope.Type != "user" && envelope.Type != "ai-title" && envelope.Type != "assistant" &&
-		(envelope.Type != "attachment" || !bytes.Contains(line, []byte(`"queued_command"`))) {
+	if record.Type != "user" && record.Type != "ai-title" && record.Type != "assistant" &&
+		(record.Type != "attachment" || !bytes.Contains(line, []byte(`"queued_command"`))) {
 		return
 	}
-	var record logRecord
-	if jsonl.Unmarshal(line, &record) != nil {
+	if !decoded && jsonl.Unmarshal(line, &record) != nil {
 		return
 	}
 	if runID := toolResultRunID(record.ToolUseResult); runID != "" {
@@ -1444,10 +1444,7 @@ func (a *fileAccumulator) ingest(line []byte) {
 				text = userText(command.Prompt)
 			}
 		} else {
-			var content userContentRecord
-			if jsonl.Unmarshal(line, &content) == nil {
-				text = userText(content.Message.Content)
-			}
+			text = userText(record.Message.Content)
 		}
 		if text != "" {
 			session.Messages++
@@ -1507,6 +1504,17 @@ func (a *fileAccumulator) ingest(line []byte) {
 			})
 		}
 	}
+}
+
+// mayCount passes every line whose type a summary counts, unless the type is
+// spelled with escapes. ingest handles those too, only slower.
+func mayCount(line []byte) bool {
+	for _, kind := range []string{`"user"`, `"assistant"`, `"ai-title"`, `"queued_command"`} {
+		if bytes.Contains(line, []byte(kind)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *fileAccumulator) finish(ctx context.Context) (*model.Session, map[string]string, string, error) {

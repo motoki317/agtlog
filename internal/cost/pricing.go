@@ -15,9 +15,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/motoki317/agtlog/internal/cachedir"
@@ -110,21 +112,26 @@ func (cache PricingCache) RefreshTable(ctx context.Context, userPricing Table) (
 }
 
 func runtimeTable(options runtimePricingOptions) (Table, error) {
+	cachePath := filepath.Join(options.cacheDir, pricingCacheName)
+	var cached Table
+	var group sync.WaitGroup
+	if options.cacheDir != "" {
+		group.Go(func() {
+			if data, err := readPricingFile(cachePath); err == nil {
+				cached, _ = runtimePricingTable(data)
+			}
+		})
+	}
 	table, err := decodePricingTable(embeddedPricing, decodeEmbeddedPricing)
+	group.Wait()
 	if err != nil {
 		return nil, err
 	}
 	if options.cacheDir == "" {
 		return addFallbackPricing(table, options.userPricing)
 	}
-	cachePath := filepath.Join(options.cacheDir, pricingCacheName)
-	cacheValid := false
-	if data, readErr := readPricingFile(cachePath); readErr == nil {
-		if cache, parseErr := runtimePricingTable(data); parseErr == nil {
-			cacheValid = true
-			maps.Copy(table, cache)
-		}
-	}
+	cacheValid := cached != nil
+	maps.Copy(table, cached)
 	if !options.offline && (!cacheValid || pricingCacheNeedsRefresh(cachePath, options.now())) {
 		root, err := cachedir.OpenOrCreate(options.cacheDir, options.protectedRoots)
 		if err != nil {
@@ -301,52 +308,78 @@ func decodePricingTable(data []byte, mode pricingDecodeMode) (Table, error) {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, err
 	}
-	table := make(Table, len(raw))
+	// The tables hold thousands of models, and every start waits for them.
+	type decoded struct {
+		name    string
+		entry   json.RawMessage
+		pricing Pricing
+		priced  bool
+		err     error
+	}
+	models := make([]decoded, 0, len(raw))
 	for name, entry := range raw {
 		// LiteLLM's sample_spec is a documentation template with
 		// pricing-shaped keys, not a model.
-		if name == "sample_spec" {
-			continue
+		if name != "sample_spec" {
+			models = append(models, decoded{name: name, entry: entry})
 		}
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(entry, &fields); err != nil || fields == nil {
-			if strict {
-				return nil, fmt.Errorf("invalid pricing entry %q", name)
+	}
+	var group sync.WaitGroup
+	for part := range slices.Chunk(models, max(1, len(models)/runtime.GOMAXPROCS(0)+1)) {
+		group.Go(func() {
+			for i := range part {
+				part[i].pricing, part[i].priced, part[i].err = decodePricing(part[i].name, part[i].entry, mode)
 			}
-			continue
+		})
+	}
+	group.Wait()
+	table := make(Table, len(models))
+	for _, model := range models {
+		if model.err != nil {
+			return nil, model.err
 		}
-		inputRate, hasInput := fields["input_cost_per_token"]
-		outputRate, hasOutput := fields["output_cost_per_token"]
-		if mode == decodeUserPricing && (!hasInput || !hasOutput) {
-			return nil, fmt.Errorf("pricing entry %q requires input_cost_per_token and output_cost_per_token", name)
+		if model.priced {
+			table[model.name] = model.pricing
 		}
-		if !hasInput && !hasOutput {
-			continue
-		}
-		if hasInput && bytes.Equal(bytes.TrimSpace(inputRate), []byte("null")) ||
-			hasOutput && bytes.Equal(bytes.TrimSpace(outputRate), []byte("null")) {
-			if strict {
-				return nil, fmt.Errorf("invalid pricing rates for %q", name)
-			}
-			continue
-		}
-		var pricing Pricing
-		err := json.Unmarshal(entry, &pricing)
-		if err == nil {
-			pricing.Tiers, err = decodeTiers(fields)
-		}
-		if err != nil || !validPricing(pricing) {
-			if strict {
-				return nil, fmt.Errorf("invalid pricing rates for %q", name)
-			}
-			continue
-		}
-		table[name] = pricing
 	}
 	if strict && len(table) == 0 {
 		return nil, fmt.Errorf("pricing table has no token-priced models")
 	}
 	return table, nil
+}
+
+// decodePricing reports priced as false for an entry that the table leaves out.
+func decodePricing(name string, entry json.RawMessage, mode pricingDecodeMode) (pricing Pricing, priced bool, err error) {
+	strict := mode != decodeEmbeddedPricing
+	invalid := func(what string) (Pricing, bool, error) {
+		if strict {
+			return Pricing{}, false, fmt.Errorf("invalid pricing %s %q", what, name)
+		}
+		return Pricing{}, false, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(entry, &fields); err != nil || fields == nil {
+		return invalid("entry")
+	}
+	inputRate, hasInput := fields["input_cost_per_token"]
+	outputRate, hasOutput := fields["output_cost_per_token"]
+	if mode == decodeUserPricing && (!hasInput || !hasOutput) {
+		return Pricing{}, false, fmt.Errorf("pricing entry %q requires input_cost_per_token and output_cost_per_token", name)
+	}
+	if !hasInput && !hasOutput {
+		return Pricing{}, false, nil
+	}
+	if hasInput && bytes.Equal(bytes.TrimSpace(inputRate), []byte("null")) ||
+		hasOutput && bytes.Equal(bytes.TrimSpace(outputRate), []byte("null")) {
+		return invalid("rates for")
+	}
+	if err := json.Unmarshal(entry, &pricing); err != nil {
+		return invalid("rates for")
+	}
+	if pricing.Tiers, err = decodeTiers(fields); err != nil || !validPricing(pricing) {
+		return invalid("rates for")
+	}
+	return pricing, true, nil
 }
 
 // decodeTiers reads LiteLLM's input_cost_per_token_above_<N>_tokens family.

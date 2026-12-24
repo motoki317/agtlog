@@ -305,184 +305,91 @@ func (s *cancelableRefreshSource) ParseContext(ctx context.Context, _ string) (*
 }
 func (s *cancelableRefreshSource) Reprice(*model.Session) {}
 
-func TestWatcherEmitsDebouncedAppend(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "session.jsonl")
-	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	watcher, err := newWatcher(context.Background(), []string{root}, WatchOptions{Debounce: 20 * time.Millisecond, RescanInterval: time.Hour})
+func watchRoot(t *testing.T, root string) *Watcher {
+	t.Helper()
+	registry := NewRegistry([]Source{&countingSource{path: filepath.Join(root, "session.jsonl")}}, Options{})
+	watcher, err := newWatcher(context.Background(), registry.scanLogs, 5*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = watcher.Close() }()
+	t.Cleanup(watcher.Close)
+	return watcher
+}
 
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := file.WriteString("{}\n"); err != nil {
-		_ = file.Close()
-		t.Fatal(err)
-	}
-	if err := file.Close(); err != nil {
-		t.Fatal(err)
-	}
-
+func nextChange(t *testing.T, watcher *Watcher) Change {
+	t.Helper()
 	select {
 	case change := <-watcher.Events():
-		if !reflect.DeepEqual(change.Paths, []string{path}) {
-			t.Fatalf("change paths = %v, want %v", change.Paths, []string{path})
-		}
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("timed out waiting for append event")
+		return change
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for a change")
+		return Change{}
 	}
 }
 
-func TestWatcherFlushesDuringSustainedWrites(t *testing.T) {
+func TestWatcherReportsNewGrownAndRemovedLogs(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "session.jsonl")
-	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	const debounce = 100 * time.Millisecond
-	watcher, err := newWatcher(context.Background(), []string{root}, WatchOptions{Debounce: debounce, RescanInterval: 3 * debounce})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = watcher.Close() }()
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stop := make(chan struct{})
-	writerDone := make(chan error, 1)
-	go func() {
-		ticker := time.NewTicker(debounce / 10)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-stop:
-				writerDone <- nil
-				return
-			case <-ticker.C:
-				if _, err := file.WriteString("{}\n"); err != nil {
-					writerDone <- err
-					return
-				}
-			}
+	nested := filepath.Join(root, "session", "subagents", "agent.jsonl")
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
 		}
-	}()
-	defer func() {
-		close(stop)
-		if err := <-writerDone; err != nil {
-			t.Error(err)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
 		}
-		_ = file.Close()
-	}()
+	}
+	write(path, "{}\n")
+	watcher := watchRoot(t, root)
 
-	select {
-	case change := <-watcher.Events():
-		if !reflect.DeepEqual(change.Paths, []string{path}) {
-			t.Fatalf("change paths = %v, want %v", change.Paths, []string{path})
+	write(path+".lock", "")
+	write(nested, "{}\n")
+	if change := nextChange(t, watcher); !reflect.DeepEqual(change, Change{Paths: []string{nested}}) {
+		t.Fatalf("change = %+v, want only the new log", change)
+	}
+	write(path, "{}\n{}\n")
+	if change := nextChange(t, watcher); !reflect.DeepEqual(change, Change{Paths: []string{path}}) {
+		t.Fatalf("change = %+v, want the grown log", change)
+	}
+	if err := os.RemoveAll(filepath.Join(root, "session")); err != nil {
+		t.Fatal(err)
+	}
+	if change := nextChange(t, watcher); !reflect.DeepEqual(change, Change{RemovedPaths: []string{nested}}) {
+		t.Fatalf("change = %+v, want the removed log", change)
+	}
+}
+
+func TestWatcherKeepsLogsThatAScanCannotRead(t *testing.T) {
+	kept := filepath.Join(t.TempDir(), "kept")
+	writeFileAt(t, kept, 1, time.Now())
+	scans := make(chan logVersions, 3)
+	scans <- logVersions{kept: {size: 1}, "deleted": {size: 1}, "grown": {size: 1}}
+	scans <- logVersions{"grown": {size: 2}}
+	watcher, err := newWatcher(t.Context(), func(ctx context.Context) (logVersions, error) {
+		select {
+		case versions := <-scans:
+			return versions, errors.New("a directory is unreadable")
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("no change while writes continued faster than the debounce")
+	}, time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(watcher.Close)
+	if change := nextChange(t, watcher); !reflect.DeepEqual(change, Change{Paths: []string{"grown"}, RemovedPaths: []string{"deleted"}}) {
+		t.Fatalf("change = %+v, want only the removal of the deleted log", change)
 	}
 }
 
 func TestNewWatcherStopsInitialScanForCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	watcher, err := newWatcher(ctx, []string{t.TempDir()}, WatchOptions{})
+	registry := NewRegistry([]Source{&countingSource{path: filepath.Join(t.TempDir(), "session.jsonl")}}, Options{})
+	watcher, err := newWatcher(ctx, registry.scanLogs, 0)
 	if watcher != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("newWatcher() = %#v, %v; want nil, context canceled", watcher, err)
-	}
-}
-
-func TestWalkTreeContextStopsAfterCancellation(t *testing.T) {
-	root := t.TempDir()
-	for index := range walkBatchEntries * 2 {
-		path := filepath.Join(root, fmt.Sprintf("entry-%03d", index))
-		if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	visited := 0
-	err := walkTreeContext(ctx, root, func(_ string, _ os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		visited++
-		if visited == 10 {
-			cancel()
-		}
-		return nil
-	})
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("walkTreeContext() error = %v, want context canceled", err)
-	}
-	if visited >= walkBatchEntries {
-		t.Fatalf("walkTreeContext() visited %d entries after cancellation", visited)
-	}
-}
-
-func TestWalkTreeContextReportsCancellationFromLastVisit(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "only-entry")
-	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	err := walkTreeContext(ctx, root, func(visited string, _ os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if visited == path {
-			cancel()
-		}
-		return nil
-	})
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("walkTreeContext() error = %v, want context canceled from final visit", err)
-	}
-}
-
-func TestWatcherRescanFindsMissedAppend(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "session.jsonl")
-	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	watcher, err := newWatcher(context.Background(), []string{root}, WatchOptions{Debounce: 5 * time.Millisecond, RescanInterval: 20 * time.Millisecond})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = watcher.Close() }()
-	if err := watcher.watcher.Remove(root); err != nil {
-		t.Fatal(err)
-	}
-
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := file.WriteString("{}\n"); err != nil {
-		_ = file.Close()
-		t.Fatal(err)
-	}
-	if err := file.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	select {
-	case change := <-watcher.Events():
-		if !reflect.DeepEqual(change.Paths, []string{path}) {
-			t.Fatalf("change paths = %v, want %v", change.Paths, []string{path})
-		}
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("timed out waiting for rescan event")
 	}
 }
 
@@ -494,7 +401,7 @@ func TestFollowerReparsesChangedSession(t *testing.T) {
 	}
 	adapter := &countingSource{path: path}
 	registry := NewRegistry([]Source{adapter}, Options{Workers: 1, CacheDir: t.TempDir()})
-	follower, err := registry.Follow(context.Background(), WatchOptions{Debounce: 10 * time.Millisecond, RescanInterval: time.Hour})
+	follower, err := registry.Follow(context.Background(), WatchOptions{Interval: 10 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -563,7 +470,7 @@ func TestFollowerListsTranscriptOnlyWhileItHasMessage(t *testing.T) {
 			if _, err := registry.Discover(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			follower, err := registry.Follow(t.Context(), WatchOptions{Debounce: time.Hour, RescanInterval: time.Hour})
+			follower, err := registry.Follow(t.Context(), WatchOptions{Interval: time.Hour})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -623,7 +530,7 @@ func TestFollowerReconcilesChangedClaudeMirror(t *testing.T) {
 	registry := NewRegistry([]Source{adapter}, Options{Workers: 1})
 	initialDiscoveryDone := make(chan struct{})
 	follower, err := registry.Follow(context.Background(), WatchOptions{
-		Debounce: time.Hour, RescanInterval: time.Hour, InitialDiscoveryDone: initialDiscoveryDone,
+		Interval: time.Hour, InitialDiscoveryDone: initialDiscoveryDone,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -685,7 +592,7 @@ func TestFollowerReconcilesClaudeMirrorAfterDivergenceCycle(t *testing.T) {
 	if len(initial) != 1 || initial[0].Path != firstPath || initial[0].TotalCost().USD != 3 {
 		t.Fatalf("initial sessions = %#v, want one lexical winner costing $3", initial)
 	}
-	follower, err := registry.Follow(context.Background(), WatchOptions{Debounce: time.Hour, RescanInterval: time.Hour})
+	follower, err := registry.Follow(context.Background(), WatchOptions{Interval: time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -772,7 +679,7 @@ func TestFollowerPromotesSurvivingClaudeMirrorAfterWinnerRemoval(t *testing.T) {
 	registry := NewRegistry([]Source{adapter}, Options{Workers: 1})
 	initialDiscoveryDone := make(chan struct{})
 	follower, err := registry.Follow(context.Background(), WatchOptions{
-		Debounce: time.Hour, RescanInterval: time.Hour, InitialDiscoveryDone: initialDiscoveryDone,
+		Interval: time.Hour, InitialDiscoveryDone: initialDiscoveryDone,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -843,7 +750,7 @@ func TestFollowerPromotesMirroredCodexSidecarGraphAfterWinnerRemoval(t *testing.
 	registry := NewRegistry([]Source{adapter}, Options{Workers: 1})
 	initialDiscoveryDone := make(chan struct{})
 	follower, err := registry.Follow(context.Background(), WatchOptions{
-		Debounce: time.Hour, RescanInterval: time.Hour, InitialDiscoveryDone: initialDiscoveryDone,
+		Interval: time.Hour, InitialDiscoveryDone: initialDiscoveryDone,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -899,7 +806,7 @@ func TestFollowerKeepsNonMirroredClaudeRefreshIncremental(t *testing.T) {
 	if _, err := registry.Discover(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	follower, err := registry.Follow(context.Background(), WatchOptions{Debounce: time.Hour, RescanInterval: time.Hour})
+	follower, err := registry.Follow(context.Background(), WatchOptions{Interval: time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -940,7 +847,7 @@ func TestFollowerKeepsLiveRowAfterStaleMirrorSnapshot(t *testing.T) {
 			if sessions, err := registry.Discover(t.Context()); err != nil || len(sessions) != 1 {
 				t.Fatalf("initial mirror discovery = %v, %v, want one session", sessions, err)
 			}
-			follower, err := registry.Follow(t.Context(), WatchOptions{Debounce: time.Hour, RescanInterval: time.Hour})
+			follower, err := registry.Follow(t.Context(), WatchOptions{Interval: time.Hour})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -957,7 +864,7 @@ func TestFollowerKeepsLiveRowAfterStaleMirrorSnapshot(t *testing.T) {
 					case <-ctx.Done():
 					}
 				}
-			})
+			}, nil)
 			refreshErr := make(chan error, 1)
 			go func() {
 				_, err := manual.Discover(ctx)
@@ -1028,7 +935,7 @@ func TestFollowerIndexIgnoresConsumerEditsToDeliveredSessions(t *testing.T) {
 	if _, err := registry.Discover(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	follower, err := registry.Follow(context.Background(), WatchOptions{Debounce: time.Hour, RescanInterval: time.Hour})
+	follower, err := registry.Follow(context.Background(), WatchOptions{Interval: time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1118,7 +1025,7 @@ func TestFollowerDropsResumableCheckpointWhenPathIsRemoved(t *testing.T) {
 	}
 	adapter := &resumableFollowSource{root: root, path: path}
 	registry := NewRegistry([]Source{adapter}, Options{Workers: 1})
-	follower, err := registry.Follow(context.Background(), WatchOptions{Debounce: 10 * time.Millisecond, RescanInterval: time.Hour})
+	follower, err := registry.Follow(context.Background(), WatchOptions{Interval: 10 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1205,7 +1112,7 @@ func TestFollowerSharesOnePreparedContextPerBatch(t *testing.T) {
 		},
 	}
 	registry := NewRegistry([]Source{adapter}, Options{Workers: 1})
-	follower, err := registry.Follow(t.Context(), WatchOptions{Debounce: time.Hour, RescanInterval: time.Hour})
+	follower, err := registry.Follow(t.Context(), WatchOptions{Interval: time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1299,7 +1206,7 @@ func TestFollowerRemovesClaimedChildFromSnapshot(t *testing.T) {
 				})
 			}
 			registry := NewRegistry(adapters, Options{Workers: 1})
-			follower, err := registry.Follow(t.Context(), WatchOptions{Debounce: 10 * time.Millisecond, RescanInterval: time.Hour})
+			follower, err := registry.Follow(t.Context(), WatchOptions{Interval: 10 * time.Millisecond})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1375,7 +1282,7 @@ func TestFollowerReusesIndexedSessionsForCodexSnapshots(t *testing.T) {
 		parses: make(map[string]int),
 	}
 	registry := NewRegistry([]Source{adapter}, Options{Workers: 2})
-	follower, err := registry.Follow(context.Background(), WatchOptions{Debounce: 10 * time.Millisecond, RescanInterval: time.Hour})
+	follower, err := registry.Follow(context.Background(), WatchOptions{Interval: 10 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1470,7 +1377,7 @@ func TestFollowerRetriesFailedInitialIndexPaths(t *testing.T) {
 		failParses: map[string]int{childPath: 1},
 	}
 	registry := NewRegistry([]Source{adapter}, Options{Workers: 1})
-	follower, err := registry.Follow(context.Background(), WatchOptions{Debounce: 10 * time.Millisecond, RescanInterval: time.Hour})
+	follower, err := registry.Follow(context.Background(), WatchOptions{Interval: 10 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1513,7 +1420,7 @@ func TestFollowerRetriesFailedRefreshBeforeInitialIndex(t *testing.T) {
 	}
 	claude := &countingSource{path: claudePath}
 	registry := NewRegistry([]Source{codex, claude}, Options{Workers: 1})
-	follower, err := registry.Follow(context.Background(), WatchOptions{Debounce: 10 * time.Millisecond, RescanInterval: time.Hour})
+	follower, err := registry.Follow(context.Background(), WatchOptions{Interval: 10 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1555,7 +1462,7 @@ func TestFollowerInitialDiscoverySupersedesRefreshFailures(t *testing.T) {
 	}
 	claude := &countingSource{path: claudePath}
 	registry := NewRegistry([]Source{codex, claude}, Options{Workers: 1})
-	follower, err := registry.Follow(context.Background(), WatchOptions{Debounce: 10 * time.Millisecond, RescanInterval: time.Hour})
+	follower, err := registry.Follow(context.Background(), WatchOptions{Interval: 10 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1669,7 +1576,7 @@ func testFollowerCloseCancellation(t *testing.T, newAdapter func(string, string,
 	releaseParse := make(chan struct{})
 	adapter := newAdapter(root, path, startedParse, releaseParse)
 	registry := NewRegistry([]Source{adapter}, Options{Workers: 1})
-	follower, err := registry.Follow(context.Background(), WatchOptions{Debounce: 5 * time.Millisecond, RescanInterval: time.Hour})
+	follower, err := registry.Follow(context.Background(), WatchOptions{Interval: 10 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1718,31 +1625,6 @@ func testFollowerCloseCancellation(t *testing.T, newAdapter func(string, string,
 	}
 }
 
-func TestWatcherEmitsRemovedSession(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "session.jsonl")
-	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	watcher, err := newWatcher(context.Background(), []string{root}, WatchOptions{Debounce: 10 * time.Millisecond, RescanInterval: 20 * time.Millisecond})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = watcher.Close() }()
-
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case change := <-watcher.Events():
-		if !reflect.DeepEqual(change.RemovedPaths, []string{path}) {
-			t.Fatalf("removed paths = %v, want %v", change.RemovedPaths, []string{path})
-		}
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("timed out waiting for removal event")
-	}
-}
-
 func TestFollowerDeliversRemovalOnlyUpdate(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "session.jsonl")
@@ -1751,7 +1633,7 @@ func TestFollowerDeliversRemovalOnlyUpdate(t *testing.T) {
 	}
 	adapter := &countingSource{path: path}
 	registry := NewRegistry([]Source{adapter}, Options{Workers: 1})
-	follower, err := registry.Follow(context.Background(), WatchOptions{Debounce: 10 * time.Millisecond, RescanInterval: 20 * time.Millisecond})
+	follower, err := registry.Follow(context.Background(), WatchOptions{Interval: 10 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
