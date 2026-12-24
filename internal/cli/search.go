@@ -8,6 +8,7 @@ import (
 	"io"
 	"path/filepath"
 	"regexp"
+	"regexp/syntax"
 	"runtime"
 	"slices"
 	"strings"
@@ -66,6 +67,8 @@ type textMatcher struct {
 	foldsBeyondASCII bool
 	regex            *regexp.Regexp
 	caseSensitive    bool
+	// required matches a literal that every match of regex contains.
+	required *textMatcher
 }
 
 func runSearch(ctx context.Context, args []string, help io.Writer, factory RegistryFactory) (any, string, error) {
@@ -552,7 +555,43 @@ func newTextMatcher(pattern string, regex, caseSensitive bool) (textMatcher, err
 		return textMatcher{}, UsageError("invalid regular expression: " + err.Error())
 	}
 	matcher.regex = compiled
+	// Go skips to a literal prefix by itself, but a prefix with foldable letters
+	// is not literal to it.
+	if prefix, _ := compiled.LiteralPrefix(); prefix == "" {
+		parsed, err := syntax.Parse(expression, syntax.Perl)
+		if err != nil {
+			return textMatcher{}, UsageError("invalid regular expression: " + err.Error())
+		}
+		if literal := requiredLiteral(parsed); literal != "" {
+			required, _ := newTextMatcher(literal, false, false)
+			matcher.required = &required
+		}
+	}
 	return matcher, nil
+}
+
+// requiredLiteral returns the longest literal that it finds in every match of
+// expression, up to case folding, or "" if it finds none.
+func requiredLiteral(expression *syntax.Regexp) string {
+	switch expression.Op {
+	case syntax.OpLiteral:
+		return string(expression.Rune)
+	case syntax.OpCapture, syntax.OpPlus:
+		return requiredLiteral(expression.Sub[0])
+	case syntax.OpRepeat:
+		if expression.Min > 0 {
+			return requiredLiteral(expression.Sub[0])
+		}
+	case syntax.OpConcat:
+		longest := ""
+		for _, part := range expression.Sub {
+			if literal := requiredLiteral(part); len(literal) > len(longest) {
+				longest = literal
+			}
+		}
+		return longest
+	}
+	return ""
 }
 
 func (matcher textMatcher) find(value string) (int, int, int, bool) {
@@ -560,6 +599,11 @@ func (matcher textMatcher) find(value string) (int, int, int, bool) {
 		return 0, 0, 0, false
 	}
 	if matcher.regex != nil {
+		if matcher.required != nil {
+			if _, _, _, found := matcher.required.find(value); !found {
+				return 0, 0, 0, false
+			}
+		}
 		first := matcher.regex.FindStringIndex(value)
 		if first == nil {
 			return 0, 0, 0, false

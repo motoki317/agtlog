@@ -7,13 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
@@ -253,6 +256,65 @@ func TestSearchCaseInsensitiveRegexKeepsPatternSyntax(t *testing.T) {
 	}
 	if _, err := newTextMatcher("a)|(b", true, false); errorCode(err) != "usage" {
 		t.Fatalf("unbalanced pattern error = %#v, want usage", err)
+	}
+}
+
+func TestSearchRegexAgreesWithPlainRegexp(t *testing.T) {
+	random := rand.New(rand.NewPCG(1, 2))
+	pick := func(values []string) string { return values[random.IntN(len(values))] }
+	atoms := []string{"k", "K", "\u212A", "s", "S", "\u017F", "ks", "é", "É", "σ", "ς", "火", "a", `\x{FFFD}`, `\.`, ".", "[ks]", "[^k]", `\w`, `\b`, "^", "$", "(?-i:Ks)", "(?-i:k)"}
+	var pattern func(int) string
+	pattern = func(depth int) string {
+		if depth == 0 {
+			return pick(atoms)
+		}
+		switch random.IntN(6) {
+		case 0:
+			return "(" + pattern(depth-1) + "|" + pattern(depth-1) + ")"
+		case 1:
+			return "(?:" + pattern(depth-1) + ")" + pick([]string{"*", "+", "?", "{0}", "{0,2}", "{1,2}", "{2}", "+?"})
+		case 2:
+			return "(" + pattern(depth-1) + ")"
+		default:
+			return pattern(depth-1) + pattern(depth-1)
+		}
+	}
+	runes := []string{"k", "K", "\u212A", "s", "S", "\u017F", "é", "É", "σ", "Σ", "ς", "火", "a", "A", ".", "\n", "\xff", "\uFFFD"}
+	filtered, skipped, matched := 0, 0, 0
+	for range 5000 {
+		expression := pattern(random.IntN(4))
+		caseSensitive := random.IntN(4) == 0
+		matcher, err := newTextMatcher(expression, true, caseSensitive)
+		if err != nil {
+			t.Fatalf("%q: %v", expression, err)
+		}
+		if matcher.required != nil {
+			filtered++
+		}
+		plain := regexp.MustCompile(expression)
+		if !caseSensitive {
+			plain = regexp.MustCompile("(?i)" + expression)
+		}
+		for range 20 {
+			var text strings.Builder
+			for range 1 + random.IntN(8) {
+				text.WriteString(pick(runes))
+			}
+			value := text.String()
+			want := plain.FindStringIndex(value)
+			start, end, _, found := matcher.find(value)
+			if found != (want != nil) || found && (start != utf8.RuneCountInString(value[:want[0]]) || end != utf8.RuneCountInString(value[:want[1]])) {
+				t.Fatalf("find(%q) for %q (case-sensitive %t) = %d:%d, %t; regexp finds bytes %v", value, expression, caseSensitive, start, end, found, want)
+			}
+			if found {
+				matched++
+			} else if matcher.required != nil {
+				skipped++
+			}
+		}
+	}
+	if filtered < 1000 || skipped < 1000 || matched < 1000 {
+		t.Fatalf("weak sample: %d patterns with a required literal, %d misses, %d matches", filtered, skipped, matched)
 	}
 }
 
