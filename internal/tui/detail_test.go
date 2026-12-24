@@ -1129,7 +1129,7 @@ func TestTimelineFoldGlyphMatchesExpandableRows(t *testing.T) {
 
 	for _, line := range detail.lines {
 		if line.key == "" {
-			continue // body rows are not focusable
+			continue
 		}
 		trimmed := strings.TrimLeft(line.text, " ")
 		hasGlyph := strings.HasPrefix(trimmed, glyphCollapsed) || strings.HasPrefix(trimmed, glyphExpanded)
@@ -1257,8 +1257,6 @@ func TestContextColumnShowsPromptStartAndRequestTotals(t *testing.T) {
 		}
 		got = append(got, context)
 	}
-	// A prompt shows the starting context of the request that it triggered. A
-	// request shows its context after the output.
 	want := []string{"10k", "11k", "21k", "30k", "31k", "41k"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("context column = %v, want %v:\n%s", got, want, strings.Join(timelineLineTexts(detail.lines), "\n"))

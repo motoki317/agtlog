@@ -353,7 +353,6 @@ func compactDollars(usd float64, maxWidth int) string {
 	return strings.Repeat("9", max(1, maxWidth))
 }
 
-// tableLine fills width with one row of cells.
 func (s styles) tableLine(columns []listColumn, width int, value func(listColumn) (string, lipgloss.Style)) panelLine {
 	var plain, styled strings.Builder
 	for i, column := range columns {
