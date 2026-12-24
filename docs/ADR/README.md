@@ -30,8 +30,8 @@ links to the later record, and the later record names what it replaces.
 | 2026-07-19 | [Coding-agent tool landscape](./20260719-tool-landscape.md) | Build a read-only Go TUI because no surveyed tool combines a terminal UI, transcript browsing, recursive subagent cost, and both agents |
 | 2026-07-19 | [Architecture overview](./20260719-architecture-overview.md) | Normalize each agent's logs into one recursive session model and one pipeline |
 | 2026-07-19 | [Cost model](./20260719-cost-model.md) | Price usage with ccusage-compatible API rates and mark estimated or unpriced totals |
-| 2026-07-19 | [Live-follow watching](./20260719-live-follow-watching.md) | Combine recursive fsnotify watches with a stat-based recovery scan |
-| 2026-07-19 | [TUI stack](./20260719-tui-stack.md) | Build a testable keyboard-first UI on Bubble Tea and Bubbles |
+| 2026-07-19 | [Live-follow watching](./20260719-live-follow-watching.md) | Send each changed session to the open UI without losing its place |
+| 2026-07-19 | [TUI stack](./20260719-tui-stack.md) | Build a testable terminal UI on Bubble Tea and Lip Gloss |
 | 2026-07-22 | [Table sorting](./20260722-table-sorting.md) | Keep the column focus separate from the sort state |
 | 2026-07-23 | [Bulk fold default](./20260723-bulk-fold-default.md) | Apply expand-all and collapse-all to current and later timeline rows |
 | 2026-07-23 | [Harness turn labels](./20260723-harness-turn-labels.md) | Label harness-injected user turns without a new event kind |

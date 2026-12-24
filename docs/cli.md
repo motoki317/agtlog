@@ -1,4 +1,7 @@
-# Machine-readable CLI
+# CLI and JSON contract
+
+To try the commands, start with [Search your logs from the shell](search.md). This page defines what a
+script can rely on.
 
 agtlog exposes local Claude Code, Codex, Antigravity CLI (`agy`), and FreeHand sessions through `list`,
 `show`, and `search`. Without one of these verbs, `agtlog` starts the terminal UI. A log is not a
@@ -13,23 +16,8 @@ as fields.
 
 ## Compatibility
 
-Every JSON document contains `schema_version`. This document defines version 3. Consumers must
+Every JSON document contains `schema_version`. This document defines version 3, and [its end](#changes-between-schema-versions) lists what changed. Consumers must
 ignore unknown fields and reject a schema version that they do not support.
-
-Version 3 changed these fields from version 2:
-
-- `steps` replaces `turns` in `list.sessions[]` and `show.session`. Use `--sort steps` instead of
-  `--sort turns`.
-- `totals.steps` replaces `totals.turns` in `show`. Both new fields are required. The counts are unchanged.
-- `list`, `show`, and `search` leave out logs that are not sessions, such as a Claude Code transcript
-  with only a title or settings. Version 2 returned them or warned about them.
-
-Version 2 changed these fields from version 1:
-
-- `agent` gained the values `agy` and `freehand`.
-- `has_error` also covers agy and FreeHand logs.
-- `estimated` also covers agy models that agtlog prices at the rate of a base Gemini model.
-- `complete` counts a rate from the built-in or user fallback table as a price.
 
 A change to the meaning, scope, unit, required status, or nullability of a field, or to a closed
 enum, requires a new schema version. A new optional field does not. Every enum whose complete value
@@ -482,3 +470,20 @@ Errors go to stderr as JSON, also with `--format text`:
 | `internal` | 1 | An internal invariant or runtime operation failed. |
 
 Exit 0 means success, including an empty result.
+
+## Changes between schema versions
+
+Version 3 changed these fields from version 2:
+
+- `steps` replaces `turns` in `list.sessions[]` and `show.session`. Use `--sort steps` instead of
+  `--sort turns`.
+- `totals.steps` replaces `totals.turns` in `show`. Both new fields are required. The counts are unchanged.
+- `list`, `show`, and `search` leave out logs that are not sessions, such as a Claude Code transcript
+  with only a title or settings. Version 2 returned them or warned about them.
+
+Version 2 changed these fields from version 1:
+
+- `agent` gained the values `agy` and `freehand`.
+- `has_error` also covers agy and FreeHand logs.
+- `estimated` also covers agy models that agtlog prices at the rate of a base Gemini model.
+- `complete` counts a rate from the built-in or user fallback table as a price.
