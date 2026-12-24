@@ -8,9 +8,9 @@ import (
 )
 
 func TestParseDirListHonorsWindowsPathQuotes(t *testing.T) {
-	got := ParseDirList(`"D:\archive;2025";E:\codex`)
+	got := parseDirList(`"D:\archive;2025";E:\codex`)
 	want := []string{`D:\archive;2025`, `E:\codex`}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("ParseDirList() = %v, want %v", got, want)
+		t.Fatalf("parseDirList() = %v, want %v", got, want)
 	}
 }

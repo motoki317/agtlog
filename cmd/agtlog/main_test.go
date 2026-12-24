@@ -668,18 +668,6 @@ func run(ctx context.Context, args []string, output io.Writer, registry *source.
 	return executeWithDiagnostics(ctx, args, output, output, func(context.Context, cliOptions) (*source.Registry, error) { return registry, nil })
 }
 
-func TestRunPrintsVersionWithoutDiscovery(t *testing.T) {
-	registry := source.NewRegistry(nil, source.Options{})
-	var output bytes.Buffer
-
-	if err := run(context.Background(), []string{"--version"}, &output, registry); err != nil {
-		t.Fatalf("run() error = %v", err)
-	}
-	if want := version + "\n"; output.String() != want {
-		t.Fatalf("run() output = %q, want %q", output.String(), want)
-	}
-}
-
 func TestExecutePrintsVersionBeforeBuildingRegistry(t *testing.T) {
 	var output bytes.Buffer
 	called := false
@@ -695,27 +683,15 @@ func TestExecutePrintsVersionBeforeBuildingRegistry(t *testing.T) {
 	}
 }
 
-func TestExecutePrintsHelpBeforeBuildingRegistry(t *testing.T) {
+func TestRunHelpPrintsUsageAndSucceeds(t *testing.T) {
 	var output bytes.Buffer
 	called := false
 	err := executeWithDiagnostics(context.Background(), []string{"--refresh-prices", "--help"}, &output, &output, func(context.Context, cliOptions) (*source.Registry, error) {
 		called = true
 		return nil, errors.New("registry unavailable")
 	})
-	if err != nil {
-		t.Fatalf("execute() error = %v", err)
-	}
-	if called || !strings.Contains(output.String(), "--refresh-prices") {
-		t.Fatalf("execute() called factory = %v, output = %q", called, output.String())
-	}
-}
-
-func TestRunHelpPrintsUsageAndSucceeds(t *testing.T) {
-	registry := source.NewRegistry(nil, source.Options{})
-	var output bytes.Buffer
-
-	if err := run(context.Background(), []string{"--help"}, &output, registry); err != nil {
-		t.Fatalf("run() error = %v", err)
+	if err != nil || called {
+		t.Fatalf("execute() error = %v, called factory = %v", err, called)
 	}
 	if !strings.Contains(output.String(), "Usage: agtlog") || !strings.Contains(output.String(), "--refresh-prices") || !strings.Contains(output.String(), "--version") || !strings.Contains(output.String(), "--theme default|nord|dracula") {
 		t.Fatalf("run() help = %q, want usage and flags", output.String())

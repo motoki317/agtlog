@@ -21,7 +21,7 @@ const machineResponseBudgetBytes = 256 << 10
 
 type showOptions struct {
 	common   commonOptions
-	kind     string
+	kinds    map[model.EventKind]bool
 	limit    int
 	offset   int
 	all      bool
@@ -57,7 +57,7 @@ func runShow(ctx context.Context, args []string, help io.Writer, factory Registr
 		response, buildErr := buildShowResponse(selected, nodes, options)
 		return response, options.common.format, buildErr
 	}
-	if err := loadNodeDetail(ctx, registry, selected.session); err != nil {
+	if err := registry.LoadNodeDetail(ctx, selected.session); err != nil {
 		return nil, "", runtimeError("unreadable_session", "the selected session could not be read: "+err.Error())
 	}
 	if options.hasRaw {
@@ -84,7 +84,7 @@ func parseShowOptions(args []string, help io.Writer) (showOptions, string, error
 	options := showOptions{limit: 200, maxText: 2000}
 	flags := newFlagSet("agtlog show", help, showUsage)
 	addCommonFlags(flags, &options.common)
-	flags.StringVar(&options.kind, "kind", "", "keep only these comma-separated event kinds")
+	kind := flags.String("kind", "", "keep only these comma-separated event kinds")
 	flags.IntVar(&options.limit, "limit", 200, "maximum events to return")
 	flags.IntVar(&options.offset, "offset", 0, "full-timeline index to start at")
 	flags.BoolVar(&options.all, "all", false, "remove the event count limit (the 256 KiB response limit still applies)")
@@ -121,7 +121,7 @@ func parseShowOptions(args []string, help io.Writer) (showOptions, string, error
 	if options.full {
 		options.maxText = 0
 	}
-	if _, err := parseKinds(options.kind); err != nil {
+	if options.kinds, err = parseKinds(*kind); err != nil {
 		return showOptions{}, "", err
 	}
 	return options, operands[0], nil
@@ -167,13 +167,12 @@ func buildShowResponse(selected graphNode, nodes []graphNode, options showOption
 		Page:          ShowPage{Offset: options.offset, NextOffset: options.offset, Complete: true},
 		Warnings:      []Warning{},
 	}
-	kinds, _ := parseKinds(options.kind)
 	if !options.noEvents {
 		if !options.all {
 			response.Page.Limit = options.limit
 		}
 		for _, event := range selected.session.Events {
-			if kinds == nil || kinds[event.Kind] {
+			if options.kinds == nil || options.kinds[event.Kind] {
 				response.Page.Total++
 			}
 		}
@@ -187,7 +186,7 @@ func buildShowResponse(selected graphNode, nodes []graphNode, options showOption
 	}
 	budgetStopped := false
 	for index, event := range selected.session.Events {
-		if index < options.offset || kinds != nil && !kinds[event.Kind] {
+		if index < options.offset || options.kinds != nil && !options.kinds[event.Kind] {
 			continue
 		}
 		if response.Page.Limit > 0 && len(response.Events) >= response.Page.Limit {
@@ -218,7 +217,7 @@ func buildShowResponse(selected graphNode, nodes []graphNode, options showOption
 		response.Page = page
 		size.add(candidateBytes)
 	}
-	response.Page.HasMore = budgetStopped || matchingEventAtOrAfter(selected.session.Events, kinds, response.Page.NextOffset)
+	response.Page.HasMore = budgetStopped || matchingEventAtOrAfter(selected.session.Events, options.kinds, response.Page.NextOffset)
 	response.Page.Complete = !response.Page.HasMore
 	return response, nil
 }

@@ -21,20 +21,17 @@ import (
 )
 
 type searchOptions struct {
-	common        commonOptions
-	project       string
-	cwd           string
-	since         string
-	until         string
-	window        updateWindow
-	kind          string
-	session       string
-	regex         bool
-	caseSensitive bool
-	limit         int
-	offset        int
-	all           bool
-	snippet       int
+	common  commonOptions
+	project string
+	cwd     string
+	window  updateWindow
+	kinds   map[model.EventKind]bool
+	session string
+	matcher textMatcher
+	limit   int
+	offset  int
+	all     bool
+	snippet int
 }
 
 type searchCandidate struct {
@@ -72,14 +69,10 @@ type textMatcher struct {
 }
 
 func runSearch(ctx context.Context, args []string, help io.Writer, factory RegistryFactory) (any, string, error) {
-	options, pattern, err := parseSearchOptions(args, help)
+	options, err := parseSearchOptions(args, help)
 	if err == flag.ErrHelp {
 		return nil, "", nil
 	}
-	if err != nil {
-		return nil, "", err
-	}
-	matcher, err := newTextMatcher(pattern, options.regex, options.caseSensitive)
 	if err != nil {
 		return nil, "", err
 	}
@@ -100,7 +93,7 @@ func runSearch(ctx context.Context, args []string, help io.Writer, factory Regis
 	if err != nil {
 		return nil, "", err
 	}
-	response, err := executeSearch(ctx, registry, candidates, matcher, options, scoped)
+	response, err := executeSearch(ctx, registry, candidates, options, scoped)
 	if err != nil {
 		return nil, "", err
 	}
@@ -118,53 +111,51 @@ func runSearch(ctx context.Context, args []string, help io.Writer, factory Regis
 	return response, options.common.format, nil
 }
 
-func parseSearchOptions(args []string, help io.Writer) (searchOptions, string, error) {
+func parseSearchOptions(args []string, help io.Writer) (searchOptions, error) {
 	options := searchOptions{limit: 30, snippet: 200}
 	flags := newFlagSet("agtlog search", help, searchUsage)
 	addCommonFlags(flags, &options.common)
 	flags.StringVar(&options.project, "project", "", "keep sessions whose project basename is this name")
 	flags.StringVar(&options.cwd, "cwd", "", "keep sessions whose working directory is this path or below it")
-	flags.StringVar(&options.since, "since", "", "keep sessions updated at or after this time: RFC 3339, YYYY-MM-DD, or a duration such as 7d")
-	flags.StringVar(&options.until, "until", "", "keep sessions updated at or before this time: RFC 3339, YYYY-MM-DD, or a duration such as 7d")
-	flags.StringVar(&options.kind, "kind", "", "keep only these comma-separated event kinds")
+	since := flags.String("since", "", "keep sessions updated at or after this time: RFC 3339, YYYY-MM-DD, or a duration such as 7d")
+	until := flags.String("until", "", "keep sessions updated at or before this time: RFC 3339, YYYY-MM-DD, or a duration such as 7d")
+	kind := flags.String("kind", "", "keep only these comma-separated event kinds")
 	flags.StringVar(&options.session, "session", "", "search only this selector's session and its descendants")
-	flags.BoolVar(&options.regex, "regex", false, "interpret the pattern as an RE2 expression")
-	flags.BoolVar(&options.caseSensitive, "case-sensitive", false, "match case exactly")
+	regex := flags.Bool("regex", false, "interpret the pattern as an RE2 expression")
+	caseSensitive := flags.Bool("case-sensitive", false, "match case exactly")
 	flags.IntVar(&options.limit, "limit", 30, "maximum hits to return")
 	flags.IntVar(&options.offset, "offset", 0, "ordered hits to skip")
 	flags.BoolVar(&options.all, "all", false, "remove the hit count limit (the 256 KiB response limit still applies)")
 	flags.IntVar(&options.snippet, "snippet", 200, "runes of context on each side of the first match")
 	operands, err := parseFlexible(flags, args, "search pattern")
 	if err != nil {
-		return searchOptions{}, "", err
+		return searchOptions{}, err
 	}
 	if err := options.common.validate(); err != nil {
-		return searchOptions{}, "", err
+		return searchOptions{}, err
 	}
 	if operands[0] == "" {
-		return searchOptions{}, "", UsageError("search pattern must not be empty")
+		return searchOptions{}, UsageError("search pattern must not be empty")
 	}
 	if options.limit <= 0 {
-		return searchOptions{}, "", UsageError("--limit must be greater than zero")
+		return searchOptions{}, UsageError("--limit must be greater than zero")
 	}
 	if options.offset < 0 {
-		return searchOptions{}, "", UsageError("--offset must not be negative")
+		return searchOptions{}, UsageError("--offset must not be negative")
 	}
 	if options.snippet < 0 {
-		return searchOptions{}, "", UsageError("--snippet must not be negative")
+		return searchOptions{}, UsageError("--snippet must not be negative")
 	}
-	window, err := parseUpdateWindow(options.since, options.until, time.Now(), time.Local)
-	if err != nil {
-		return searchOptions{}, "", err
+	if options.window, err = parseUpdateWindow(*since, *until, time.Now(), time.Local); err != nil {
+		return searchOptions{}, err
 	}
-	options.window = window
-	if _, err := parseKinds(options.kind); err != nil {
-		return searchOptions{}, "", err
+	if options.kinds, err = parseKinds(*kind); err != nil {
+		return searchOptions{}, err
 	}
-	if _, err := newTextMatcher(operands[0], options.regex, options.caseSensitive); err != nil {
-		return searchOptions{}, "", err
+	if options.matcher, err = newTextMatcher(operands[0], *regex, *caseSensitive); err != nil {
+		return searchOptions{}, err
 	}
-	return options, operands[0], nil
+	return options, nil
 }
 
 func searchUsage(output io.Writer) {
@@ -254,14 +245,13 @@ func subtreeNodes(start graphNode, nodesBySession map[*model.Session]graphNode) 
 	return result
 }
 
-func executeSearch(ctx context.Context, registry Registry, candidates []searchCandidate, matcher textMatcher, options searchOptions, scoped bool) (SearchResponse, error) {
+func executeSearch(ctx context.Context, registry Registry, candidates []searchCandidate, options searchOptions, scoped bool) (SearchResponse, error) {
 	response := SearchResponse{SchemaVersion: SchemaVersion, Command: "search", Hits: []SearchHit{}, Warnings: []Warning{}}
 	if len(candidates) == 0 {
 		total := 0
 		response.Page = SearchPage{Offset: options.offset, Limit: searchPageLimit(options), Complete: true, Total: &total, NextOffset: options.offset}
 		return response, nil
 	}
-	kinds, _ := parseKinds(options.kind)
 	needed := searchScanLimit(options)
 	scanCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -274,7 +264,7 @@ func executeSearch(ctx context.Context, registry Registry, candidates []searchCa
 		go func() {
 			defer group.Done()
 			for candidate := range jobs {
-				result := scanCandidate(scanCtx, registry, candidate, matcher, kinds, options.snippet, needed)
+				result := scanCandidate(scanCtx, registry, candidate, options, needed)
 				select {
 				case results <- result:
 				case <-scanCtx.Done():
@@ -439,16 +429,15 @@ func searchResponseFits(response SearchResponse) bool {
 	return len(encoded)+1 <= machineResponseBudgetBytes
 }
 
-func scanCandidate(ctx context.Context, registry Registry, candidate searchCandidate, matcher textMatcher, kinds map[model.EventKind]bool, snippet, capHits int) candidateResult {
+func scanCandidate(ctx context.Context, registry Registry, candidate searchCandidate, options searchOptions, capHits int) candidateResult {
 	result := candidateResult{index: candidate.index, complete: true}
-	releaser, releases := registry.(detailReleaser)
 	failedPaths := make(map[string]bool)
 	loadedPaths := make(map[string]bool)
 	for _, node := range candidate.nodes {
 		path := node.session.PhysicalPath()
 		if !loadedPaths[path] {
 			loadedPaths[path] = true
-			if err := loadNodeDetail(ctx, registry, node.session); err != nil {
+			if err := registry.LoadNodeDetail(ctx, node.session); err != nil {
 				if ctx.Err() != nil {
 					result.err = ctx.Err()
 					result.complete = false
@@ -468,19 +457,17 @@ func scanCandidate(ctx context.Context, registry Registry, candidate searchCandi
 				result.complete = false
 				return result
 			}
-			result.scanNode(node, matcher, kinds, snippet, capHits)
+			result.scanNode(node, options, capHits)
 			if result.fatal {
 				return result
 			}
 		}
-		if releases {
-			releaser.ReleaseNodeDetail(node.session)
-		}
+		registry.ReleaseNodeDetail(node.session)
 	}
 	return result
 }
 
-func (result *candidateResult) scanNode(node graphNode, matcher textMatcher, kinds map[model.EventKind]bool, snippet, capHits int) {
+func (result *candidateResult) scanNode(node graphNode, options searchOptions, capHits int) {
 	result.scanned++
 	matchedSession := false
 	for index, event := range node.session.Events {
@@ -491,11 +478,11 @@ func (result *candidateResult) scanNode(node graphNode, matcher textMatcher, kin
 			result.complete = false
 			return
 		}
-		if kinds != nil && !kinds[event.Kind] {
+		if options.kinds != nil && !options.kinds[event.Kind] {
 			continue
 		}
 		for _, field := range eventSearchFields(event) {
-			start, end, count, ok := matcher.find(field.text)
+			start, end, count, ok := options.matcher.find(field.text)
 			if !ok {
 				continue
 			}
@@ -508,7 +495,7 @@ func (result *candidateResult) scanNode(node graphNode, matcher textMatcher, kin
 				Event:   HitEvent{Index: index, Timestamp: timestamp(event.Timestamp), Kind: kindName, Tool: event.ToolName},
 				Field:   field.name,
 				Range:   [2]int{start, end},
-				Snippet: matchSnippet(field.text, start, end, snippet),
+				Snippet: matchSnippet(field.text, start, end, options.snippet),
 				Matches: count,
 			})
 			if capHits > 0 && len(result.hits) >= capHits {

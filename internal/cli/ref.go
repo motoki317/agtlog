@@ -28,11 +28,6 @@ func indexSessionGraphs(roots []*model.Session) []graphNode {
 	return nodes
 }
 
-func addressableRoots(roots []*model.Session, diagnostics []commandDiagnostic) ([]*model.Session, []commandDiagnostic) {
-	valid, _, diagnostics := addressableGraph(roots, diagnostics)
-	return valid, diagnostics
-}
-
 func addressableGraph(roots []*model.Session, diagnostics []commandDiagnostic) ([]*model.Session, []graphNode, []commandDiagnostic) {
 	invalid := make(map[*model.Session]string)
 	for _, root := range roots {
