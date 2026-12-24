@@ -28,7 +28,7 @@ func NewParser(calculator cost.Calculator, defaultPricingModel string) Parser {
 }
 
 func (p Parser) CacheFingerprint() string {
-	return "codex-parser-v32"
+	return "codex-parser-v33"
 }
 
 type tokenUsage struct {
@@ -95,6 +95,7 @@ type summaryAccumulator struct {
 	hasLast              bool
 	seenModels           map[string]bool
 	metaSeen             bool
+	awaitsBridge         bool // What a subagent logs before its bridge repeats the parent.
 }
 
 type summaryCheckpoint struct {
@@ -191,6 +192,13 @@ func (a *summaryAccumulator) ingest(line []byte, offset int64) {
 		a.recordLedger = append(a.recordLedger, tokenUsageRecord{model: a.currentModel, usage: *usage, offset: offset, unix: unix})
 		return
 	}
+	if envelope.Type == "inter_agent_communication_metadata" {
+		if a.awaitsBridge {
+			a.session.Messages, a.session.ToolCalls = 0, 0
+			a.awaitsBridge = false
+		}
+		return
+	}
 	if envelope.Type == "response_item" {
 		if envelope.Payload.Type == "function_call" || envelope.Payload.Type == "custom_tool_call" {
 			second, validSecond := codexTimestampSecond(envelope.Timestamp)
@@ -224,6 +232,7 @@ func (a *summaryAccumulator) ingest(line []byte, offset int64) {
 		a.session.GitBranch = record.Payload.Git.Branch
 		a.session.AgentPath = record.Payload.AgentPath
 		a.session.ParentID = record.Payload.ParentThreadID
+		a.awaitsBridge = record.Payload.AgentPath != "" || record.Payload.ThreadSource == "subagent"
 	}
 	if record.Type == "turn_context" && record.Payload.Model != "" {
 		a.currentModel = record.Payload.Model

@@ -1809,6 +1809,21 @@ func TestParseCountsToolCalls(t *testing.T) {
 	}
 }
 
+func TestParseCountsOnlyWhatASubagentDidItself(t *testing.T) {
+	session := parseTieredSession(t,
+		`{"timestamp":"2026-01-02T03:04:05Z","type":"session_meta","payload":{"id":"thread-scout","thread_source":"subagent","agent_path":"/root/scout","history_mode":"paginated"}}`,
+		`{"timestamp":"2026-01-02T03:04:06Z","type":"event_msg","payload":{"type":"user_message","message":"Plan the route"}}`,
+		`{"timestamp":"2026-01-02T03:04:07Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"parent","arguments":"{}"}}`,
+		`{"timestamp":"2026-01-02T03:05:00Z","type":"inter_agent_communication_metadata","payload":{"trigger_turn":true}}`,
+		`{"timestamp":"2026-01-02T03:05:01Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"child","arguments":"{}"}}`,
+		`{"timestamp":"2026-01-02T03:05:02Z","type":"inter_agent_communication_metadata","payload":{"trigger_turn":true}}`,
+		`{"timestamp":"2026-01-02T03:05:03Z","type":"event_msg","payload":{"type":"agent_message","message":"The route is clear"}}`,
+	)
+	if session.ToolCalls != 1 || session.Messages != 1 {
+		t.Fatalf("counts = %d tools, %d messages, want 1 of each", session.ToolCalls, session.Messages)
+	}
+}
+
 func TestSummaryCheckpointRetainsToolCalls(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tools.jsonl")
 	prefix := "{\"type\":\"session_meta\",\"payload\":{\"id\":\"thread-tools\"}}\n" +
