@@ -34,8 +34,8 @@ Run `just` to list the recipes. Every commit must pass `just pre-commit`: the bu
 `go vet`, the leak check, and `go test ./...`. The Nix dev shell installs a Git hook that runs
 it. If a commit changes `go.mod`, `go.sum`, `flake.nix`, or `flake.lock`, the hook also runs
 `just nix-build`. If that build reports a hash mismatch after a dependency change, update
-`vendorHash` in `flake.nix`. CI runs `just pre-commit` and
-`just test-race`, and tests `internal/cachedir` on macOS when it changes.
+`vendorHash` in `flake.nix`. CI runs `just pre-commit`,
+`just test-race`, and `just nix-build`, and tests `internal/cachedir` on macOS when it changes.
 
 Builds set `CGO_ENABLED=0`, so a dependency must not need cgo. Only `just test-race` enables cgo,
 because the race detector needs it.
