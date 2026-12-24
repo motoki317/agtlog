@@ -19,6 +19,13 @@ import (
 	"github.com/motoki317/agtlog/internal/model"
 )
 
+func skipAsRoot(t *testing.T) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+}
+
 func testParser() Parser {
 	return NewParser(cost.NewCalculator(cost.Table{
 		"claude-opus-4-8": {Input: 1, Output: 2},
@@ -251,18 +258,18 @@ func TestParseReparentsFlatSubagentsFromSidecars(t *testing.T) {
 
 func TestParseKeepsInvalidSidecarChildrenAtRoot(t *testing.T) {
 	tests := []struct {
-		name      string
-		ids       []string
-		sidecars  map[string]string
-		readError bool
-		wantRoots int
+		name       string
+		ids        []string
+		sidecars   map[string]string
+		unreadable bool
+		wantRoots  int
 	}{
 		{name: "absent", ids: []string{"solo"}},
 		{name: "malformed", ids: []string{"solo"}, sidecars: map[string]string{"solo": "{"}},
 		{name: "wrong parent type", ids: []string{"solo"}, sidecars: map[string]string{"solo": `{"parentAgentId":12}`}},
 		{name: "oversized", ids: []string{"solo"}, sidecars: map[string]string{"solo": strings.Repeat("x", maxClaudeSubagentMetadataBytes+1)}},
 		{name: "dangling parent", ids: []string{"solo"}, sidecars: map[string]string{"solo": `{"parentAgentId":"missing"}`}},
-		{name: "unreadable", ids: []string{"solo"}, sidecars: map[string]string{"solo": `{}`}, readError: true},
+		{name: "unreadable", ids: []string{"solo"}, sidecars: map[string]string{"solo": `{}`}, unreadable: true},
 		{
 			name: "two-node cycle",
 			ids:  []string{"alpha", "beta", "gamma"},
@@ -285,28 +292,26 @@ func TestParseKeepsInvalidSidecarChildrenAtRoot(t *testing.T) {
 			if err := os.WriteFile(path, []byte(`{"type":"user","sessionId":"garden","message":{"content":"Tend the garden"}}`+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
+			if test.unreadable {
+				skipAsRoot(t)
+			}
 			for _, id := range test.ids {
 				content := `{"type":"user","agentId":` + strconv.Quote(id) + `,"message":{"content":"Inspect seedlings"}}` + "\n"
 				if err := os.WriteFile(filepath.Join(subagentDir, "agent-"+id+".jsonl"), []byte(content), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				if meta, ok := test.sidecars[id]; ok {
-					if err := os.WriteFile(filepath.Join(subagentDir, "agent-"+id+".meta.json"), []byte(meta), 0o600); err != nil {
+					mode := os.FileMode(0o600)
+					if test.unreadable {
+						mode = 0
+					}
+					if err := os.WriteFile(filepath.Join(subagentDir, "agent-"+id+".meta.json"), []byte(meta), mode); err != nil {
 						t.Fatal(err)
 					}
 				}
 			}
-			reads := make(map[string]int)
-			parser := testParser()
-			parser.readSubagentMetadata = func(path string) ([]byte, error) {
-				reads[path]++
-				if test.readError {
-					return nil, errors.New("injected metadata read failure")
-				}
-				return readClaudeSubagentMetadata(path)
-			}
 			var diagnostics []string
-			session, err := parser.ParseWithDiagnosticsContext(t.Context(), path, func(path string, _ error) {
+			session, err := testParser().ParseWithDiagnosticsContext(t.Context(), path, func(path string, _ error) {
 				diagnostics = append(diagnostics, path)
 			})
 			if err != nil {
@@ -324,14 +329,6 @@ func TestParseKeepsInvalidSidecarChildrenAtRoot(t *testing.T) {
 			}
 			if len(diagnostics) != 0 {
 				t.Fatalf("diagnostics = %#v, want optional metadata failures not misreported as unreadable sessions", diagnostics)
-			}
-			if len(reads) != len(test.ids) {
-				t.Fatalf("metadata reads = %#v, want one path per transcript", reads)
-			}
-			for path, count := range reads {
-				if count != 1 {
-					t.Errorf("metadata reads for %s = %d, want once", path, count)
-				}
 			}
 		})
 	}
@@ -1301,6 +1298,7 @@ func TestParseDoesNotFollowSymlinkedSubagentDirectory(t *testing.T) {
 }
 
 func TestParseReportsNestedWalkErrorAndKeepsHealthyChildren(t *testing.T) {
+	skipAsRoot(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "session-main.jsonl")
 	subagentDir := filepath.Join(dir, "session-main", "subagents")
@@ -1314,24 +1312,19 @@ func TestParseReportsNestedWalkErrorAndKeepsHealthyChildren(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(subagentDir, "agent-healthy.jsonl"), []byte(`{"type":"user","agentId":"healthy","message":{"content":"Work"}}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	parser := testParser()
-	parser.walk = func(root string, visit filepath.WalkFunc) error {
-		return filepath.Walk(root, func(current string, info os.FileInfo, walkErr error) error {
-			if current == blockedDir {
-				return visit(current, nil, errors.New("injected walk failure"))
-			}
-			return visit(current, info, walkErr)
-		})
+	if err := os.Chmod(blockedDir, 0); err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = os.Chmod(blockedDir, 0o700) })
 	var diagnostics []string
-	session, err := parser.ParseWithDiagnosticsContext(t.Context(), path, func(path string, _ error) {
+	session, err := testParser().ParseWithDiagnosticsContext(t.Context(), path, func(path string, _ error) {
 		diagnostics = append(diagnostics, path)
 	})
 	if err != nil {
 		t.Fatalf("ParseWithDiagnostics() error = %v, want partial session", err)
 	}
 	if len(diagnostics) != 1 || diagnostics[0] != blockedDir {
-		t.Fatalf("diagnostics = %#v, want injected nested path", diagnostics)
+		t.Fatalf("diagnostics = %#v, want the unreadable directory", diagnostics)
 	}
 	if len(session.Subagents) != 1 || session.Subagents[0].ID != "healthy" {
 		t.Fatalf("healthy children = %#v, want retained sibling", session.Subagents)

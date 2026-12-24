@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/motoki317/agtlog/internal/model"
+	"github.com/motoki317/agtlog/internal/source/jsonl"
 )
 
 type memoryParts struct {
@@ -57,16 +58,13 @@ func assertPartsParity(t *testing.T, parser Parser, path string, parts *memoryPa
 
 func assertResumedPartsParity(t *testing.T, parser Parser, path string, parts *memoryParts) *model.Session {
 	t.Helper()
-	resumed := false
-	session := assertPartsParityWithCache(t, parser, path, partCache{
-		load: parts.load, store: parts.store, afterParse: func(previous, part *filePart) {
-			if previous == nil || previous.Accumulator == nil || part == nil || part.Accumulator != previous.Accumulator {
-				t.Fatal("cached part did not retain resumed accumulator")
-			}
-			resumed = true
-		},
-	})
-	if !resumed {
+	previous := new(filePart)
+	if err := jsonl.Unmarshal(parts.data[path], previous); err != nil {
+		t.Fatal(err)
+	}
+	memory := map[string]any{path: previous}
+	session := assertPartsParityWithCache(t, parser, path, partCache{memory: memory, load: parts.load, store: parts.store})
+	if part, ok := memory[path].(*filePart); !ok || part.Accumulator != previous.Accumulator {
 		t.Fatal("cached part did not resume")
 	}
 	return session
@@ -231,7 +229,7 @@ func TestPartCacheResumesValidFiles(t *testing.T) {
 			t.Fatalf("resume: part = %v, resumed = %v, error = %v", next, resumed, err)
 		}
 		got, names, title, err := result.finish(context.Background())
-		want, wantNames, wantTitle, wantErr := testParser().parseFile(context.Background(), file)
+		want, wantNames, wantTitle, wantErr := parseFile(context.Background(), file, partCache{})
 		if err != nil || wantErr != nil || !reflect.DeepEqual(got, want) || !reflect.DeepEqual(names, wantNames) || title != wantTitle {
 			t.Fatalf("resumed parse differs: %v, %v", err, wantErr)
 		}
@@ -299,7 +297,7 @@ func TestPartCacheRejectsInvalidPayload(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				session, names, prompt, err := parser.parseFile(context.Background(), path)
+				session, names, prompt, err := parseFile(context.Background(), path, partCache{})
 				if err != nil {
 					t.Fatal(err)
 				}

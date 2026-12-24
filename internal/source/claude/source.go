@@ -51,7 +51,7 @@ func (s Source) Roots() []string {
 }
 
 func (s Source) CacheFingerprint() string {
-	return s.parser.CacheFingerprint()
+	return "claude-parser-v24"
 }
 
 func (s Source) Discover(ctx context.Context) ([]string, error) {
@@ -89,7 +89,7 @@ func (s Source) FingerprintContext(ctx context.Context, path string) (string, er
 		return "", err
 	}
 	hash := sha256.New()
-	_, _ = fmt.Fprintln(hash, s.parser.CacheFingerprint())
+	_, _ = fmt.Fprintln(hash, s.CacheFingerprint())
 	paths := []string{path, strings.TrimSuffix(path, filepath.Ext(path))}
 	legacyPaths, _ := filepath.Glob(filepath.Join(filepath.Dir(path), "agent-*.jsonl"))
 	paths = append(paths, legacyPaths...)

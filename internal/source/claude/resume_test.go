@@ -186,7 +186,7 @@ func TestPartCacheCheckpointFallback(t *testing.T) {
 				t.Fatal("invalid checkpoint entered resume scan")
 			}
 			session, names, prompt, err := got.finish(context.Background())
-			want, wantNames, wantPrompt, wantErr := parser.parseFile(context.Background(), path)
+			want, wantNames, wantPrompt, wantErr := parseFile(context.Background(), path, partCache{})
 			if err != nil || wantErr != nil || !reflect.DeepEqual(session, want) || !reflect.DeepEqual(names, wantNames) || prompt != wantPrompt {
 				t.Fatalf("fallback differs: %v, %v", err, wantErr)
 			}
@@ -260,7 +260,7 @@ func TestPartCacheRangeRewriteDuringScan(t *testing.T) {
 		t.Fatalf("range rewrite fallback: part = %v, mutation = %v, error = %v", next, mutated, err)
 	}
 	got, _, _, err := result.finish(context.Background())
-	want, _, _, wantErr := testParser().parseFile(context.Background(), path)
+	want, _, _, wantErr := parseFile(context.Background(), path, partCache{})
 	if err != nil || wantErr != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("range rewrite parse differs: %v, %v", err, wantErr)
 	}
@@ -333,7 +333,7 @@ func TestPartCacheRewriteAfterValidation(t *testing.T) {
 				t.Fatalf("rewrite fallback: part = %v, hook = %v, error = %v", next, called, err)
 			}
 			got, _, _, err := result.finish(context.Background())
-			want, _, _, wantErr := testParser().parseFile(context.Background(), path)
+			want, _, _, wantErr := parseFile(context.Background(), path, partCache{})
 			if err != nil || wantErr != nil || !reflect.DeepEqual(got, want) {
 				t.Fatalf("rewrite parse differs: %v, %v", err, wantErr)
 			}

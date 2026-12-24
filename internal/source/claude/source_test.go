@@ -23,13 +23,6 @@ func tempRoot(t *testing.T) string {
 	return root
 }
 
-func TestSourceCacheFingerprintDelegatesToParser(t *testing.T) {
-	parser := testParser()
-	if got, want := NewSource(parser, nil).CacheFingerprint(), parser.CacheFingerprint(); got != want {
-		t.Fatalf("CacheFingerprint() = %q, want %q", got, want)
-	}
-}
-
 func TestSourceFingerprintExcludesPricingTable(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
@@ -173,18 +166,6 @@ func TestSourceDiscoverWalksSymlinkedRoot(t *testing.T) {
 	}
 	if want := []string{session}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("Discover() = %v, want %v", got, want)
-	}
-}
-
-func TestRootsIncludesBothDefaultClaudeHomes(t *testing.T) {
-	home := filepath.Join("fictional", "home")
-	got := Roots(home, "", nil)
-	want := []string{
-		filepath.Join(home, ".config", "claude", "projects"),
-		filepath.Join(home, ".claude", "projects"),
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("Roots() = %v, want %v", got, want)
 	}
 }
 

@@ -25,9 +25,7 @@ import (
 )
 
 type Parser struct {
-	calculator           cost.Calculator
-	walk                 func(string, filepath.WalkFunc) error
-	readSubagentMetadata func(string) ([]byte, error)
+	calculator cost.Calculator
 }
 
 type logRecord struct {
@@ -162,15 +160,7 @@ func parseQueuedCommand(raw json.RawMessage) (queuedCommand, bool) {
 }
 
 func NewParser(calculator cost.Calculator) Parser {
-	return Parser{
-		calculator:           calculator,
-		walk:                 filepath.Walk,
-		readSubagentMetadata: readClaudeSubagentMetadata,
-	}
-}
-
-func (p Parser) CacheFingerprint() string {
-	return "claude-parser-v24"
+	return Parser{calculator: calculator}
 }
 
 func (p Parser) ParseContext(ctx context.Context, path string) (*model.Session, error) {
@@ -187,10 +177,9 @@ func (p Parser) ParseWithPartsContext(ctx context.Context, path string, report f
 
 // A nil load parses without parts. A nil store keeps new parts in memory only.
 type partCache struct {
-	memory     map[string]any
-	load       func(string) ([]byte, bool)
-	store      func(string, any)
-	afterParse func(previous, part *filePart)
+	memory map[string]any
+	load   func(string) ([]byte, bool)
+	store  func(string, any)
 }
 
 func (p Parser) parseSummary(ctx context.Context, path string, report func(string, error), parts partCache) (*model.Session, error) {
@@ -961,7 +950,7 @@ func (p Parser) parse(ctx context.Context, path string, depth int, visited map[s
 	visited[absolute] = true
 	defer delete(visited, absolute)
 
-	session, workflowNames, titlePrompt, err := p.parseFileWithParts(ctx, path, parts)
+	session, workflowNames, titlePrompt, err := parseFile(ctx, path, parts)
 	if err != nil {
 		return nil, err
 	}
@@ -973,11 +962,7 @@ func (p Parser) parse(ctx context.Context, path string, depth int, visited map[s
 		groups := make(map[string]*model.Session)
 		children := make([]*model.Session, 0)
 		flatChildren := make([]flatClaudeSubagent, 0)
-		walk := p.walk
-		if walk == nil {
-			walk = filepath.Walk
-		}
-		walkErr := walk(subagentDir, func(subagentPath string, info os.FileInfo, walkErr error) error {
+		walkErr := filepath.Walk(subagentDir, func(subagentPath string, info os.FileInfo, walkErr error) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -1021,7 +1006,7 @@ func (p Parser) parse(ctx context.Context, path string, depth int, visited map[s
 			if parentDir == subagentDir {
 				children = append(children, subagent)
 				metadataPath := strings.TrimSuffix(subagentPath, filepath.Ext(subagentPath)) + ".meta.json"
-				sidecar := p.readClaudeSubagentSidecar(metadataPath)
+				sidecar := readClaudeSubagentSidecar(metadataPath)
 				subagent.SpawnCallID = sidecar.toolUseID
 				flatChildren = append(flatChildren, flatClaudeSubagent{
 					session:    subagent,
@@ -1083,13 +1068,9 @@ type claudeSubagentSidecar struct {
 
 // readClaudeSubagentSidecar returns the zero sidecar for a missing or invalid
 // file. The sidecar is optional, and without it the transcript-only links apply.
-func (p Parser) readClaudeSubagentSidecar(path string) claudeSubagentSidecar {
-	readMetadata := p.readSubagentMetadata
-	if readMetadata == nil {
-		readMetadata = readClaudeSubagentMetadata
-	}
+func readClaudeSubagentSidecar(path string) claudeSubagentSidecar {
 	var sidecar claudeSubagentSidecar
-	content, err := readMetadata(path)
+	content, err := readClaudeSubagentMetadata(path)
 	if err != nil {
 		return sidecar
 	}
@@ -1366,20 +1347,6 @@ func sessionIDFromFileContext(ctx context.Context, path string) string {
 		}
 	})
 	return sessionID
-}
-
-func (p Parser) parseFile(ctx context.Context, path string) (*model.Session, map[string]string, string, error) {
-	file, _, err := logfile.OpenRegularPathEntry(path)
-	if err != nil {
-		return nil, nil, "", err
-	}
-	defer file.Close()
-
-	accumulator := newFileAccumulator(path)
-	if err := jsonl.ForEachContext(ctx, file, accumulator.ingest); err != nil {
-		return nil, nil, "", err
-	}
-	return accumulator.finish(ctx)
 }
 
 type fileAccumulator struct {

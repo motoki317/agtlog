@@ -26,6 +26,9 @@ func (c partCache) take(path string) *filePart {
 		delete(c.memory, path)
 		return part
 	}
+	if c.load == nil {
+		return nil
+	}
 	var part filePart
 	if data, ok := c.load(path); ok && jsonl.Unmarshal(data, &part) == nil {
 		return &part
@@ -33,17 +36,11 @@ func (c partCache) take(path string) *filePart {
 	return nil
 }
 
-func (p Parser) parseFileWithParts(ctx context.Context, path string, parts partCache) (*model.Session, map[string]string, string, error) {
-	if parts.load == nil {
-		return p.parseFile(ctx, path)
-	}
+func parseFile(ctx context.Context, path string, parts partCache) (*model.Session, map[string]string, string, error) {
 	previous := parts.take(path)
 	result, part, err := parseFilePart(ctx, path, previous, nil)
 	if err != nil {
 		return nil, nil, "", err
-	}
-	if parts.afterParse != nil {
-		parts.afterParse(previous, part)
 	}
 	session, names, prompt, err := result.finish(ctx)
 	if err != nil {

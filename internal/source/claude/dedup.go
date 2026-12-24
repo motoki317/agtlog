@@ -2,7 +2,6 @@ package claude
 
 import (
 	"context"
-	"crypto/sha256"
 
 	"github.com/motoki317/agtlog/internal/model"
 )
@@ -17,7 +16,7 @@ type usageRecord struct {
 
 func deduplicateContext(ctx context.Context, records []usageRecord) ([]usageRecord, error) {
 	out := make([]usageRecord, 0, len(records))
-	indices := make(map[[32]byte]int)
+	indices := make(map[[2]string]int)
 	firstByMessage := make(map[string]int)
 	for _, record := range records {
 		if err := ctx.Err(); err != nil {
@@ -27,7 +26,7 @@ func deduplicateContext(ctx context.Context, records []usageRecord) ([]usageReco
 			out = append(out, record)
 			continue
 		}
-		key := sha256.Sum256([]byte(record.MessageID + "\x00" + record.RequestID))
+		key := [2]string{record.MessageID, record.RequestID}
 		index, exists := indices[key]
 		if !exists && record.RequestID == "" {
 			index, exists = firstByMessage[record.MessageID]

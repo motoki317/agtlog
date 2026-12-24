@@ -24,7 +24,7 @@ func TestFileAccumulatorFixtureParity(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			ctx := context.Background()
 			parser := testParser()
-			want, wantNames, wantPrompt, err := parser.parseFile(ctx, path)
+			want, wantNames, wantPrompt, err := parseFile(ctx, path, partCache{})
 			if err != nil {
 				t.Fatal(err)
 			}
