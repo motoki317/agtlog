@@ -94,7 +94,7 @@ func parseFilePart(ctx context.Context, path string, previous *filePart, afterVa
 	}
 	var trailingLine []byte
 	lastLineOffset := checkpoint.ResumeAt - checkpoint.LastLineBytes
-	lastLineNeedsHash := false
+	scanned := false
 	err = jsonl.ForEachContextWithMetadata(ctx, io.NewSectionReader(file, resumeAt, info.Size()-resumeAt), func(line []byte, metadata jsonl.LineMetadata) {
 		if !metadata.Terminated {
 			if !metadata.Oversized && len(line) > 0 {
@@ -108,15 +108,12 @@ func parseFilePart(ctx context.Context, path string, previous *filePart, afterVa
 		checkpoint.ResumeAt = resumeAt + metadata.NextOffset
 		lastLineOffset = resumeAt + metadata.Offset
 		checkpoint.LastLineBytes = metadata.NextOffset - metadata.Offset
-		lastLineNeedsHash = metadata.Oversized
-		if !metadata.Oversized {
-			checkpoint.LastLineBytes, checkpoint.LastLineHash = jsonl.TerminatedLineHash(line, metadata)
-		}
+		scanned = true
 	})
 	if err != nil {
 		return nil, nil, err
 	}
-	if lastLineNeedsHash {
+	if scanned {
 		checkpoint.LastLineHash, err = jsonl.FileRangeHash(ctx, file, lastLineOffset, checkpoint.LastLineBytes)
 		if err != nil {
 			return nil, nil, err
