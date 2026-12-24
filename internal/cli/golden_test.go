@@ -6,9 +6,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
@@ -51,6 +53,36 @@ func TestCommandGoldenOutput(t *testing.T) {
 			}
 			if !bytes.Equal(output.Bytes(), want) {
 				t.Fatalf("output differs from %s\n--- want ---\n%s\n--- got ---\n%s", path, want, output.Bytes())
+			}
+		})
+	}
+}
+
+func TestTextTablesAlignByDisplayCells(t *testing.T) {
+	titles := []string{"火星の探査計画", "Cafe\u0301 relay", "Mars plan"}
+	list, search := ListResponse{}, SearchResponse{}
+	for _, title := range titles {
+		list.Sessions = append(list.Sessions, Session{Ref: "claude:orbit", Project: title, Title: title})
+		search.Hits = append(search.Hits, SearchHit{Session: HitSession{Ref: "claude:" + title}, Field: "text", Snippet: "relay"})
+	}
+	for _, test := range []struct {
+		name, header, cell string
+		response           any
+	}{
+		{name: "list", header: "TOKENS", cell: "0  ", response: list},
+		{name: "search", header: "SNIPPET", cell: "relay", response: search},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var output bytes.Buffer
+			if err := writeText(&output, test.response); err != nil {
+				t.Fatal(err)
+			}
+			lines := strings.Split(output.String(), "\n")
+			want := strings.Index(lines[0], test.header)
+			for _, line := range lines[1 : 1+len(titles)] {
+				if got := ansi.StringWidth(line[:strings.LastIndex(line, test.cell)]); got != want {
+					t.Errorf("%s starts at cell %d, want %d:\n%s", test.header, got, want, output.String())
+				}
 			}
 		})
 	}
