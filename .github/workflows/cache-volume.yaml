@@ -1,0 +1,27 @@
+name: Cache volume
+
+# macOS runners are scarce, and a job that finds none in 15 minutes fails.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - internal/cachedir/**
+      - go.mod
+      - .github/workflows/cache-volume.yaml
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+jobs:
+  cache-volume:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go test ./internal/cachedir
+        env:
+          REQUIRE_CASE_INSENSITIVE: '1'
