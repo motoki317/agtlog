@@ -22,20 +22,13 @@ func tempRoot(t *testing.T) string {
 	return root
 }
 
-func TestSourceCacheFingerprintDelegatesToParser(t *testing.T) {
-	parser := testParser()
-	if got, want := NewSource(parser, nil).CacheFingerprint(), parser.CacheFingerprint(); got != want {
-		t.Fatalf("CacheFingerprint() = %q, want %q", got, want)
-	}
-}
-
 func TestSourceFingerprintExcludesPricingPolicy(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rollout.jsonl")
 	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	first := NewSource(NewParser(cost.NewCalculator(cost.Table{"fallback-a": {Input: 1}}), "fallback-a"), nil)
-	second := NewSource(NewParser(cost.NewCalculator(cost.Table{"fallback-b": {Input: 2}}), "fallback-b"), nil)
+	first := NewSource(cost.NewCalculator(cost.Table{"fallback-a": {Input: 1}}), "fallback-a", nil)
+	second := NewSource(cost.NewCalculator(cost.Table{"fallback-b": {Input: 2}}), "fallback-b", nil)
 
 	firstFingerprint, err := first.FingerprintContext(t.Context(), path)
 	if err != nil {
@@ -53,7 +46,7 @@ func TestSourceFingerprintExcludesPricingPolicy(t *testing.T) {
 func TestSourceFingerprintStopsForCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	source := NewSource(testParser(), []string{filepath.Join("fictional", "sessions")})
+	source := testSource(filepath.Join("fictional", "sessions"))
 	if _, err := source.FingerprintContext(ctx, filepath.Join("fictional", "rollout.jsonl")); !errors.Is(err, context.Canceled) {
 		t.Fatalf("FingerprintContext() error = %v, want context canceled", err)
 	}
@@ -61,7 +54,7 @@ func TestSourceFingerprintStopsForCancellation(t *testing.T) {
 
 func TestSourceDiscoverReturnsRolloutFiles(t *testing.T) {
 	root := filepath.Join("testdata", "sessions")
-	source := NewSource(testParser(), []string{root})
+	source := testSource(root)
 
 	got, err := source.Discover(context.Background())
 	if err != nil {
@@ -140,7 +133,7 @@ func TestSourceDiscoverIgnoresSymlinkedRolloutFiles(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 
-	got, err := NewSource(testParser(), []string{root}).Discover(context.Background())
+	got, err := testSource(root).Discover(context.Background())
 	if err != nil {
 		t.Fatalf("Discover() error = %v", err)
 	}

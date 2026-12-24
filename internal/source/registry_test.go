@@ -148,7 +148,7 @@ func TestRegistryDiscoversEveryRegisteredSource(t *testing.T) {
 	})
 	sources := []source.Source{
 		claude.NewSource(claude.NewParser(calculator), []string{filepath.Join("claude", "testdata")}),
-		codex.NewSource(codex.NewParser(calculator, "gpt-5"), []string{filepath.Join("codex", "testdata", "sessions")}),
+		codex.NewSource(calculator, "gpt-5", []string{filepath.Join("codex", "testdata", "sessions")}),
 	}
 	registry := source.NewRegistry(sources, source.Options{Workers: 2, CacheDir: t.TempDir()})
 
@@ -172,7 +172,7 @@ func TestRegistryRootsReturnsDeduplicatedUnion(t *testing.T) {
 	codexRoot := filepath.Join("fictional", "codex", "sessions")
 	registry := source.NewRegistry([]source.Source{
 		claude.NewSource(claude.NewParser(calculator), []string{claudeRoot, sharedRoot}),
-		codex.NewSource(codex.NewParser(calculator, "gpt-5"), []string{sharedRoot, codexRoot}),
+		codex.NewSource(calculator, "gpt-5", []string{sharedRoot, codexRoot}),
 	}, source.Options{})
 
 	want := []string{claudeRoot, sharedRoot, codexRoot}
@@ -431,7 +431,7 @@ func TestRegistryLinksCodexSubagentSidecarUsage(t *testing.T) {
 		}
 	}
 	calculator := cost.NewCalculator(cost.Table{"gpt-5.6": {Input: 1, Output: 1}})
-	adapter := codex.NewSource(codex.NewParser(calculator, "gpt-5.6"), roots)
+	adapter := codex.NewSource(calculator, "gpt-5.6", roots)
 	registry := source.NewRegistry([]source.Source{adapter}, source.Options{Workers: 1, CacheDir: t.TempDir()})
 
 	sessions, err := registry.Discover(context.Background())
@@ -563,7 +563,7 @@ func TestRegistryCachedCodexPricingKeepsRequestTiers(t *testing.T) {
 		t.Fatal(err)
 	}
 	calculator := cost.NewCalculator(cost.Table{"gpt-5.6": {Input: 1, Tiers: []cost.PriceTier{{Threshold: 272_000, Input: 2}}}})
-	concrete := codex.NewSource(codex.NewParser(calculator, "gpt-5"), []string{root})
+	concrete := codex.NewSource(calculator, "gpt-5", []string{root})
 	adapter := &parseCountingSource{Source: concrete}
 	registry := source.NewRegistry([]source.Source{adapter}, source.Options{Workers: 1, CacheDir: t.TempDir()})
 
@@ -597,7 +597,7 @@ func TestRegistryRepricesCachedCodexSummaryWhenFallbackChanges(t *testing.T) {
 	cacheDir := t.TempDir()
 	discover := func(defaultModel string, inputRate float64) (*model.Session, int) {
 		calculator := cost.NewCalculator(cost.Table{defaultModel: {Input: inputRate}})
-		concrete := codex.NewSource(codex.NewParser(calculator, defaultModel), []string{root})
+		concrete := codex.NewSource(calculator, defaultModel, []string{root})
 		adapter := &parseCountingSource{Source: concrete}
 		sessions, err := source.NewRegistry([]source.Source{adapter}, source.Options{Workers: 1, CacheDir: cacheDir}).Discover(context.Background())
 		if err != nil {
@@ -718,7 +718,7 @@ func TestRegistryLoadsDetailThroughBothAdapters(t *testing.T) {
 	})
 	registry := source.NewRegistry([]source.Source{
 		claude.NewSource(claude.NewParser(calculator), []string{filepath.Join("claude", "testdata")}),
-		codex.NewSource(codex.NewParser(calculator, "gpt-5"), []string{filepath.Join("codex", "testdata", "sessions")}),
+		codex.NewSource(calculator, "gpt-5", []string{filepath.Join("codex", "testdata", "sessions")}),
 	}, source.Options{Workers: 2})
 	sessions, err := registry.Discover(context.Background())
 	if err != nil {

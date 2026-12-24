@@ -9,27 +9,14 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/logfile"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source/jsonl"
 )
-
-type Parser struct {
-	calculator          cost.Calculator
-	defaultPricingModel string
-}
-
-func NewParser(calculator cost.Calculator, defaultPricingModel string) Parser {
-	return Parser{calculator: calculator, defaultPricingModel: defaultPricingModel}
-}
-
-func (p Parser) CacheFingerprint() string {
-	return "codex-parser-v33"
-}
 
 type tokenUsage struct {
 	InputTokens           int64 `json:"input_tokens"`
@@ -75,14 +62,12 @@ type logRecord struct {
 }
 
 type summaryAccumulator struct {
-	parser               Parser
+	source               Source
 	session              *model.Session
 	currentModel         string
 	lastTotal            *tokenUsage
 	lastTotalModel       string
 	summedLast           tokenUsage
-	usageByModel         map[string]*tokenUsage
-	usageOrder           []string
 	pricingRecords       []tokenUsageRecord
 	closedRecords        []tokenUsageRecord
 	recordLedger         []tokenUsageRecord
@@ -92,8 +77,6 @@ type summaryAccumulator struct {
 	baseline             tokenUsage
 	runningMax           tokenUsage
 	replayActive         bool
-	hasLast              bool
-	seenModels           map[string]bool
 	metaSeen             bool
 	awaitsBridge         bool // What a subagent logs before its bridge repeats the parent.
 }
@@ -103,14 +86,12 @@ type summaryCheckpoint struct {
 	accumulator *summaryAccumulator
 }
 
-func newSummaryAccumulator(parser Parser, path, replaySecond string) *summaryAccumulator {
+func newSummaryAccumulator(source Source, path, replaySecond string) *summaryAccumulator {
 	return &summaryAccumulator{
-		parser:       parser,
+		source:       source,
 		session:      &model.Session{Agent: model.AgentCodex, Path: path},
-		usageByModel: make(map[string]*tokenUsage),
 		replaySecond: replaySecond,
 		replayActive: replaySecond != "",
-		seenModels:   make(map[string]bool),
 	}
 }
 
@@ -121,19 +102,9 @@ func (a *summaryAccumulator) clone() *summaryAccumulator {
 		lastTotal := *a.lastTotal
 		cloned.lastTotal = &lastTotal
 	}
-	cloned.usageByModel = make(map[string]*tokenUsage, len(a.usageByModel))
-	for usageModel, usage := range a.usageByModel {
-		copy := *usage
-		cloned.usageByModel[usageModel] = &copy
-	}
-	cloned.usageOrder = append([]string(nil), a.usageOrder...)
 	cloned.pricingRecords = append([]tokenUsageRecord(nil), a.pricingRecords...)
 	cloned.closedRecords = append([]tokenUsageRecord(nil), a.closedRecords...)
 	cloned.recordLedger = append([]tokenUsageRecord(nil), a.recordLedger...)
-	cloned.seenModels = make(map[string]bool, len(a.seenModels))
-	for usageModel, seen := range a.seenModels {
-		cloned.seenModels[usageModel] = seen
-	}
 	return &cloned
 }
 
@@ -236,9 +207,8 @@ func (a *summaryAccumulator) ingest(line []byte, offset int64) {
 	}
 	if record.Type == "turn_context" && record.Payload.Model != "" {
 		a.currentModel = record.Payload.Model
-		if !a.seenModels[a.currentModel] {
+		if !slices.Contains(a.session.Models, a.currentModel) {
 			a.session.Models = append(a.session.Models, a.currentModel)
-			a.seenModels[a.currentModel] = true
 		}
 	}
 	itemType := record.Payload.Type
@@ -268,11 +238,8 @@ func (a *summaryAccumulator) ingest(line []byte, offset int64) {
 		a.lastTotal = nil
 		a.lastTotalModel = ""
 		a.summedLast = tokenUsage{}
-		a.usageByModel = make(map[string]*tokenUsage)
-		a.usageOrder = nil
 		a.pricingRecords = nil
 		a.runningMax = tokenUsage{}
-		a.hasLast = false
 		a.baseline = tokenUsage{}
 		if last := record.Payload.Info.Last; last != nil && validTokenUsage(last) {
 			baseline := *record.Payload.Info.Total
@@ -308,57 +275,46 @@ func (a *summaryAccumulator) ingest(line []byte, offset int64) {
 		if !validTokenUsage(record.Payload.Info.Last) || !cumulativeAdvanced || *record.Payload.Info.Last == (tokenUsage{}) {
 			return
 		}
-		usage := a.usageByModel[a.currentModel]
-		if usage == nil {
-			usage = &tokenUsage{}
-		}
-		modelTotal := *usage
-		allModelsTotal := a.summedLast
-		if !addTokenUsage(&modelTotal, record.Payload.Info.Last) || !addTokenUsage(&allModelsTotal, record.Payload.Info.Last) {
+		if !addTokenUsage(&a.summedLast, record.Payload.Info.Last) {
 			return
 		}
-		if a.usageByModel[a.currentModel] == nil {
-			a.usageOrder = append(a.usageOrder, a.currentModel)
-		}
-		a.usageByModel[a.currentModel] = &modelTotal
-		a.summedLast = allModelsTotal
 		a.pricingRecords = append(a.pricingRecords, tokenUsageRecord{model: a.currentModel, usage: *record.Payload.Info.Last, offset: offset, unix: unix})
-		a.hasLast = true
 	}
 }
 
 func (a *summaryAccumulator) segmentRecords() []tokenUsageRecord {
-	var ownTotal *tokenUsage
-	if a.lastTotal != nil {
-		candidate := *a.lastTotal
-		if subtractTokenUsage(&candidate, &a.baseline) {
-			ownTotal = &candidate
+	var aggregates []tokenUsageRecord
+	if ownTotal, ok := a.ownTotal(); ok {
+		// Per-request pricing is valid only when the accepted last_token_usage records
+		// sum to the segment's own cumulative total. Every other segment keeps
+		// aggregate entries.
+		if a.summedLast == ownTotal {
+			return a.pricingRecords
 		}
-	}
-	// Per-request pricing is valid only when the accepted last_token_usage records
-	// sum to the segment's own cumulative total. Every other segment keeps
-	// aggregate entries.
-	cleanPartition := ownTotal != nil && a.hasLast && a.summedLast == *ownTotal
-	usageByModel := a.usageByModel
-	usageOrder := a.usageOrder
-	if ownTotal != nil && (!a.hasLast || a.summedLast != *ownTotal) {
-		usageByModel = map[string]*tokenUsage{a.lastTotalModel: ownTotal}
-		usageOrder = []string{a.lastTotalModel}
-	}
-	pricingRecords := a.pricingRecords
-	if !cleanPartition {
-		pricingRecords = make([]tokenUsageRecord, 0, len(usageOrder))
-		for _, usageModel := range usageOrder {
-			// A zero aggregate bills nothing, but it renders as an unattributed row
-			// that reports a failed reconciliation. A forked sidecar without its own
-			// requests has a zero own total.
-			if *usageByModel[usageModel] == (tokenUsage{}) {
-				continue
+		aggregates = []tokenUsageRecord{{model: a.lastTotalModel, usage: ownTotal, offset: -1}}
+	} else {
+		for _, record := range a.pricingRecords {
+			index := slices.IndexFunc(aggregates, func(aggregate tokenUsageRecord) bool { return aggregate.model == record.model })
+			if index < 0 {
+				index = len(aggregates)
+				aggregates = append(aggregates, tokenUsageRecord{model: record.model, offset: -1})
 			}
-			pricingRecords = append(pricingRecords, tokenUsageRecord{model: usageModel, usage: *usageByModel[usageModel], offset: -1})
+			addTokenUsage(&aggregates[index].usage, &record.usage)
 		}
 	}
-	return pricingRecords
+	// A zero aggregate bills nothing, but it renders as an unattributed row
+	// that reports a failed reconciliation. A forked sidecar without its own
+	// requests has a zero own total.
+	return slices.DeleteFunc(aggregates, func(aggregate tokenUsageRecord) bool { return aggregate.usage == (tokenUsage{}) })
+}
+
+func (a *summaryAccumulator) ownTotal() (tokenUsage, bool) {
+	if a.lastTotal == nil {
+		return tokenUsage{}, false
+	}
+	total := *a.lastTotal
+	ok := subtractTokenUsage(&total, &a.baseline)
+	return total, ok
 }
 
 func (a *summaryAccumulator) finish(ctx context.Context, sourceSize int64) (*model.Session, error) {
@@ -379,7 +335,7 @@ func (a *summaryAccumulator) finish(ctx context.Context, sourceSize int64) (*mod
 			session.Requests = append(session.Requests, model.RequestUsage{Offset: record.offset, Usage: usage, Unix: record.unix})
 		}
 	}
-	a.parser.calculator.ApplySessionCodex(session, a.parser.defaultPricingModel)
+	a.source.Reprice(session)
 	if session.AgentPath != "" {
 		session.Title = model.CleanTitle(filepath.Base(session.AgentPath))
 	}
@@ -389,16 +345,16 @@ func (a *summaryAccumulator) finish(ctx context.Context, sourceSize int64) (*mod
 	return session, nil
 }
 
-func (p Parser) ParseContext(ctx context.Context, path string) (*model.Session, error) {
-	session, _, err := p.parseResumableContext(ctx, path, nil)
+func (s Source) ParseContext(ctx context.Context, path string) (*model.Session, error) {
+	session, _, err := s.parseResumableContext(ctx, path, nil)
 	return session, err
 }
 
-func (p Parser) parseResumableContext(ctx context.Context, path string, checkpoint *summaryCheckpoint) (*model.Session, *summaryCheckpoint, error) {
-	return p.parseResumableContextAfterValidation(ctx, path, checkpoint, nil)
+func (s Source) parseResumableContext(ctx context.Context, path string, checkpoint *summaryCheckpoint) (*model.Session, *summaryCheckpoint, error) {
+	return s.parseResumableContextAfterValidation(ctx, path, checkpoint, nil)
 }
 
-func (p Parser) parseResumableContextAfterValidation(ctx context.Context, path string, checkpoint *summaryCheckpoint, afterValidation func()) (*model.Session, *summaryCheckpoint, error) {
+func (s Source) parseResumableContextAfterValidation(ctx context.Context, path string, checkpoint *summaryCheckpoint, afterValidation func()) (*model.Session, *summaryCheckpoint, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
@@ -434,7 +390,7 @@ func (p Parser) parseResumableContextAfterValidation(ctx context.Context, path s
 			return nil, nil, scanErr
 		}
 		prefixReusable = reusable
-		accumulator = newSummaryAccumulator(p, path, replaySecond)
+		accumulator = newSummaryAccumulator(s, path, replaySecond)
 	}
 	var resumedRangeHash [sha256.Size]byte
 	reader := io.Reader(file)
@@ -444,7 +400,7 @@ func (p Parser) parseResumableContextAfterValidation(ctx context.Context, path s
 			if ctx.Err() != nil {
 				return nil, nil, ctx.Err()
 			}
-			return p.parseResumableContext(ctx, path, nil)
+			return s.parseResumableContext(ctx, path, nil)
 		}
 		reader = io.NewSectionReader(file, resumeAt, info.Size()-resumeAt)
 	} else if _, err := file.Seek(resumeAt, io.SeekStart); err != nil {
@@ -491,7 +447,7 @@ func (p Parser) parseResumableContextAfterValidation(ctx context.Context, path s
 			if ctx.Err() != nil {
 				return nil, nil, ctx.Err()
 			}
-			return p.parseResumableContext(ctx, path, nil)
+			return s.parseResumableContext(ctx, path, nil)
 		}
 		postScanInfo, statErr := file.Stat()
 		if statErr != nil {
@@ -503,7 +459,7 @@ func (p Parser) parseResumableContextAfterValidation(ctx context.Context, path s
 		}
 		pathInfo, pathErr := os.Stat(path)
 		if pathErr != nil || !os.SameFile(info, pathInfo) || resumedRangeHash != postScanRangeHash || !valid {
-			return p.parseResumableContext(ctx, path, nil)
+			return s.parseResumableContext(ctx, path, nil)
 		}
 	}
 	sourceSize := info.Size()
@@ -515,7 +471,7 @@ func (p Parser) parseResumableContextAfterValidation(ctx context.Context, path s
 	}
 
 	resultAccumulator := accumulator
-	if len(trailingLine) > 0 && validSummaryJSON(trailingLine) {
+	if len(trailingLine) > 0 {
 		resultAccumulator = accumulator.clone()
 		resultAccumulator.ingest(trailingLine, trailingOffset)
 	}
@@ -597,17 +553,6 @@ func (c *summaryCheckpoint) valid(ctx context.Context, file *os.File, path strin
 		return false, nil
 	}
 	return jsonl.CheckpointValid(ctx, file, currentSize, c.Checkpoint)
-}
-
-func validSummaryJSON(line []byte) bool {
-	var envelope struct {
-		Timestamp string `json:"timestamp"`
-		Type      string `json:"type"`
-		Payload   struct {
-			Type string `json:"type"`
-		} `json:"payload"`
-	}
-	return jsonl.Unmarshal(line, &envelope) == nil
 }
 
 func codexUsage(usageModel string, selected tokenUsage) model.Usage {
@@ -783,12 +728,12 @@ func codexTitleBoilerplate(line string) bool {
 	return false
 }
 
-func (p Parser) LoadEvents(ctx context.Context, session *model.Session) error {
-	return p.loadEvents(ctx, session, true)
+func (s Source) LoadEvents(ctx context.Context, session *model.Session) error {
+	return s.loadEvents(ctx, session, true)
 }
 
-func (p Parser) LoadNodeEvents(ctx context.Context, session *model.Session) error {
-	return p.loadEvents(ctx, session, false)
+func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) error {
+	return s.loadEvents(ctx, session, false)
 }
 
 func validTokenUsage(usage *tokenUsage) bool {

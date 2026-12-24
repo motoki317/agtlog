@@ -49,11 +49,10 @@ reads no file.
 
 Each request's usage attaches to the first eligible row appended since the previous `token_count`
 record. Assistant text, reasoning, and tool-call rows are eligible, and user, tool-result,
-compaction, system, and subagent rows are not. `codexUsageTarget` also accepts advisor rows, but the
-Codex loader creates none. A request without an eligible row becomes an explicit `usage` row at its
-physical record. A ledger offset that the timeline scan does not find also becomes an explicit usage
-row instead of being dropped. Aggregate entries also became explicit usage rows until
-[counter segments](./20260905-codex-counter-segments.md) moved them out of the timeline.
+compaction, system, and subagent rows are not. A request without an eligible row becomes an explicit
+`usage` row at its physical record. A ledger offset that the timeline scan does not find also becomes
+an explicit usage row instead of being dropped. Aggregate entries also became explicit usage rows
+until [counter segments](./20260905-codex-counter-segments.md) moved them out of the timeline.
 
 The loader processes sidecar content speculatively until the bridge. If a bridge appears, the loader
 rolls back the speculative rows and keeps the ledger-accepted pre-bridge requests as explicit usage

@@ -9,17 +9,19 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/model"
 	sourceinternal "github.com/motoki317/agtlog/internal/source/internal"
 )
 
 type Source struct {
-	parser Parser
-	roots  []string
+	calculator          cost.Calculator
+	defaultPricingModel string
+	roots               []string
 }
 
-func NewSource(parser Parser, roots []string) Source {
-	return Source{parser: parser, roots: sourceinternal.NormalizeRoots(roots, nil)}
+func NewSource(calculator cost.Calculator, defaultPricingModel string, roots []string) Source {
+	return Source{calculator: calculator, defaultPricingModel: defaultPricingModel, roots: sourceinternal.NormalizeRoots(roots, nil)}
 }
 
 const DefaultHome = ".codex"
@@ -46,33 +48,20 @@ func (s Source) Roots() []string {
 }
 
 func (s Source) CacheFingerprint() string {
-	return s.parser.CacheFingerprint()
+	return "codex-parser-v33"
 }
 
 func (s Source) Discover(ctx context.Context) ([]string, error) {
 	return sourceinternal.JSONLPaths(ctx, s.roots, nil, nil)
 }
 
-func (s Source) ParseContext(ctx context.Context, path string) (*model.Session, error) {
-	return s.parser.ParseContext(ctx, path)
-}
-
 func (s Source) ParseResumableContext(ctx context.Context, path string, checkpoint any) (*model.Session, any, error) {
 	previous, _ := checkpoint.(*summaryCheckpoint)
-	session, next, err := s.parser.parseResumableContext(ctx, path, previous)
-	return session, next, err
+	return s.parseResumableContext(ctx, path, previous)
 }
 
 func (s Source) Reprice(session *model.Session) {
-	s.parser.calculator.ApplySessionCodex(session, s.parser.defaultPricingModel)
-}
-
-func (s Source) LoadEvents(ctx context.Context, session *model.Session) error {
-	return s.parser.LoadEvents(ctx, session)
-}
-
-func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) error {
-	return s.parser.LoadNodeEvents(ctx, session)
+	s.calculator.ApplySessionCodex(session, s.defaultPricingModel)
 }
 
 func (s Source) FingerprintContext(ctx context.Context, path string) (string, error) {
@@ -83,7 +72,7 @@ func (s Source) FingerprintContext(ctx context.Context, path string) (string, er
 	if err != nil {
 		return "", err
 	}
-	digest := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s", s.parser.CacheFingerprint(), fingerprint)))
+	digest := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s", s.CacheFingerprint(), fingerprint)))
 	return hex.EncodeToString(digest[:]), nil
 }
 

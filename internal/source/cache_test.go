@@ -1050,7 +1050,7 @@ func TestRegistryInvalidatesVersionThreeCache(t *testing.T) {
 
 func TestCachedCodexNodePaths(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "root#1.jsonl")
-	adapter := &countingSource{path: path, agent: model.AgentCodex, cacheFingerprint: (codex.Parser{}).CacheFingerprint()}
+	adapter := &countingSource{path: path, agent: model.AgentCodex, cacheFingerprint: codex.Source{}.CacheFingerprint()}
 	for _, tc := range []struct {
 		name, path, agentPath, inline string
 		ambiguous                     bool
@@ -1103,7 +1103,7 @@ func TestCachedCodexReusedChildKeepsSidecarEvents(t *testing.T) {
 	if err := os.WriteFile(sidecar, []byte(`{"type":"event_msg","payload":{"type":"agent_message","message":"Sidecar event"}}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	adapter := codex.NewSource(codex.NewParser(cost.NewCalculator(nil), ""), []string{filepath.Dir(path)})
+	adapter := codex.NewSource(cost.NewCalculator(nil), "", []string{filepath.Dir(path)})
 	registry := NewRegistry([]Source{adapter}, Options{CacheDir: t.TempDir()})
 	registry.storeCached(adapter, path, "old-fingerprint", &model.Session{Path: path}, nil)
 	if _, _, err := registry.discoverSession(adapter, path); err != nil {

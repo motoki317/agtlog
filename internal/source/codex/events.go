@@ -32,18 +32,18 @@ type codexItemRecord struct {
 	Content       json.RawMessage `json:"content"`
 }
 
-func (p Parser) loadEvents(ctx context.Context, session *model.Session, recursive bool) error {
+func (s Source) loadEvents(ctx context.Context, session *model.Session, recursive bool) error {
 	clearCodexEvents(session)
-	return p.loadEventsRecursive(ctx, session, 0, make(map[string]bool), recursive)
+	return s.loadEventsRecursive(ctx, session, 0, make(map[string]bool), recursive)
 }
 
-func (p Parser) loadEventsRecursive(ctx context.Context, session *model.Session, depth int, visited map[string]bool, recursive bool) error {
+func (s Source) loadEventsRecursive(ctx context.Context, session *model.Session, depth int, visited map[string]bool, recursive bool) error {
 	if depth > maxAgentDepth {
 		return fmt.Errorf("subagent nesting exceeds %d levels", maxAgentDepth)
 	}
 	// Placeholder events belong to the parent, not to a separate sidecar.
 	if session.InlineName() != "" {
-		return p.loadSubagentEvents(ctx, session, depth, visited, recursive)
+		return s.loadSubagentEvents(ctx, session, depth, visited, recursive)
 	}
 	path := session.Path
 	if visited[path] {
@@ -126,7 +126,7 @@ func (p Parser) loadEventsRecursive(ctx context.Context, session *model.Session,
 			if isSubagent && waitingForBridge {
 				restoreCodexEventLengths(initialEventLengths)
 				for _, pending := range preBridgeUsage {
-					p.appendCodexUsageEvent(session, pending.event, pending.usage)
+					s.appendCodexUsageEvent(session, pending.event, pending.usage)
 				}
 				initialEventLengths = nil
 				preBridgeUsage = nil
@@ -153,25 +153,20 @@ func (p Parser) loadEventsRecursive(ctx context.Context, session *model.Session,
 			if matched {
 				delete(requestsByOffset, offset)
 				usage := request.Usage
+				unattributed := model.Event{
+					Timestamp: timestamp,
+					Kind:      model.EventUsage,
+					Text:      "unattributed usage",
+					RecordRef: recordRef,
+					Model:     usage.Model,
+				}
 				if waitingForBridge {
-					preBridgeUsage = append(preBridgeUsage, pendingUsage{event: model.Event{
-						Timestamp: timestamp,
-						Kind:      model.EventUsage,
-						Text:      "unattributed usage",
-						RecordRef: recordRef,
-						Model:     usage.Model,
-					}, usage: usage})
+					preBridgeUsage = append(preBridgeUsage, pendingUsage{event: unattributed, usage: usage})
 				}
 				if candidateIndex >= 0 {
-					p.setCodexEventUsage(&session.Events[candidateIndex], usage)
+					s.setCodexEventUsage(&session.Events[candidateIndex], usage)
 				} else {
-					p.appendCodexUsageEvent(session, model.Event{
-						Timestamp: timestamp,
-						Kind:      model.EventUsage,
-						Text:      "unattributed usage",
-						RecordRef: recordRef,
-						Model:     usage.Model,
-					}, usage)
+					s.appendCodexUsageEvent(session, unattributed, usage)
 				}
 			}
 			if matched || record.Type == "event_msg" {
@@ -253,7 +248,7 @@ func (p Parser) loadEventsRecursive(ctx context.Context, session *model.Session,
 				if input == "" {
 					input = record.Payload.Input
 				}
-				input = codexElideEncrypted(input)
+				input = model.ElideEncrypted(input)
 				event.ToolInput, event.Detail = codexToolPresentation(record.Payload.Name, input)
 				if record.Payload.Name == "exec" {
 					if name, _, ok := codexExecTool(input); ok {
@@ -267,7 +262,7 @@ func (p Parser) loadEventsRecursive(ctx context.Context, session *model.Session,
 				}
 			case "function_call_output", "custom_tool_call_output":
 				event.Kind, event.CallID = model.EventToolResult, record.Payload.CallID
-				output := codexElideEncrypted(codexOutputText(record.Payload.Output))
+				output := model.ElideEncrypted(codexOutputText(record.Payload.Output))
 				pending, linked := calls[event.CallID]
 				summary := ""
 				if linked {
@@ -291,11 +286,11 @@ func (p Parser) loadEventsRecursive(ctx context.Context, session *model.Session,
 						}
 					}
 				}
-				event.Text = codexElideEncrypted(summary)
+				event.Text = model.ElideEncrypted(summary)
 				if linked {
 					call := &session.Events[pending.eventIndex]
 					if call.Detail != nil && event.CallID != "" {
-						call.Detail.Output = codexElideEncrypted(output)
+						call.Detail.Output = model.ElideEncrypted(output)
 					}
 					call.ResultSummary = event.Text
 					if !timestamp.Before(call.Timestamp) {
@@ -308,15 +303,15 @@ func (p Parser) loadEventsRecursive(ctx context.Context, session *model.Session,
 		}
 		dedupText := event.Text
 		if event.Kind == model.EventUser || event.Kind == model.EventAssistantText || event.Kind == model.EventThinking {
-			event.Text = codexElideEncrypted(event.Text)
+			event.Text = model.ElideEncrypted(event.Text)
 		}
-		event.ToolInput = codexElideEncrypted(event.ToolInput)
+		event.ToolInput = model.ElideEncrypted(event.ToolInput)
 		if event.Kind == model.EventUser || event.Kind == model.EventAssistantText {
 			if event.Text != "" {
 				appendCodexMessage(session, event, preferredMessage, dedupText, unpaired)
 			}
 		} else {
-			event.Text = codexElideEncrypted(event.Text)
+			event.Text = model.ElideEncrypted(event.Text)
 			if event.Text != "" || event.Kind == model.EventToolCall || event.Kind == model.EventToolResult {
 				session.Events = append(session.Events, event)
 			}
@@ -338,7 +333,7 @@ func (p Parser) loadEventsRecursive(ctx context.Context, session *model.Session,
 			if _, unmatched := requestsByOffset[request.Offset]; !unmatched {
 				continue
 			}
-			p.appendCodexUsageEvent(session, model.Event{
+			s.appendCodexUsageEvent(session, model.Event{
 				Timestamp: session.UpdatedAt,
 				Kind:      model.EventUsage,
 				Text:      "unattributed usage",
@@ -347,10 +342,10 @@ func (p Parser) loadEventsRecursive(ctx context.Context, session *model.Session,
 			}, request.Usage)
 		}
 	}
-	return p.loadSubagentEvents(ctx, session, depth, visited, recursive)
+	return s.loadSubagentEvents(ctx, session, depth, visited, recursive)
 }
 
-func (p Parser) loadSubagentEvents(ctx context.Context, session *model.Session, depth int, visited map[string]bool, recursive bool) error {
+func (s Source) loadSubagentEvents(ctx context.Context, session *model.Session, depth int, visited map[string]bool, recursive bool) error {
 	if !recursive {
 		return nil
 	}
@@ -358,7 +353,7 @@ func (p Parser) loadSubagentEvents(ctx context.Context, session *model.Session, 
 		if subagent.Path == "" {
 			continue
 		}
-		if err := p.loadEventsRecursive(ctx, subagent, depth+1, visited, true); err != nil {
+		if err := s.loadEventsRecursive(ctx, subagent, depth+1, visited, true); err != nil {
 			return err
 		}
 	}
@@ -399,27 +394,23 @@ func restoreCodexEventLengths(lengths map[*model.Session]int) {
 	}
 }
 
-func (p Parser) appendCodexUsageEvent(session *model.Session, event model.Event, usage model.Usage) {
-	session.Events = append(session.Events, p.codexUsageEvent(event, usage))
-}
-
-func (p Parser) codexUsageEvent(event model.Event, usage model.Usage) model.Event {
-	p.setCodexEventUsage(&event, usage)
-	return event
+func (s Source) appendCodexUsageEvent(session *model.Session, event model.Event, usage model.Usage) {
+	s.setCodexEventUsage(&event, usage)
+	session.Events = append(session.Events, event)
 }
 
 func codexUsageTarget(kind model.EventKind) bool {
 	switch kind {
-	case model.EventAssistantText, model.EventThinking, model.EventToolCall, model.EventAdvisor:
+	case model.EventAssistantText, model.EventThinking, model.EventToolCall:
 		return true
 	default:
 		return false
 	}
 }
 
-func (p Parser) setCodexEventUsage(event *model.Event, usage model.Usage) {
+func (s Source) setCodexEventUsage(event *model.Event, usage model.Usage) {
 	event.Usage = &usage
-	calculated, breakdown, priced := p.calculator.PriceCodexRequest(usage, p.defaultPricingModel)
+	calculated, breakdown, priced := s.calculator.PriceCodexRequest(usage, s.defaultPricingModel)
 	event.Cost, event.Priced, event.CostEstimated = breakdown, priced, calculated.Estimated
 	event.PricingModel = ""
 	if len(calculated.EstimatedRates) > 0 {
@@ -440,7 +431,7 @@ type codexMessage struct {
 }
 
 func appendCodexMessage(session *model.Session, event model.Event, preferred bool, dedupText string, unpaired map[int]codexMessage) {
-	event.Text = codexElideEncrypted(model.CleanTimelineText(event.Text))
+	event.Text = model.ElideEncrypted(model.CleanTimelineText(event.Text))
 	key := sha256.Sum256([]byte(model.CleanTimelineText(dedupText)))
 	if event.Text == "" {
 		return
@@ -556,10 +547,6 @@ func joinCodexText(blocks []codexTextBlock) string {
 	return strings.TrimSpace(strings.Join(parts, "\n"))
 }
 
-func codexElideEncrypted(text string) string {
-	return model.ElideEncrypted(text)
-}
-
 func codexOutputText(output json.RawMessage) string {
 	raw := bytes.TrimSpace(output)
 	if len(raw) == 0 {
@@ -631,18 +618,18 @@ func codexToolDetail(name, input string) *model.ToolDetail {
 	detail := &model.ToolDetail{}
 	switch name {
 	case "apply_patch":
-		detail.Diff = codexElideEncrypted(input)
+		detail.Diff = model.ElideEncrypted(input)
 	case "exec_command":
 		var fields struct {
 			Command string `json:"cmd"`
 		}
 		if jsonl.Unmarshal([]byte(input), &fields) == nil {
-			detail.Input = codexElideEncrypted(fields.Command)
+			detail.Input = model.ElideEncrypted(fields.Command)
 		} else {
-			detail.Input = codexElideEncrypted(input)
+			detail.Input = model.ElideEncrypted(input)
 		}
 	default:
-		detail.Input = codexElideEncrypted(codexPrettyInput(input))
+		detail.Input = model.ElideEncrypted(codexPrettyInput(input))
 	}
 	return detail
 }
@@ -657,7 +644,7 @@ func codexToolPresentation(name, input string) (string, *model.ToolDetail) {
 func codexExecToolPresentation(input string) (string, *model.ToolDetail) {
 	calls := codexExecTools(input)
 	if len(calls) > 1 {
-		return "", &model.ToolDetail{Input: codexElideEncrypted(codexPrettyInput(input))}
+		return "", &model.ToolDetail{Input: model.ElideEncrypted(codexPrettyInput(input))}
 	}
 	name, _, wrapped := codexExecTool(input)
 	if wrapped && name == "apply_patch" {
@@ -666,13 +653,13 @@ func codexExecToolPresentation(input string) (string, *model.ToolDetail) {
 		}
 	}
 	if wrapped && name != "exec_command" {
-		return "", &model.ToolDetail{Input: codexElideEncrypted(codexPrettyInput(input))}
+		return "", &model.ToolDetail{Input: model.ElideEncrypted(codexPrettyInput(input))}
 	}
 	command, ok := codexExecCommand(input)
 	if !ok {
-		return strings.Join(strings.Fields(input), " "), &model.ToolDetail{Input: codexElideEncrypted(codexPrettyInput(input))}
+		return strings.Join(strings.Fields(input), " "), &model.ToolDetail{Input: model.ElideEncrypted(codexPrettyInput(input))}
 	}
-	return strings.SplitN(command, "\n", 2)[0], &model.ToolDetail{Input: codexElideEncrypted(command)}
+	return strings.SplitN(command, "\n", 2)[0], &model.ToolDetail{Input: model.ElideEncrypted(command)}
 }
 
 // codexPatchFiles returns the base names of the files that an apply_patch

@@ -447,7 +447,7 @@ func TestFollowerListsTranscriptOnlyWhileItHasMessage(t *testing.T) {
 		{
 			agent: model.AgentCodex,
 			newSource: func(root string) Source {
-				return codex.NewSource(codex.NewParser(calculator, "gpt-5"), []string{root})
+				return codex.NewSource(calculator, "gpt-5", []string{root})
 			},
 			emptyLog:   `{"timestamp":"2026-01-02T00:00:00Z","type":"session_meta","payload":{"id":"thread-tide","cwd":"/workspace/harbor"}}`,
 			messageLog: `{"timestamp":"2026-01-02T00:00:01Z","type":"event_msg","payload":{"type":"user_message","message":"Chart the tides"}}`,

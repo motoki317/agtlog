@@ -35,7 +35,7 @@ var table = [...]Definition{
 		Kind: model.AgentCodex, Label: "Codex",
 		DefaultHome: codex.DefaultHome, homeEnv: "CODEX_HOME", roots: codex.Roots,
 		NewSource: func(calculator cost.Calculator, roots []string) source.Source {
-			return codex.NewSource(codex.NewParser(calculator, "gpt-5"), roots)
+			return codex.NewSource(calculator, "gpt-5", roots)
 		},
 	},
 	{

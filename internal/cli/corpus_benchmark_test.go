@@ -128,7 +128,7 @@ func generateReferenceRegistry(b *testing.B) *source.Registry {
 	})
 	registry := source.NewRegistry([]source.Source{
 		claude.NewSource(claude.NewParser(calculator), []string{claudeRoot}),
-		codex.NewSource(codex.NewParser(calculator, "gpt-5.6"), []string{codexRoot}),
+		codex.NewSource(calculator, "gpt-5.6", []string{codexRoot}),
 	}, source.Options{CacheDir: filepath.Join(root, "cache")})
 	if sessions, diagnostics, err := registry.DiscoverWithDiagnostics(context.Background()); err != nil || len(diagnostics) != 0 || len(sessions) != referenceSessionCount {
 		b.Fatalf("warm discovery returned %d sessions, %d diagnostics, %v", len(sessions), len(diagnostics), err)
