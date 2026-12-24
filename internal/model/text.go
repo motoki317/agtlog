@@ -87,14 +87,23 @@ func cleanTitleLine(line string) string {
 }
 
 func CleanTimelineText(value string) string {
+	// next is where each tag opens at or after the offset, so that a text of many
+	// blocks is searched for each tag only once.
 	tags := []string{"system-reminder", "permission-preamble", "local-command-caveat"}
+	next := []int{-1, -1, -1}
 	lower := asciiLower(value)
 	stripped := make([]byte, 0, len(value))
 	for offset := 0; offset < len(value); {
 		start, matchedTag := len(value), ""
-		for _, tag := range tags {
-			if relative := strings.Index(lower[offset:], "<"+tag); relative >= 0 && offset+relative < start {
-				start, matchedTag = offset+relative, tag
+		for i, tag := range tags {
+			if next[i] < offset {
+				next[i] = len(value)
+				if relative := strings.Index(lower[offset:], "<"+tag); relative >= 0 {
+					next[i] = offset + relative
+				}
+			}
+			if next[i] < start {
+				start, matchedTag = next[i], tag
 			}
 		}
 		if matchedTag == "" {
