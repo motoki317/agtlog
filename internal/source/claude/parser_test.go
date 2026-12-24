@@ -2573,3 +2573,20 @@ func TestLoadEventsKeepsExecutorUsageOffAdvisorRow(t *testing.T) {
 		t.Fatalf("timeline usage = %d/%d, want executor plus advisor 1100/550", total.InputTokens, total.OutputTokens)
 	}
 }
+
+func TestBashResultSummary(t *testing.T) {
+	for _, test := range []struct {
+		output string
+		failed bool
+		want   string
+	}{
+		{"Exit code 7\nroute blocked", true, "exit 7"},
+		{"Error: Exit code 7\nroute blocked", true, "exit 7"},
+		{"The probe reports: Exit code 7", false, "exit 0"},
+		{"The probe was interrupted", true, "error"},
+	} {
+		if got := claudeResultSummary("Bash", test.output, test.failed); got != test.want {
+			t.Errorf("summary of %q = %q, want %q", test.output, got, test.want)
+		}
+	}
+}
