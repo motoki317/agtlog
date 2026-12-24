@@ -30,10 +30,8 @@ type cachedFile struct {
 	current         bool // Belongs to a parser of this registry.
 }
 
-// TrimCache removes what no run used for a long time. Then it removes entries of
-// other parsers, and at last its own, the least recently used first, until the
-// cache fits its limit. The modification time of an entry is its last use. Call
-// it after a discovery of all agents, which marks what is still in use.
+// TrimCache takes the modification time of an entry as its last use. Call it
+// after a discovery of all agents, which marks what is still in use.
 func (r *Registry) TrimCache(ctx context.Context) {
 	r.trimCache(ctx, time.Now(), maxCacheBytes)
 }

@@ -53,29 +53,31 @@ func (registry *fakeRegistry) DiscoverWithDiagnostics(context.Context) ([]*model
 	return registry.sessions, registry.diagnostics, nil
 }
 
-func (registry *fakeRegistry) LoadDetail(_ context.Context, session *model.Session) error {
+func (registry *fakeRegistry) LoadNodeDetail(_ context.Context, session *model.Session) error {
 	if registry.load != nil {
 		return registry.load(session)
 	}
 	return nil
 }
 
+func (*fakeRegistry) ReleaseNodeDetail(*model.Session) {}
+
 func TestParseDirListUsesPlatformSeparator(t *testing.T) {
 	separator := string(os.PathListSeparator)
-	got := ParseDirList(strings.Join([]string{" home-a ", "", "archive,home", "  "}, separator))
+	got := parseDirList(strings.Join([]string{" home-a ", "", "archive,home", "  "}, separator))
 	want := []string{"home-a", "archive,home"}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("ParseDirList() = %v, want %v", got, want)
+		t.Fatalf("parseDirList() = %v, want %v", got, want)
 	}
 }
 
 func TestResolveDirsPrefersExplicitValues(t *testing.T) {
 	separator := string(os.PathListSeparator)
-	if got, want := ResolveDirs([]string{"flag-home"}, "env-a"+separator+"env-b"), []string{"flag-home"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("ResolveDirs() = %v, want %v", got, want)
+	if got, want := resolveDirs([]string{"flag-home"}, "env-a"+separator+"env-b"), []string{"flag-home"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("resolveDirs() = %v, want %v", got, want)
 	}
-	if got, want := ResolveDirs(nil, "env-a"+separator+"env-b"), []string{"env-a", "env-b"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("ResolveDirs() = %v, want %v", got, want)
+	if got, want := resolveDirs(nil, "env-a"+separator+"env-b"), []string{"env-a", "env-b"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("resolveDirs() = %v, want %v", got, want)
 	}
 }
 
@@ -137,9 +139,9 @@ func TestAgentDirectoryFlagsPreserveShowAndSearchOperands(t *testing.T) {
 	if err != nil || ref != "session-alpha" || !reflect.DeepEqual(show.common.agentDirs[model.AgentClaude], []string{home}) {
 		t.Fatalf("parseShowOptions() = %#v, %q, %v", show, ref, err)
 	}
-	search, pattern, err := parseSearchOptions([]string{"lunar", "--codex-dir", home}, io.Discard)
-	if err != nil || pattern != "lunar" || !reflect.DeepEqual(search.common.agentDirs[model.AgentCodex], []string{home}) {
-		t.Fatalf("parseSearchOptions() = %#v, %q, %v", search, pattern, err)
+	search, err := parseSearchOptions([]string{"lunar", "--codex-dir", home}, io.Discard)
+	if err != nil || search.matcher.pattern != "lunar" || !reflect.DeepEqual(search.common.agentDirs[model.AgentCodex], []string{home}) {
+		t.Fatalf("parseSearchOptions() = %#v, %v", search, err)
 	}
 }
 

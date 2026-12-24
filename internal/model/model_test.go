@@ -505,6 +505,15 @@ func TestTerminalLineCollapsesWhitespaceAndCapsInputRunes(t *testing.T) {
 	}
 }
 
+func TestSessionFilterMatchesEveryLabelInAnyCase(t *testing.T) {
+	text := SessionFilterText(&Session{Agent: AgentClaude, Project: "Observatory", Title: "Map Craters"})
+	for _, query := range []string{"CLAUDE", "OBSERVATORY", "MAP craters"} {
+		if !strings.Contains(text, SessionFilterQuery(query)) {
+			t.Errorf("filter text %q does not match %q", text, query)
+		}
+	}
+}
+
 func TestCleanTimelineTextRemovesEmbeddedHardNoise(t *testing.T) {
 	value := "Keep this line\n<system-reminder>hidden metadata</system-reminder>\nWarmup\nAnd this line"
 	if got := CleanTimelineText(value); got != "Keep this line\nAnd this line" {

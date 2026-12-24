@@ -14,7 +14,6 @@ import (
 	"github.com/motoki317/agtlog/internal/model"
 )
 
-// gatedSource holds the parse of each gated log until its gate closes.
 type gatedSource struct {
 	paths    []string
 	listErr  error

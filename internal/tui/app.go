@@ -60,7 +60,7 @@ type Model struct {
 	detailGeneration    uint64
 	childGeneration     uint64
 	itemGeneration      uint64
-	detailLoad          *detailLoad // Of the open session. Its context ends with the visit.
+	detailLoad          *detailLoad
 	detailTicking       bool
 	discoveryLoading    bool
 	discoveryProgress   func() (completed, total int, known bool)
@@ -1086,7 +1086,6 @@ func cloneSessionGraph(session *model.Session, cloned map[*model.Session]*model.
 	return &copy
 }
 
-// rebuild applies a changed setting of the screen that shows.
 func (m *Model) rebuild() {
 	if d, ok := m.detail.(*detailState); ok {
 		d.rebuild()

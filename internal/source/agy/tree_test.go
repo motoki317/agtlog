@@ -115,8 +115,10 @@ func TestAgySubagentTree(t *testing.T) {
 	if len(child.Events) != 0 || len(grandchild.Events) != 0 {
 		t.Fatal("node detail opened descendant timelines")
 	}
-	if err := registry.LoadDetail(t.Context(), root); err != nil {
-		t.Fatal(err)
+	for _, session := range []*model.Session{child, grandchild} {
+		if err := registry.LoadNodeDetail(t.Context(), session); err != nil {
+			t.Fatal(err)
+		}
 	}
 	checkSpawn(child, grandchild)
 	if len(grandchild.Events) == 0 || grandchild.Events[0].RecordRef.Path != grandchildPath {

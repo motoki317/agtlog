@@ -300,7 +300,7 @@ func sessionDTO(session *model.Session, ref string) Session {
 		UpdatedAt: timestamp(session.UpdatedAt),
 		Messages:  session.Messages,
 		Steps:     session.TotalSteps(),
-		Subagents: descendantCount(session),
+		Subagents: session.DescendantAgentCount(),
 		HasError:  session.HasError,
 		Tokens:    tokenTotals(session.OwnedUsage()),
 		Cost:      costDTO(session.OwnedCost()),
@@ -331,10 +331,6 @@ func costDTO(value model.Cost) Cost {
 		Estimated:      value.Estimated,
 		MissingPricing: nonNil(missing),
 	}
-}
-
-func descendantCount(session *model.Session) int {
-	return session.DescendantAgentCount()
 }
 
 func timestamp(value time.Time) string {

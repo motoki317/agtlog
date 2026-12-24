@@ -218,7 +218,7 @@ func (s *countingSource) Reprice(session *model.Session) {
 		s.reprice(session)
 	}
 }
-func (s *countingSource) LoadEvents(_ context.Context, session *model.Session) error {
+func (s *countingSource) LoadNodeEvents(_ context.Context, session *model.Session) error {
 	s.details++
 	session.Events = []model.Event{{Kind: model.EventUser, Text: "Inspect the horizon"}}
 	return nil
@@ -879,8 +879,8 @@ func TestRegistryLoadsDetailOnlyWhenRequested(t *testing.T) {
 		t.Fatalf("Discover() eagerly loaded detail")
 	}
 
-	if err := registry.LoadDetail(context.Background(), sessions[0]); err != nil {
-		t.Fatalf("LoadDetail() error = %v", err)
+	if err := registry.LoadNodeDetail(context.Background(), sessions[0]); err != nil {
+		t.Fatalf("LoadNodeDetail() error = %v", err)
 	}
 	if adapter.details != 1 || len(sessions[0].Events) != 1 {
 		t.Fatalf("detail calls = %d, events = %#v", adapter.details, sessions[0].Events)
@@ -893,8 +893,8 @@ func TestRegistryRefusesDetailOutsideRegisteredRoots(t *testing.T) {
 	registry := NewRegistry([]Source{adapter}, Options{})
 	outside := &model.Session{ID: "outside", Agent: model.AgentClaude, Path: filepath.Join(t.TempDir(), "outside.jsonl")}
 
-	if err := registry.LoadDetail(context.Background(), outside); err == nil {
-		t.Fatal("LoadDetail() accepted a session outside registered roots")
+	if err := registry.LoadNodeDetail(context.Background(), outside); err == nil {
+		t.Fatal("LoadNodeDetail() accepted a session outside registered roots")
 	}
 	if adapter.details != 0 {
 		t.Fatalf("outside detail invoked loader %d times", adapter.details)

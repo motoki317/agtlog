@@ -734,11 +734,11 @@ func TestRegistryLoadsDetailThroughBothAdapters(t *testing.T) {
 		if loaded[session.Agent] {
 			continue
 		}
-		if err := registry.LoadDetail(context.Background(), session); err != nil {
-			t.Fatalf("LoadDetail(%s) error = %v", session.Agent, err)
+		if err := registry.LoadNodeDetail(context.Background(), session); err != nil {
+			t.Fatalf("LoadNodeDetail(%s) error = %v", session.Agent, err)
 		}
 		if len(session.Events) == 0 {
-			t.Fatalf("LoadDetail(%s) produced no events", session.Agent)
+			t.Fatalf("LoadNodeDetail(%s) produced no events", session.Agent)
 		}
 		loaded[session.Agent] = true
 	}

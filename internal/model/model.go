@@ -228,7 +228,6 @@ const (
 	EventUsage         EventKind = "usage"
 )
 
-// ToolDetail preserves the full multiline invocation and result for an expanded tool call.
 type ToolDetail struct {
 	Input  string
 	Diff   string // Unified diff for edits, writes, and patches.
@@ -260,10 +259,8 @@ type Event struct {
 	// At most one event per billed request carries Usage; events without a request leave it nil.
 	// A turn sums FlowTokens and takes PromptTokens from its last request.
 	Usage *Usage
-	// Cost is the priced breakdown of the same request. The timeline uses it to
-	// split input-side cost from output-side cost. Cost is empty when Priced is
-	// false. CostEstimated marks a substituted rate. PricingModel names the
-	// published stand-in, and it is empty when Model has its own rate.
+	// Cost is empty when Priced is false. PricingModel names the published
+	// stand-in, and it is empty when Model has its own rate.
 	Cost          CostBreakdown
 	Priced        bool
 	CostEstimated bool

@@ -20,14 +20,7 @@ import (
 
 type Registry interface {
 	DiscoverWithDiagnostics(context.Context) ([]*model.Session, []source.DiscoveryDiagnostic, error)
-	LoadDetail(context.Context, *model.Session) error
-}
-
-type nodeDetailRegistry interface {
 	LoadNodeDetail(context.Context, *model.Session) error
-}
-
-type detailReleaser interface {
 	ReleaseNodeDetail(*model.Session)
 }
 
@@ -51,13 +44,6 @@ func commandDiagnostics(diagnostics []source.DiscoveryDiagnostic) []commandDiagn
 		})
 	}
 	return result
-}
-
-func loadNodeDetail(ctx context.Context, registry Registry, session *model.Session) error {
-	if nodeRegistry, ok := registry.(nodeDetailRegistry); ok {
-		return nodeRegistry.LoadNodeDetail(ctx, session)
-	}
-	return registry.LoadDetail(ctx, session)
 }
 
 type Options struct {
@@ -86,10 +72,10 @@ func AddAgentDirFlags(flags *flag.FlagSet) AgentDirs {
 }
 
 func (dirs AgentDirs) Resolve(definition agents.Definition) []string {
-	return ResolveDirs(dirs[definition.Kind], os.Getenv(definition.DirsEnv()))
+	return resolveDirs(dirs[definition.Kind], os.Getenv(definition.DirsEnv()))
 }
 
-func ParseDirList(value string) []string {
+func parseDirList(value string) []string {
 	var dirs []string
 	for _, dir := range filepath.SplitList(value) {
 		if dir = strings.TrimSpace(dir); dir != "" {
@@ -99,11 +85,11 @@ func ParseDirList(value string) []string {
 	return dirs
 }
 
-func ResolveDirs(explicit []string, environment string) []string {
+func resolveDirs(explicit []string, environment string) []string {
 	if len(explicit) > 0 {
 		return append([]string(nil), explicit...)
 	}
-	return ParseDirList(environment)
+	return parseDirList(environment)
 }
 
 func ValidateAgentOptions(agent string, dirs AgentDirs) error {

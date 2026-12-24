@@ -43,10 +43,8 @@ type mirrorFollowState struct {
 
 // collapseMirroredSessionsWithCandidatesContext must run before graph linking,
 // because duplicate copies of one child session make child lookup ambiguous.
-// Copies that share an agent and session ID collapse only when their parsed
-// state and source digests match. The returned candidates name the collapsed
-// identities and source paths, so that the follower knows which changes need a
-// snapshot rebuild. See docs/ADR/20260823-extra-agent-home-directories.md.
+// The candidates tell the follower which changes need a snapshot rebuild. See
+// docs/ADR/20260823-extra-agent-home-directories.md.
 func collapseMirroredSessionsWithCandidatesContext(ctx context.Context, sessions []*model.Session, digests sourceDigests) ([]*model.Session, mirrorCandidates, error) {
 	collapsed := make([]*model.Session, 0, len(sessions))
 	byIdentity := make(map[mirrorIdentity][]int)

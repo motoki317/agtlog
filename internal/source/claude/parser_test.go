@@ -514,23 +514,6 @@ func TestParseRerootsFlatSubagentBeyondDepthLimit(t *testing.T) {
 	if len(session.Subagents) != 2 || len(diagnostics) != 0 {
 		t.Fatalf("roots/diagnostics = %d/%#v, want one over-depth edge rerooted", len(session.Subagents), diagnostics)
 	}
-	if err := parser.LoadEvents(context.Background(), session); err != nil {
-		t.Fatal(err)
-	}
-	var checkEvents func(*model.Session) int
-	checkEvents = func(parent *model.Session) int {
-		count := 0
-		for _, child := range parent.Subagents {
-			if len(child.Events) != 1 {
-				t.Errorf("%s events = %#v, want loaded user event", child.ID, child.Events)
-			}
-			count += 1 + checkEvents(child)
-		}
-		return count
-	}
-	if got := checkEvents(session); got != maxSubagentDepth+1 {
-		t.Fatalf("loaded event nodes = %d, want %d", got, maxSubagentDepth+1)
-	}
 }
 
 func TestParseRerootsFlatParentWhoseDirectorySubtreeWouldExceedDepthLimit(t *testing.T) {
@@ -579,18 +562,6 @@ func TestParseRerootsFlatParentWhoseDirectorySubtreeWouldExceedDepthLimit(t *tes
 	parent := subagentByID(session.Subagents, "parent")
 	if parent == nil || subagentTreeHeight(parent) != maxSubagentDepth {
 		t.Fatalf("parent = %#v, want directory subtree retained at height %d", parent, maxSubagentDepth)
-	}
-	if err := parser.LoadEvents(context.Background(), session); err != nil {
-		t.Fatal(err)
-	}
-	for node := parent; node != nil; {
-		if len(node.Events) != 1 {
-			t.Fatalf("%s events = %#v, want loaded user event", node.ID, node.Events)
-		}
-		if len(node.Subagents) == 0 {
-			break
-		}
-		node = node.Subagents[0]
 	}
 }
 
@@ -947,11 +918,11 @@ func TestLoadEventsPopulatesClaudeRecordRef(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := &model.Session{Path: path}
-	if err := testParser().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	if len(session.Events) != 1 {
-		t.Fatalf("LoadEvents().Events = %#v, want one", session.Events)
+		t.Fatalf("LoadNodeEvents().Events = %#v, want one", session.Events)
 	}
 	want := model.RecordRef{Path: path, Length: int64(len(line)), Digest: sha256.Sum256([]byte(line))}
 	if got := session.Events[0].RecordRef; got != want {
@@ -968,11 +939,11 @@ func TestLoadEventsPreservesFullClaudeMessage(t *testing.T) {
 	}
 	session := &model.Session{Path: path}
 
-	if err := testParser().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	if len(session.Events) != 1 || session.Events[0].Text != text {
-		t.Fatalf("LoadEvents().Events[0].Text has %d runes, want %d", len([]rune(session.Events[0].Text)), len([]rune(text)))
+		t.Fatalf("LoadNodeEvents().Events[0].Text has %d runes, want %d", len([]rune(session.Events[0].Text)), len([]rune(text)))
 	}
 }
 
@@ -1398,11 +1369,11 @@ func TestParseAndLoadEventsPriceFastModeFromMessageUsage(t *testing.T) {
 	if got := session.Cost.USD; got != 6 {
 		t.Fatalf("Parse().Cost.USD = %v, want 6 at the fast multiplier", got)
 	}
-	if err := parser.LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := parser.LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	if len(session.Events) != 1 || session.Events[0].Cost.Total() != 6 {
-		t.Fatalf("LoadEvents().Events = %#v, want one event costing 6", session.Events)
+		t.Fatalf("LoadNodeEvents().Events = %#v, want one event costing 6", session.Events)
 	}
 }
 
@@ -1447,8 +1418,8 @@ func TestLoadEventsBuildsLinkedClaudeTurn(t *testing.T) {
 	}
 	session := &model.Session{Path: path, Agent: model.AgentClaude}
 
-	if err := testParser().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	wantKinds := []model.EventKind{model.EventUser, model.EventThinking, model.EventToolCall, model.EventToolResult, model.EventAssistantText}
 	gotKinds := make([]model.EventKind, 0, len(session.Events))
@@ -1456,7 +1427,7 @@ func TestLoadEventsBuildsLinkedClaudeTurn(t *testing.T) {
 		gotKinds = append(gotKinds, event.Kind)
 	}
 	if !reflect.DeepEqual(gotKinds, wantKinds) {
-		t.Fatalf("LoadEvents() kinds = %v, want %v", gotKinds, wantKinds)
+		t.Fatalf("LoadNodeEvents() kinds = %v, want %v", gotKinds, wantKinds)
 	}
 	call := session.Events[2]
 	if call.ToolName != "Read" || call.ToolInput != "/workspace/starship/engine.go" || call.ResultSummary != "engine ready" || call.Duration != 2*time.Second {
@@ -1475,8 +1446,8 @@ func TestLoadEventsAttachesRequestUsageToAssistantTurn(t *testing.T) {
 	}
 	session := &model.Session{Path: path, Agent: model.AgentClaude}
 
-	if err := testParser().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	var withUsage []int
 	for index, event := range session.Events {
@@ -1505,8 +1476,8 @@ func TestLoadEventsAttributesStreamedRequestOnceAtMaxUsage(t *testing.T) {
 	}
 	session := &model.Session{Path: path, Agent: model.AgentClaude}
 
-	if err := testParser().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	var withUsage []int
 	for index, event := range session.Events {
@@ -1522,32 +1493,23 @@ func TestLoadEventsAttributesStreamedRequestOnceAtMaxUsage(t *testing.T) {
 	}
 }
 
-func TestLoadEventsLinksAndLoadsSubagentAtSpawn(t *testing.T) {
-	dir := t.TempDir()
-	parentPath := filepath.Join(dir, "session-detail.jsonl")
-	subagentPath := filepath.Join(dir, "agent-scout.jsonl")
+func TestLoadEventsLinksSubagentAtSpawn(t *testing.T) {
+	parentPath := filepath.Join(t.TempDir(), "session-detail.jsonl")
 	parent := strings.Join([]string{
 		`{"type":"user","timestamp":"2026-01-02T03:00:00Z","message":{"content":"Survey the route"}}`,
 		`{"type":"assistant","timestamp":"2026-01-02T03:00:01Z","message":{"model":"claude-opus-4-8","content":[{"type":"tool_use","id":"tool-agent","name":"Agent","input":{"description":"Scout terrain","subagent_type":"Explore"}}]}}`,
 	}, "\n") + "\n"
-	child := `{"type":"user","timestamp":"2026-01-02T03:00:02Z","message":{"content":"Inspect the ridge"}}` + "\n"
 	if err := os.WriteFile(parentPath, []byte(parent), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(subagentPath, []byte(child), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	subagent := &model.Session{ID: "scout", Title: "Scout terrain", Path: subagentPath, Agent: model.AgentClaude}
+	subagent := &model.Session{ID: "scout", Title: "Scout terrain", Agent: model.AgentClaude}
 	session := &model.Session{Path: parentPath, Agent: model.AgentClaude, Subagents: []*model.Session{subagent}}
 
-	if err := testParser().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	if len(session.Events) != 2 || session.Events[1].Kind != model.EventSubagent || session.Events[1].Subagent != subagent {
 		t.Fatalf("spawn event = %#v", session.Events)
-	}
-	if len(subagent.Events) != 1 || subagent.Events[0].Text != "Inspect the ridge" {
-		t.Fatalf("subagent events = %#v", subagent.Events)
 	}
 }
 
@@ -1582,7 +1544,7 @@ func TestLoadEventsLinksWorkflowByRunIDAndNamesGroup(t *testing.T) {
 	target.Title = target.ID
 	decoy := &model.Session{ID: "wf-decoy-run", Agent: model.AgentClaude, Path: session.Path + "#wf-decoy-run", Title: "Decoy", Group: true}
 	session.Subagents = append([]*model.Session{decoy}, session.Subagents...)
-	if err := testParser().LoadEvents(context.Background(), session); err != nil {
+	if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	for _, event := range session.Events {
@@ -1595,6 +1557,9 @@ func TestLoadEventsLinksWorkflowByRunIDAndNamesGroup(t *testing.T) {
 			}
 			if event.Subagent != target || decoy.Title != "Decoy" {
 				t.Fatalf("run ID binding target = %#v, decoy title = %q", event.Subagent, decoy.Title)
+			}
+			if err := testParser().LoadNodeEvents(context.Background(), event.Subagent.Subagents[0]); err != nil {
+				t.Fatal(err)
 			}
 			if len(event.Subagent.Subagents[0].Events) != 1 || event.Subagent.Subagents[0].Events[0].Text != "Map the river channels" {
 				t.Fatalf("nested workflow events = %#v, want loaded child timeline", event.Subagent.Subagents[0].Events)
@@ -1642,7 +1607,7 @@ func TestLoadEventsMatchesSpawnPastNonStringToolInput(t *testing.T) {
 	scout := &model.Session{ID: "scout", Title: "Scout", Path: filepath.Join(dir, "agent-scout.jsonl"), Agent: model.AgentClaude}
 	session := &model.Session{Path: parentPath, Agent: model.AgentClaude, Subagents: []*model.Session{builder, scout}}
 
-	if err := testParser().LoadEvents(context.Background(), session); err != nil {
+	if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	if session.Events[0].Subagent != scout {
@@ -1670,7 +1635,7 @@ func TestLoadEventsUsesAgentIDToDisambiguateSpawn(t *testing.T) {
 	scout := &model.Session{ID: "scout", Title: "Scout", Path: filepath.Join(dir, "agent-scout.jsonl"), Agent: model.AgentClaude}
 	session := &model.Session{Path: parentPath, Agent: model.AgentClaude, Subagents: []*model.Session{builder, scout}}
 
-	if err := testParser().LoadEvents(context.Background(), session); err != nil {
+	if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	if session.Events[0].Subagent != scout {
@@ -1820,12 +1785,12 @@ func TestLoadEventsDropsHardNoise(t *testing.T) {
 	}
 	session := &model.Session{Path: path, Agent: model.AgentClaude}
 
-	if err := testParser().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	want := []string{"Plot the trajectory", "Confirm the orbit", "Trajectory ready"}
 	if len(session.Events) != len(want) {
-		t.Fatalf("LoadEvents() = %#v, want %d meaningful events", session.Events, len(want))
+		t.Fatalf("LoadNodeEvents() = %#v, want %d meaningful events", session.Events, len(want))
 	}
 	for index, text := range want {
 		if session.Events[index].Text != text {
@@ -1845,11 +1810,11 @@ func TestLoadEventsDropsLocalCommandCaveat(t *testing.T) {
 	}
 	session := &model.Session{Path: path, Agent: model.AgentClaude}
 
-	if err := testParser().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	if len(session.Events) != 0 {
-		t.Fatalf("LoadEvents().Events = %#v, want caveat suppressed", session.Events)
+		t.Fatalf("LoadNodeEvents().Events = %#v, want caveat suppressed", session.Events)
 	}
 }
 
@@ -1861,11 +1826,11 @@ func TestLoadEventsCleansLocalCommandCaveatBeforeProse(t *testing.T) {
 	}
 	session := &model.Session{Path: path, Agent: model.AgentClaude}
 
-	if err := testParser().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	if len(session.Events) != 1 {
-		t.Fatalf("LoadEvents().Events = %#v, want one prose event", session.Events)
+		t.Fatalf("LoadNodeEvents().Events = %#v, want one prose event", session.Events)
 	}
 	event := session.Events[0]
 	if event.Text != "Continue the survey" || event.Harness {
@@ -1902,11 +1867,11 @@ func TestLoadEventsClassifiesClaudeUserTurns(t *testing.T) {
 			}
 			session := &model.Session{Path: path, Agent: model.AgentClaude}
 
-			if err := testParser().LoadEvents(context.Background(), session); err != nil {
-				t.Fatalf("LoadEvents() error = %v", err)
+			if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
+				t.Fatalf("LoadNodeEvents() error = %v", err)
 			}
 			if len(session.Events) != 1 || session.Events[0].Kind != model.EventUser {
-				t.Fatalf("LoadEvents().Events = %#v, want one user event", session.Events)
+				t.Fatalf("LoadNodeEvents().Events = %#v, want one user event", session.Events)
 			}
 			if got := session.Events[0].Harness; got != test.wantHarness {
 				t.Errorf("Event.Harness = %t, want %t", got, test.wantHarness)
@@ -1939,7 +1904,7 @@ func TestSlashCommandText(t *testing.T) {
 				t.Fatal(err)
 			}
 			session := &model.Session{Path: path}
-			if err := testParser().LoadEvents(context.Background(), session); err != nil {
+			if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
 				t.Fatal(err)
 			}
 			want := test.want
@@ -2013,7 +1978,7 @@ func TestSlashCommandTwins(t *testing.T) {
 				t.Fatal(err)
 			}
 			session := &model.Session{Path: path}
-			if err := testParser().LoadEvents(context.Background(), session); err != nil {
+			if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
 				t.Fatal(err)
 			}
 			if len(session.Events) != len(test.wantLines) {
@@ -2058,7 +2023,7 @@ func TestQueuedCommandsAppearAsUserTurns(t *testing.T) {
 	if session.Messages != 4 || session.ToolCalls != 1 || session.Title != "Survey the grove" {
 		t.Fatalf("summary = messages %d, tools %d, title %q, want 4, 1, original prompt", session.Messages, session.ToolCalls, session.Title)
 	}
-	if err := parser.LoadEvents(context.Background(), session); err != nil {
+	if err := parser.LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	wantKinds := []model.EventKind{model.EventUser, model.EventToolCall, model.EventUser, model.EventUser, model.EventAssistantText}
@@ -2147,7 +2112,7 @@ func TestQueuedCommandTextAndHarness(t *testing.T) {
 			if session.Messages != wantMessages || session.Title != wantTitle {
 				t.Errorf("summary = %d messages, title %q, want %d, %q", session.Messages, session.Title, wantMessages, wantTitle)
 			}
-			if err := parser.LoadEvents(context.Background(), session); err != nil {
+			if err := parser.LoadNodeEvents(context.Background(), session); err != nil {
 				t.Fatal(err)
 			}
 			if len(session.Events) != wantMessages {
@@ -2207,7 +2172,7 @@ func TestInvalidAttachmentKeepsTimestampsAndNormalRecords(t *testing.T) {
 			if !session.StartedAt.Equal(start) || !session.UpdatedAt.Equal(start.Add(2*time.Minute)) {
 				t.Errorf("timestamps = %s..%s, want %s..%s", session.StartedAt, session.UpdatedAt, start, start.Add(2*time.Minute))
 			}
-			if err := parser.LoadEvents(context.Background(), session); err != nil {
+			if err := parser.LoadNodeEvents(context.Background(), session); err != nil {
 				t.Fatal(err)
 			}
 			if len(session.Events) != wantMessages+1 || session.Events[0].Kind != model.EventUser || session.Events[1].Kind != model.EventAssistantText || session.Events[2].Kind != model.EventToolCall {
@@ -2233,7 +2198,7 @@ func TestClaudeToolInputSummarizesEditDiff(t *testing.T) {
 func TestLoadEventsExtractsClaudeEditDetail(t *testing.T) {
 	session := &model.Session{Path: filepath.Join("testdata", "tool-detail", "subagents", "session-tool-detail.jsonl"), Agent: model.AgentClaude}
 
-	if err := testParser().LoadEvents(context.Background(), session); err != nil {
+	if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	call := session.Events[0]
@@ -2248,7 +2213,7 @@ func TestLoadEventsExtractsClaudeEditDetail(t *testing.T) {
 func TestLoadEventsExtractsClaudeMultiEditDetail(t *testing.T) {
 	session := &model.Session{Path: filepath.Join("testdata", "tool-detail", "subagents", "session-tool-detail.jsonl"), Agent: model.AgentClaude}
 
-	if err := testParser().LoadEvents(context.Background(), session); err != nil {
+	if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	want := "-scan ridge\n+scan valley\n\n-mark north\n-mark south\n+mark east\n+mark west"
@@ -2260,7 +2225,7 @@ func TestLoadEventsExtractsClaudeMultiEditDetail(t *testing.T) {
 func TestLoadEventsExtractsClaudeWriteDetail(t *testing.T) {
 	session := &model.Session{Path: filepath.Join("testdata", "tool-detail", "subagents", "session-tool-detail.jsonl"), Agent: model.AgentClaude}
 
-	if err := testParser().LoadEvents(context.Background(), session); err != nil {
+	if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	call := session.Events[4]
@@ -2275,7 +2240,7 @@ func TestLoadEventsExtractsClaudeWriteDetail(t *testing.T) {
 func TestLoadEventsPreservesClaudeBashInputDetail(t *testing.T) {
 	session := &model.Session{Path: filepath.Join("testdata", "tool-detail", "subagents", "session-tool-detail.jsonl"), Agent: model.AgentClaude}
 
-	if err := testParser().LoadEvents(context.Background(), session); err != nil {
+	if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	want := "survey-route --all\nprintf 'done\\n'"
@@ -2291,7 +2256,7 @@ func TestLoadEventsPreservesClaudeBashInputDetail(t *testing.T) {
 func TestLoadEventsPreservesClaudeBashOutputDetail(t *testing.T) {
 	session := &model.Session{Path: filepath.Join("testdata", "tool-detail", "subagents", "session-tool-detail.jsonl"), Agent: model.AgentClaude}
 
-	if err := testParser().LoadEvents(context.Background(), session); err != nil {
+	if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	call := session.Events[6]
@@ -2314,7 +2279,7 @@ func TestClaudeResultTextJoinsTextBlocksWithNewlines(t *testing.T) {
 func TestLoadEventsExtractsClaudeReadDetail(t *testing.T) {
 	session := &model.Session{Path: filepath.Join("testdata", "tool-detail", "subagents", "session-tool-detail.jsonl"), Agent: model.AgentClaude}
 
-	if err := testParser().LoadEvents(context.Background(), session); err != nil {
+	if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	call := session.Events[8]
@@ -2404,7 +2369,7 @@ func TestClaudeToolDetailPreservesEveryField(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := &model.Session{Path: path, Agent: model.AgentClaude}
-	if err := testParser().LoadEvents(context.Background(), session); err != nil {
+	if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	if got := session.Events[0].Detail.Output; got != value {
@@ -2423,7 +2388,7 @@ func TestLoadEventsDoesNotAttachClaudeDetailWithoutCallID(t *testing.T) {
 	}
 	session := &model.Session{Path: path, Agent: model.AgentClaude}
 
-	if err := testParser().LoadEvents(context.Background(), session); err != nil {
+	if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	if output := session.Events[0].Detail.Output; output != "" {
@@ -2442,7 +2407,7 @@ func TestLoadEventsSummarizesBashExit(t *testing.T) {
 	}
 	session := &model.Session{Path: path, Agent: model.AgentClaude}
 
-	if err := testParser().LoadEvents(context.Background(), session); err != nil {
+	if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	if session.Events[0].ResultSummary != "exit 7" {
@@ -2458,7 +2423,7 @@ func TestLoadEventsKeepsCompactionBoundary(t *testing.T) {
 	}
 	session := &model.Session{Path: path, Agent: model.AgentClaude}
 
-	if err := testParser().LoadEvents(context.Background(), session); err != nil {
+	if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	if len(session.Events) != 1 || session.Events[0].Kind != model.EventCompact || session.Events[0].Text != "Context compacted" {
@@ -2512,7 +2477,7 @@ func TestLoadEventsCostsAdvisorSubInference(t *testing.T) {
 		t.Fatalf("Requests = %#v, want executor and synthetic advisor ledgers %#v", session.Requests, wantRequests)
 	}
 
-	if err := p.LoadEvents(context.Background(), session); err != nil {
+	if err := p.LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	var advisors []model.Event
@@ -2553,8 +2518,8 @@ func TestLoadEventsKeepsExecutorUsageOffAdvisorRow(t *testing.T) {
 	}
 	session := &model.Session{Path: path, Agent: model.AgentClaude}
 
-	if err := testParser().LoadEvents(context.Background(), session); err != nil {
-		t.Fatalf("LoadEvents() error = %v", err)
+	if err := testParser().LoadNodeEvents(context.Background(), session); err != nil {
+		t.Fatalf("LoadNodeEvents() error = %v", err)
 	}
 	var total model.Usage
 	for _, event := range session.Events {

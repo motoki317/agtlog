@@ -17,7 +17,7 @@ import (
 	"github.com/motoki317/agtlog/internal/source/jsonl"
 )
 
-func (s Source) LoadEvents(ctx context.Context, session *model.Session) error {
+func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

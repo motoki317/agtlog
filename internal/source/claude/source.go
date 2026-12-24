@@ -76,10 +76,6 @@ func (s Source) ParseWithPartsContext(ctx context.Context, path string, report f
 	return s.parser.ParseWithPartsContext(ctx, path, report, memory, load, store)
 }
 
-func (s Source) LoadEvents(ctx context.Context, session *model.Session) error {
-	return s.parser.LoadEvents(ctx, session)
-}
-
 func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) error {
 	return s.parser.LoadNodeEvents(ctx, session)
 }

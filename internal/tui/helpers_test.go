@@ -30,12 +30,8 @@ func typed(text string) tea.KeyPressMsg {
 	return tea.KeyPressMsg{Code: []rune(text)[0], Text: text}
 }
 
-// newStyles has every color of a theme, and no escape sequences without one.
-func newStyles(theme ...Theme) styles {
-	if len(theme) == 0 {
-		return styles{}
-	}
-	return stylesFor(theme[0], colorprofile.TrueColor)
+func newStyles(theme Theme) styles {
+	return stylesFor(theme, colorprofile.TrueColor)
 }
 
 // use runs the control with this name.

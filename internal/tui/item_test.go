@@ -168,7 +168,7 @@ func TestItemToolLinesUseFallbacksAndDiffRoles(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			lines := itemEventLines(model.Event{
 				Kind: model.EventToolCall, ToolName: "Bash", ToolInput: "fallback input", ResultSummary: "fallback output", Detail: test.detail,
-			}, model.AgentClaude)
+			})
 			texts := make([]string, len(lines))
 			seenRoles := make(map[string]bool, len(test.roles))
 			for index, line := range lines {
@@ -199,7 +199,7 @@ func TestItemToolLinesShowInputAndDiffBeforeOutput(t *testing.T) {
 		Kind: model.EventToolCall, ToolName: "exec", ToolInput: "make build", Detail: &model.ToolDetail{
 			Input: "make build\nmake test", Diff: "+build target", Output: "build ready",
 		},
-	}, model.AgentCodex)
+	})
 	indexes := map[string]int{"Input": -1, "+build target": -1, "Output": -1}
 	for index, line := range lines {
 		if _, ok := indexes[line.text]; ok {
@@ -218,7 +218,7 @@ func TestItemViewStartsWithPresentMetadataAndOmitsEmptyFields(t *testing.T) {
 		CallID: "call-route", AgentID: "agent-scout", Duration: 1250 * time.Millisecond,
 		ToolInput: "check route",
 	}
-	item := newTestItem(event, model.AgentCodex, nil, 80, 18, newStyles())
+	item := newTestItem(event, model.AgentCodex, nil, 80, 18, styles{})
 
 	var lines []string
 	for _, line := range item.lines() {
@@ -250,7 +250,7 @@ func TestItemViewUsesOrderedDetailSections(t *testing.T) {
 	item := newTestItem(model.Event{
 		Kind: model.EventToolCall, ToolName: "exec_command",
 		Detail: &model.ToolDetail{Input: "check route", Diff: "+route ready", Output: "checks passed"},
-	}, model.AgentCodex, nil, 80, 18, newStyles())
+	}, model.AgentCodex, nil, 80, 18, styles{})
 
 	var headers []string
 	for _, line := range item.lines() {
@@ -277,7 +277,7 @@ func TestItemViewSeparatesToolContentFromPrecedingSections(t *testing.T) {
 			item := newTestItem(model.Event{
 				Kind: model.EventToolCall, ToolName: "exec_command", Usage: test.usage,
 				ToolInput: "check route",
-			}, model.AgentCodex, nil, 80, 18, newStyles())
+			}, model.AgentCodex, nil, 80, 18, styles{})
 
 			lines := item.lines()
 			for index, line := range lines {
@@ -306,7 +306,7 @@ func TestItemRequestSectionShowsAuditableRateArithmetic(t *testing.T) {
 			CacheRead: model.CostBuckets{{RatePerToken: 0.0000005, Tokens: 1_000}},
 			Output:    model.CostBuckets{{RatePerToken: 0.000030, Tokens: 20}},
 		},
-	}, model.AgentCodex, nil, 80, 18, newStyles())
+	}, model.AgentCodex, nil, 80, 18, styles{})
 
 	text := ""
 	for _, line := range item.lines() {
@@ -337,7 +337,7 @@ func TestItemRequestSectionShowsAuditableRateArithmetic(t *testing.T) {
 	}
 
 	outputOnly := model.Event{Usage: &model.Usage{OutputTokens: 20}}
-	if text := itemLinesText(itemRequestLines(outputOnly, model.AgentCodex)); !strings.Contains(text, "ctx 20") {
+	if text := itemLinesText(itemRequestLines(outputOnly)); !strings.Contains(text, "ctx 20") {
 		t.Fatalf("output-only Request section omitted post-output context:\n%s", text)
 	}
 }
@@ -346,10 +346,10 @@ func TestItemRequestSectionShowsUnavailablePriceAndRequiresUsage(t *testing.T) {
 	usage := model.Usage{Model: "future-model", InputTokens: 25}
 	withUsage := newTestItem(model.Event{
 		Kind: model.EventUsage, Model: "future-model", Usage: &usage,
-	}, model.AgentCodex, nil, 80, 14, newStyles())
+	}, model.AgentCodex, nil, 80, 14, styles{})
 	withoutUsage := newTestItem(model.Event{
 		Kind: model.EventAssistantText, Model: "future-model",
-	}, model.AgentCodex, nil, 80, 14, newStyles())
+	}, model.AgentCodex, nil, 80, 14, styles{})
 
 	withText := itemLinesText(withUsage.lines())
 	if !strings.Contains(withText, "Request") || !strings.Contains(withText, "price unavailable for future-model") {
@@ -366,13 +366,13 @@ func TestItemRequestNamesSubstitutionOnlyWhenApplied(t *testing.T) {
 	substituted := newTestItem(model.Event{
 		Kind: model.EventAssistantText, Model: "agents-a1", Usage: &usage,
 		Cost: breakdown, Priced: true, CostEstimated: true, PricingModel: "gpt-5",
-	}, model.AgentCodex, nil, 80, 14, newStyles())
+	}, model.AgentCodex, nil, 80, 14, styles{})
 	exactUsage := usage
 	exactUsage.Model = "gpt-5"
 	exact := newTestItem(model.Event{
 		Kind: model.EventAssistantText, Model: "gpt-5", Usage: &exactUsage,
 		Cost: breakdown, Priced: true,
-	}, model.AgentCodex, nil, 80, 14, newStyles())
+	}, model.AgentCodex, nil, 80, 14, styles{})
 
 	substitutedText := itemLinesText(substituted.lines())
 	if !strings.Contains(substitutedText, "rate  priced as gpt-5 — no published rate for agents-a1") ||
@@ -401,7 +401,7 @@ func TestItemRequestWrapsWithinFortyColumns(t *testing.T) {
 			Output:    model.CostBuckets{{RatePerToken: 0.000030, Tokens: 20_000}},
 		},
 		Priced: true, CostEstimated: true, PricingModel: "gpt-5",
-	}, model.AgentCodex, nil, 40, 18, newStyles())
+	}, model.AgentCodex, nil, 40, 18, styles{})
 
 	view := ansi.Strip(item.frame().render(nil))
 	for number, line := range strings.Split(view, "\n") {
@@ -467,7 +467,7 @@ func TestItemViewShowsBothTimesAndLoadsRawRecordAsynchronously(t *testing.T) {
 		Timestamp: now.Add(-5 * time.Minute), Kind: model.EventUser, Text: "Inspect the route",
 		RecordRef: writeRawRecord(t, raw),
 	}
-	item := newTestItem(event, model.AgentClaude, nil, 80, 18, newStyles())
+	item := newTestItem(event, model.AgentClaude, nil, 80, 18, styles{})
 	item.setNow(now)
 
 	plain := ansi.Strip(item.frame().render(nil))
@@ -501,7 +501,7 @@ func TestItemWithoutReadableRecordOmitsRawSection(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			item := newTestItem(model.Event{
 				Kind: model.EventUsage, Text: "unattributed usage", RecordRef: ref,
-			}, model.AgentCodex, nil, 80, 12, newStyles())
+			}, model.AgentCodex, nil, 80, 12, styles{})
 
 			if content := itemLinesText(item.lines()); strings.Contains(content, "\nRaw\n") {
 				t.Fatalf("usage item rendered unavailable Raw section:\n%s", content)
@@ -514,7 +514,7 @@ func TestItemRawRequestReusesInFlightRead(t *testing.T) {
 	raw := []byte(`{"status":"ready"}`)
 	item := newTestItem(model.Event{
 		Kind: model.EventSystem, RecordRef: writeRawRecord(t, raw),
-	}, model.AgentCodex, nil, 80, 12, newStyles())
+	}, model.AgentCodex, nil, 80, 12, styles{})
 
 	cmd := item.requestRaw()
 	if cmd == nil || !item.rawLoading {
@@ -537,7 +537,7 @@ func TestItemConstructorDoesNotClaimUnscheduledRawLoad(t *testing.T) {
 		Kind:      model.EventSystem,
 		RecordRef: model.RecordRef{Path: "/fictional/session.jsonl", Length: 24},
 	}
-	item := newTestItem(event, model.AgentCodex, nil, 80, 12, newStyles())
+	item := newTestItem(event, model.AgentCodex, nil, 80, 12, styles{})
 
 	if item.rawLoading {
 		t.Fatal("state-preserving constructor marked raw loading without returning a command")
@@ -588,7 +588,7 @@ func TestItemViewReportsRawReadFailuresWithoutFallback(t *testing.T) {
 			test.replace(t, ref.Path)
 			item := newTestItem(model.Event{
 				Kind: model.EventSystem, Text: "derived fallback", RecordRef: ref,
-			}, model.AgentCodex, nil, 80, 12, newStyles())
+			}, model.AgentCodex, nil, 80, 12, styles{})
 
 			cmd := item.requestRaw()
 			if cmd == nil {
@@ -613,7 +613,7 @@ func TestItemViewReportsChangedRawWithoutFallback(t *testing.T) {
 	if err := os.WriteFile(ref.Path, append(changed, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	item := newTestItem(model.Event{Kind: model.EventSystem, RecordRef: ref}, model.AgentClaude, nil, 80, 12, newStyles())
+	item := newTestItem(model.Event{Kind: model.EventSystem, RecordRef: ref}, model.AgentClaude, nil, 80, 12, styles{})
 
 	cmd := item.requestRaw()
 	item.update(cmd())
@@ -628,14 +628,14 @@ func TestCurrentItemDiscardsPreviousItemsRawResult(t *testing.T) {
 	rawA := []byte(`{"item":"a"}`)
 	itemA := newTestItem(model.Event{
 		Kind: model.EventSystem, RecordRef: writeRawRecord(t, rawA),
-	}, model.AgentCodex, nil, 80, 12, newStyles())
+	}, model.AgentCodex, nil, 80, 12, styles{})
 	itemA.generation = 1
 	cmdA := itemA.requestRaw()
 
 	rawB := []byte(`{"item":"b"}`)
 	itemB := newTestItem(model.Event{
 		Kind: model.EventSystem, RecordRef: writeRawRecord(t, rawB),
-	}, model.AgentCodex, nil, 80, 12, newStyles())
+	}, model.AgentCodex, nil, 80, 12, styles{})
 	itemB.generation = 2
 	cmdB := itemB.requestRaw()
 	m := NewModel(nil, nil)
@@ -663,14 +663,14 @@ func TestFullFidelityCompactionSummaryAcrossParserTimelineAndItem(t *testing.T) 
 	session := &model.Session{Path: path, Agent: model.AgentClaude}
 	parser := claude.NewParser(cost.NewCalculator(cost.Table{}))
 
-	if err := parser.LoadEvents(context.Background(), session); err != nil {
+	if err := parser.LoadNodeEvents(context.Background(), session); err != nil {
 		t.Fatal(err)
 	}
 	if len(session.Events) != 1 || session.Events[0].Text != summary {
 		t.Fatalf("parsed compaction summary has %d runes, want %d", len([]rune(session.Events[0].Text)), len([]rune(summary)))
 	}
 	bounded := string([]rune(summary)[:detailPreviewRuneCap-1]) + "…"
-	detail := newDetailState(session, 80, 12, newStyles())
+	detail := newDetailState(session, 80, 12, styles{})
 	detail.press(use("expand all"))
 	foundBounded := false
 	for _, timelineLine := range detail.lines {
@@ -683,7 +683,7 @@ func TestFullFidelityCompactionSummaryAcrossParserTimelineAndItem(t *testing.T) 
 		t.Fatal("timeline did not render the 4096-rune trailing-ellipsis form")
 	}
 
-	item := newTestItem(session.Events[0], model.AgentClaude, nil, 80, 12, newStyles())
+	item := newTestItem(session.Events[0], model.AgentClaude, nil, 80, 12, styles{})
 	foundFull := false
 	for _, itemLine := range item.lines() {
 		foundFull = foundFull || itemLine.text == summary
@@ -702,7 +702,7 @@ func TestFullFidelityCompactionSummaryAcrossParserTimelineAndItem(t *testing.T) 
 	if err := os.WriteFile(path, append(changed, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	changedItem := newTestItem(session.Events[0], model.AgentClaude, nil, 80, 12, newStyles())
+	changedItem := newTestItem(session.Events[0], model.AgentClaude, nil, 80, 12, styles{})
 	cmd = changedItem.requestRaw()
 	changedItem.update(cmd())
 	if got := itemLinesText(changedItem.lines()); !strings.Contains(got, "raw unavailable: source changed") || strings.Contains(got, line) {
@@ -732,7 +732,7 @@ func TestItemRawPanelKeepsEncryptedTokensSourceExact(t *testing.T) {
 	raw := []byte(`{"secret":` + strconv.Quote(token) + `}`)
 	item := newTestItem(model.Event{
 		Kind: model.EventSystem, RecordRef: writeRawRecord(t, raw),
-	}, model.AgentCodex, nil, 80, 12, newStyles())
+	}, model.AgentCodex, nil, 80, 12, styles{})
 	cmd := item.requestRaw()
 	item.update(cmd())
 
@@ -745,7 +745,7 @@ func TestItemRawPanelSanitizesMalformedTerminalText(t *testing.T) {
 	raw := []byte("malformed\x1b[2J\u202erecord")
 	item := newTestItem(model.Event{
 		Kind: model.EventSystem, RecordRef: writeRawRecord(t, raw),
-	}, model.AgentCodex, nil, 40, 10, newStyles())
+	}, model.AgentCodex, nil, 40, 10, styles{})
 	cmd := item.requestRaw()
 	item.update(cmd())
 
@@ -804,7 +804,7 @@ func TestItemToolLinesKeepResultSummarySeparateFromFullOutput(t *testing.T) {
 	lines := itemEventLines(model.Event{
 		Kind: model.EventToolCall, ToolName: "exec_command", ToolInput: "check route",
 		ResultSummary: "exit 0", Detail: &model.ToolDetail{Output: "route ready"},
-	}, model.AgentCodex)
+	})
 	var texts []string
 	for _, line := range lines {
 		texts = append(texts, line.text)
@@ -820,7 +820,7 @@ func TestItemToolBodyRendersReadableContent(t *testing.T) {
 	lines := itemEventLines(model.Event{
 		Kind: model.EventToolCall, ToolName: "exec", ToolInput: "make build",
 		Detail: &model.ToolDetail{Input: "make build", Output: "build ready"},
-	}, model.AgentCodex)
+	})
 	roles := make(map[string]detailRole, len(lines))
 	for _, line := range lines {
 		roles[line.text] = line.role
@@ -847,7 +847,7 @@ func TestItemTextRolesMatchTimelinePromptSemantics(t *testing.T) {
 		{kind: model.EventCompact, want: detailSystemPrompt},
 		{kind: model.EventUsage, want: detailSystemPrompt},
 	} {
-		lines := itemEventLines(model.Event{Kind: test.kind, Text: "ordinary prose"}, model.AgentCodex)
+		lines := itemEventLines(model.Event{Kind: test.kind, Text: "ordinary prose"})
 		if len(lines) != 1 || lines[0].role != test.want {
 			t.Errorf("item %s roles = %#v, want one role %v", test.kind, lines, test.want)
 		}
@@ -869,7 +869,7 @@ func TestItemLabelsMatchTimelineRoles(t *testing.T) {
 			if got := itemLabel(test.event, model.AgentClaude); got != test.wantLabel {
 				t.Errorf("itemLabel() = %q, want %q", got, test.wantLabel)
 			}
-			lines := itemEventLines(test.event, model.AgentClaude)
+			lines := itemEventLines(test.event)
 			if len(lines) != 1 || lines[0].role != test.wantRole {
 				t.Errorf("itemEventLines() = %#v, want one line with role %v", lines, test.wantRole)
 			}
@@ -893,7 +893,7 @@ func TestItemContentSectionTitlesReflectKind(t *testing.T) {
 	}
 	for _, test := range tests {
 		test.event.Text = "section body"
-		item := newTestItem(test.event, model.AgentCodex, nil, 80, 12, newStyles())
+		item := newTestItem(test.event, model.AgentCodex, nil, 80, 12, styles{})
 		var headers []string
 		for _, line := range item.lines() {
 			if line.role == detailHeader {
@@ -914,7 +914,7 @@ func TestItemViewContentIsPlainTerminalTextAndWidthBounded(t *testing.T) {
 			Diff:   "\x1b[31m-old\x1b[0m\n context\n\x1b[32m+new\x1b[0m",
 			Output: "route\rready\x1b]8;;https://invalid.example\a link\x1b]8;;\a 航路🚀",
 		},
-	}, model.AgentClaude, []string{"starship", "Plan route"}, 20, 10, newStyles())
+	}, model.AgentClaude, []string{"starship", "Plan route"}, 20, 10, styles{})
 
 	for name, value := range map[string]string{
 		"title": item.frame().tabs[0].text,
@@ -955,7 +955,7 @@ func TestEnterOnTextRowOpensFullItemView(t *testing.T) {
 }
 
 func TestItemViewStaysFilledAcrossResizes(t *testing.T) {
-	item := newTestItem(model.Event{Kind: model.EventThinking, Text: strings.Repeat("observation "+strings.Repeat("route ", 8)+"\n", 12)}, model.AgentClaude, nil, 30, 7, newStyles())
+	item := newTestItem(model.Event{Kind: model.EventThinking, Text: strings.Repeat("observation "+strings.Repeat("route ", 8)+"\n", 12)}, model.AgentClaude, nil, 30, 7, styles{})
 	for _, size := range []tea.WindowSizeMsg{{Width: 30, Height: 12}, {Width: 80, Height: 7}, {Width: 80, Height: 12}} {
 		item.press(row(last))
 		item.resize(size.Width, size.Height)
@@ -971,8 +971,8 @@ func BenchmarkItemRenderer16MiB(b *testing.B) {
 	item := newTestItem(model.Event{
 		Kind:      model.EventSystem,
 		RecordRef: model.RecordRef{Path: "/fictional/session.jsonl", Length: int64(len(raw)), Digest: sha256.Sum256(raw)},
-	}, model.AgentCodex, nil, 120, 24, newStyles())
-	item.rawLines = rawDetailLines(terminalSafePrettyRawRecordLines(raw), item.agent)
+	}, model.AgentCodex, nil, 120, 24, styles{})
+	item.rawLines = rawDetailLines(terminalSafePrettyRawRecordLines(raw))
 	b.SetBytes(int64(len(raw)))
 	b.ReportAllocs()
 	b.ResetTimer()

@@ -14,10 +14,13 @@ test: leakcheck
 test-race:
     CGO_ENABLED=1 go test -race ./...
 
-# Check gofmt and go vet, and run golangci-lint as advisory.
-check:
+[private]
+lint:
     @u="$(gofmt -l cmd internal)"; if [ -n "$u" ]; then echo "gofmt needed:"; echo "$u"; exit 1; fi
     go vet ./...
+
+# Check gofmt and go vet, and run golangci-lint as advisory.
+check: lint
     golangci-lint run ./... || true
 
 # The guard reads files through git grep, which the Go test cache does not
@@ -28,9 +31,7 @@ leakcheck:
     go test -count=1 ./internal/leakcheck/
 
 # Run the commit gate installed by the flake dev shell.
-pre-commit: build leakcheck
-    @u="$(gofmt -l cmd internal)"; if [ -n "$u" ]; then echo "gofmt needed:"; echo "$u"; exit 1; fi
-    go vet ./...
+pre-commit: build leakcheck lint
     go test ./...
 
 # Build the Nix package outside the fast commit gate.

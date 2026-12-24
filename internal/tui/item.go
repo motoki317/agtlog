@@ -60,7 +60,7 @@ func (i *itemView) setNow(now time.Time) {
 func (i *itemView) update(msg tea.Msg) tea.Cmd {
 	if loaded, ok := msg.(rawRecordLoadedMsg); ok && loaded.generation == i.generation {
 		i.rawLoading = false
-		i.rawLines = rawDetailLines(loaded.safeLines, i.agent)
+		i.rawLines = rawDetailLines(loaded.safeLines)
 		i.rawUnavailable = rawUnavailableMessage(loaded.err)
 		i.rebuild()
 	}
@@ -91,16 +91,16 @@ func (i *itemView) frame() frame {
 }
 
 func (i *itemView) lines() []detailLine {
-	content := itemEventLines(i.event, i.agent)
-	lines := appendItemLinesSection(nil, "Event", itemMetadataLines(i.event, i.now), i.agent)
-	lines = appendItemLinesSection(lines, "Request", itemRequestLines(i.event, i.agent), i.agent)
+	content := itemEventLines(i.event)
+	lines := appendItemLinesSection(nil, "Event", itemMetadataLines(i.event, i.now))
+	lines = appendItemLinesSection(lines, "Request", itemRequestLines(i.event))
 	if i.event.Kind == model.EventToolCall {
 		if len(content) > 0 && len(lines) > 0 {
-			lines = append(lines, detailLine{agent: i.agent})
+			lines = append(lines, detailLine{})
 		}
 		lines = append(lines, content...)
 	} else {
-		lines = appendItemLinesSection(lines, itemContentTitle(i.event), content, i.agent)
+		lines = appendItemLinesSection(lines, itemContentTitle(i.event), content)
 	}
 	if !validRecordRef(i.event.RecordRef) {
 		return lines
@@ -108,13 +108,13 @@ func (i *itemView) lines() []detailLine {
 	raw := i.rawLines
 	switch {
 	case i.rawUnavailable != "":
-		raw = itemTextLines(i.rawUnavailable, detailRow, i.agent)
+		raw = itemTextLines(i.rawUnavailable, detailRow)
 	case i.rawLoading && raw == nil:
-		raw = itemTextLines("loading raw…", detailRow, i.agent)
+		raw = itemTextLines("loading raw…", detailRow)
 	case len(raw) == 0:
-		raw = []detailLine{{agent: i.agent}}
+		raw = []detailLine{{}}
 	}
-	return appendItemLinesSection(lines, "Raw", raw, i.agent)
+	return appendItemLinesSection(lines, "Raw", raw)
 }
 
 func itemMetadataLines(event model.Event, now time.Time) []detailLine {
@@ -141,7 +141,7 @@ func itemMetadataLines(event model.Event, now time.Time) []detailLine {
 	return fieldLines(fields)
 }
 
-func itemRequestLines(event model.Event, agent model.AgentKind) []detailLine {
+func itemRequestLines(event model.Event) []detailLine {
 	if event.Usage == nil {
 		return nil
 	}
@@ -149,18 +149,18 @@ func itemRequestLines(event model.Event, agent model.AgentKind) []detailLine {
 	if event.Usage.TotalTokens() > 0 {
 		tokenLine += " · ctx " + humanTokens(event.Usage.TotalTokens())
 	}
-	lines := []detailLine{{text: model.TerminalText(tokenLine), role: detailRow, agent: agent}}
+	lines := []detailLine{{text: model.TerminalText(tokenLine), role: detailRow}}
 	if event.PricingModel != "" {
 		lines = append(lines, detailLine{
 			text: model.TerminalText(fmt.Sprintf("rate  priced as %s — no published rate for %s",
 				displayModelName(event.PricingModel), displayModelName(event.Model))),
-			role: detailRow, agent: agent,
+			role: detailRow,
 		})
 	}
 	if !event.Priced || !validCostBreakdown(event.Cost) {
 		return append(lines, detailLine{
 			text: model.TerminalText("price unavailable for " + displayModelName(event.Model)),
-			role: detailRow, agent: agent,
+			role: detailRow,
 		})
 	}
 	groups, termsWidth := formatCostRateGroups(costRateGroups(event.Cost))
@@ -171,13 +171,13 @@ func itemRequestLines(event model.Event, agent model.AgentKind) []detailLine {
 		lines = append(lines, detailLine{
 			text: model.TerminalText(fmt.Sprintf("  %-12s %-*s = %s",
 				group.label, termsWidth, group.terms, formatPreciseCost(group.buckets.Cost(), event.CostEstimated))),
-			role: detailRow, agent: agent,
+			role: detailRow,
 		})
 	}
 	lines = append(lines, detailLine{
 		text: model.TerminalText(fmt.Sprintf("  %-12s %-*s = %s",
 			"total", termsWidth, "", formatPreciseCost(event.Cost.Total(), event.CostEstimated))),
-		role: detailRow, agent: agent,
+		role: detailRow,
 	})
 	return lines
 }
@@ -309,10 +309,10 @@ func terminalSafePrettyRawRecordLines(raw []byte) []string {
 	return safe
 }
 
-func rawDetailLines(lines []string, agent model.AgentKind) []detailLine {
+func rawDetailLines(lines []string) []detailLine {
 	result := make([]detailLine, len(lines))
 	for index, line := range lines {
-		result[index] = detailLine{text: line, role: detailRow, agent: agent}
+		result[index] = detailLine{text: line, role: detailRow}
 	}
 	return result
 }
@@ -360,7 +360,7 @@ func hasLowerHexPrefix(text []byte, size int) bool {
 	return true
 }
 
-func itemEventLines(event model.Event, agent model.AgentKind) []detailLine {
+func itemEventLines(event model.Event) []detailLine {
 	if event.Kind != model.EventToolCall {
 		role := detailSecondary
 		switch event.Kind {
@@ -374,7 +374,7 @@ func itemEventLines(event model.Event, agent model.AgentKind) []detailLine {
 		case model.EventSystem, model.EventCompact, model.EventUsage:
 			role = detailSystemPrompt
 		}
-		return itemTextLines(event.Text, role, agent)
+		return itemTextLines(event.Text, role)
 	}
 
 	input, diff, output := event.ToolInput, "", event.ResultSummary
@@ -388,12 +388,12 @@ func itemEventLines(event model.Event, agent model.AgentKind) []detailLine {
 		}
 	}
 	var lines []detailLine
-	lines = appendItemSection(lines, "Input", input, detailRow, agent)
+	lines = appendItemSection(lines, "Input", input, detailRow)
 	if diff != "" {
 		if len(lines) > 0 {
-			lines = append(lines, detailLine{text: "", role: detailRow, agent: agent})
+			lines = append(lines, detailLine{})
 		}
-		lines = append(lines, detailLine{text: "Diff", role: detailHeader, agent: agent})
+		lines = append(lines, detailLine{text: "Diff", role: detailHeader})
 		for _, text := range strings.Split(diff, "\n") {
 			plain := model.TerminalText(text)
 			role := detailDiffContext
@@ -402,31 +402,31 @@ func itemEventLines(event model.Event, agent model.AgentKind) []detailLine {
 			} else if strings.HasPrefix(plain, "-") {
 				role = detailDiffRemove
 			}
-			lines = append(lines, detailLine{text: plain, role: role, agent: agent})
+			lines = append(lines, detailLine{text: plain, role: role})
 		}
 	}
-	lines = appendItemSection(lines, "Output", output, detailRow, agent)
+	lines = appendItemSection(lines, "Output", output, detailRow)
 	if event.ResultSummary != "" && event.Detail != nil && event.Detail.Output != "" {
-		lines = appendItemSection(lines, "Result summary", event.ResultSummary, detailRow, agent)
+		lines = appendItemSection(lines, "Result summary", event.ResultSummary, detailRow)
 	}
 	return lines
 }
 
-func appendItemSection(lines []detailLine, title, text string, role detailRole, agent model.AgentKind) []detailLine {
+func appendItemSection(lines []detailLine, title, text string, role detailRole) []detailLine {
 	if text == "" {
 		return lines
 	}
-	return appendItemLinesSection(lines, title, itemTextLines(text, role, agent), agent)
+	return appendItemLinesSection(lines, title, itemTextLines(text, role))
 }
 
-func appendItemLinesSection(lines []detailLine, title string, content []detailLine, agent model.AgentKind) []detailLine {
+func appendItemLinesSection(lines []detailLine, title string, content []detailLine) []detailLine {
 	if title == "" || len(content) == 0 {
 		return lines
 	}
 	if len(lines) > 0 {
-		lines = append(lines, detailLine{text: "", role: detailRow, agent: agent})
+		lines = append(lines, detailLine{})
 	}
-	lines = append(lines, detailLine{text: title, role: detailHeader, agent: agent})
+	lines = append(lines, detailLine{text: title, role: detailHeader})
 	return append(lines, content...)
 }
 
@@ -454,14 +454,14 @@ func itemContentTitle(event model.Event) string {
 	}
 }
 
-func itemTextLines(text string, role detailRole, agent model.AgentKind) []detailLine {
+func itemTextLines(text string, role detailRole) []detailLine {
 	if text == "" {
 		return nil
 	}
 	lines := strings.Split(text, "\n")
 	result := make([]detailLine, len(lines))
 	for index, line := range lines {
-		result[index] = detailLine{text: model.TerminalText(line), role: role, agent: agent}
+		result[index] = detailLine{text: model.TerminalText(line), role: role}
 	}
 	return result
 }

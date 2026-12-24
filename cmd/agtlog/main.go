@@ -30,8 +30,7 @@ import (
 var version = "dev"
 
 // defaultMaxProcs caps the default GOMAXPROCS because discovery can leave the
-// runtime with an OS-thread pool sized for high-core machines. An explicitly set
-// GOMAXPROCS, even an empty one, disables the cap.
+// runtime with an OS-thread pool sized for high-core machines.
 const defaultMaxProcs = 8
 
 func main() {

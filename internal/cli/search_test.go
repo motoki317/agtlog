@@ -424,9 +424,9 @@ func TestSearchPagingDoesNotOverflow(t *testing.T) {
 }
 
 func TestSearchAcceptsDashPatternAfterDoubleDash(t *testing.T) {
-	options, pattern, err := parseSearchOptions([]string{"--case-sensitive", "--", "-needle"}, io.Discard)
-	if err != nil || pattern != "-needle" || !options.caseSensitive {
-		t.Fatalf("parseSearchOptions() = %#v, %q, %v", options, pattern, err)
+	options, err := parseSearchOptions([]string{"--case-sensitive", "--", "-needle"}, io.Discard)
+	if err != nil || options.matcher.pattern != "-needle" || !options.matcher.caseSensitive {
+		t.Fatalf("parseSearchOptions() = %#v, %v", options, err)
 	}
 }
 

@@ -160,16 +160,15 @@ func renderStyleCells(line string, base lipgloss.Style, cells []styleCell) strin
 	return styled.String()
 }
 
-// line colors only the label and mutes the metrics. The rest of the row keeps the
-// role's base style, so a long timeline does not become one color.
-//
-// The row is fitted here and not in layoutLines, because a long timeline draws
+// line fits the row here and not in layoutLines, because a long timeline draws
 // only a few of its rows.
 func (s styles) line(row renderedRow, width int) panelLine {
 	row.text = composeMetricRow(row.text, row.line.metrics, width)
 	return panelLine{plain: row.text, styled: s.renderLine(row)}
 }
 
+// renderLine colors only the label and mutes the metrics. The rest of the row
+// keeps the role's base style, so a long timeline does not become one color.
 func (s styles) renderLine(row renderedRow) string {
 	line, text := row.line, row.text
 	base := s.role(line.role)

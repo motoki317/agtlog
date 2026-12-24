@@ -104,12 +104,11 @@ func resolveExistingPath(path string) (resolvedPath, error) {
 	return p, nil
 }
 
-// OpenOrCreate returns a handle to the resolved directory outside the protected roots.
-func OpenOrCreate(path string, roots []string) (*os.Root, error) {
+func OpenOrCreate(path string, protectedRoots []string) (*os.Root, error) {
 	if path == "" {
 		return nil, fmt.Errorf("empty cache directory")
 	}
-	resolved, err := separate(path, roots)
+	resolved, err := separate(path, protectedRoots)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +143,7 @@ func OpenOrCreate(path string, roots []string) (*os.Root, error) {
 		}
 		root = next
 	}
-	checked, err := separate(path, roots)
+	checked, err := separate(path, protectedRoots)
 	actual, openErr := root.Stat(".")
 	if err != nil || len(checked.missing) != 0 || checked.path != resolved.path || openErr != nil || !os.SameFile(checked.ancestors[0], actual) {
 		root.Close()

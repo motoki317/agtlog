@@ -57,15 +57,7 @@ func ReadRecord(ctx context.Context, ref model.RecordRef) ([]byte, error) {
 	return record, nil
 }
 
-func (r *Registry) LoadDetail(ctx context.Context, session *model.Session) error {
-	return r.loadDetail(ctx, session, false)
-}
-
 func (r *Registry) LoadNodeDetail(ctx context.Context, session *model.Session) error {
-	return r.loadDetail(ctx, session, true)
-}
-
-func (r *Registry) loadDetail(ctx context.Context, session *model.Session, nodeOnly bool) error {
 	if session == nil {
 		return errors.New("session is nil")
 	}
@@ -79,22 +71,13 @@ func (r *Registry) loadDetail(ctx context.Context, session *model.Session, nodeO
 			continue
 		}
 		if insideAnyRoot(path, adapter.Roots()) {
-			if nodeOnly {
-				if nodeLoader, supported := adapter.(nodeDetailLoader); supported {
-					return nodeLoader.LoadNodeEvents(ctx, session)
-				}
-			}
-			return loader.LoadEvents(ctx, session)
+			return loader.LoadNodeEvents(ctx, session)
 		}
 	}
 	return errors.New("detail loader unavailable")
 }
 
 type detailLoader interface {
-	LoadEvents(context.Context, *model.Session) error
-}
-
-type nodeDetailLoader interface {
 	LoadNodeEvents(context.Context, *model.Session) error
 }
 

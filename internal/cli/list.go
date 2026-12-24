@@ -47,7 +47,7 @@ func runList(ctx context.Context, args []string, help io.Writer, factory Registr
 	if err != nil {
 		return nil, "", runtimeError("internal", err.Error())
 	}
-	sessions, commandDiags := addressableRoots(sessions, commandDiagnostics(diagnostics))
+	sessions, _, commandDiags := addressableGraph(sessions, commandDiagnostics(diagnostics))
 	filtered := filterListSessions(sessions, options)
 	sortListSessions(filtered, options.sort, options.order)
 	total := len(filtered)

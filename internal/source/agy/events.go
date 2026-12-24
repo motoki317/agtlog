@@ -7,18 +7,6 @@ import (
 	"github.com/motoki317/agtlog/internal/model"
 )
 
-func (s Source) LoadEvents(ctx context.Context, session *model.Session) error {
-	if err := s.LoadNodeEvents(ctx, session); err != nil {
-		return err
-	}
-	for _, child := range session.Subagents {
-		if err := s.LoadEvents(ctx, child); err != nil && ctx.Err() != nil {
-			return ctx.Err()
-		}
-	}
-	return ctx.Err()
-}
-
 func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) error {
 	if err := ctx.Err(); err != nil {
 		return err
