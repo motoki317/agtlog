@@ -103,7 +103,6 @@ func (s Source) ParseContext(ctx context.Context, path string) (*model.Session, 
 		session.Title = model.CleanTitle(userText(string(task)))
 	}
 
-	usageIndexes := make(map[string]int)
 	var promptSeen bool
 	size, err := readJournal(ctx, root, 0, func(rec journalRecord, line []byte, offset, _ int64) {
 		var unix int64
@@ -130,17 +129,9 @@ func (s Source) ParseContext(ctx context.Context, path string) (*model.Session, 
 			session.Requests = append(session.Requests, model.RequestUsage{
 				MessageID: modelCallID(line), Offset: offset, Usage: usage, Unix: unix,
 			})
-			index, ok := usageIndexes[usage.Model]
-			if !ok {
-				index = len(session.Usage)
-				usageIndexes[usage.Model] = index
-				session.Usage = append(session.Usage, model.Usage{})
-				if usage.Model != "" {
-					session.Models = append(session.Models, usage.Model)
-				}
+			if usage.Model != "" && !slices.Contains(session.Models, usage.Model) {
+				session.Models = append(session.Models, usage.Model)
 			}
-			session.Usage[index] = session.Usage[index].Add(usage)
-			session.Usage[index].Model = usage.Model
 		}
 	})
 	if err != nil {

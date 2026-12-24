@@ -38,15 +38,15 @@ produce equal `StartedAt` values. The tiebreak is then arbitrary but determinist
 stays correct even if the chosen owner is not the session that a person sees as the origin.
 
 The Claude parser keeps a request ledger of identity and usage, `Session.Requests`, in the summary
-cache beside the token data in `Session.Usage`. `AttributeOwnership` in `internal/source` selects
-owners in two passes over the full set. It recomputes each session's replayed cost, usage, and
-request count. For each session, it also records the origin sessions of its replayed requests, with
-the cost and request count per origin, and it marks each replayed request for the
-[Cost outline](./20261223-cost-outline.md). Discovery and every live session update run it again.
+cache. `AttributeOwnership` in `internal/source` selects owners in two passes over the full set. It
+recomputes each session's replayed cost, usage, and request count. For each session, it also records
+the origin sessions of its replayed requests, with the cost and request count per origin, and it
+marks each replayed request for the [Cost outline](./20261223-cost-outline.md). Discovery and every
+live session update run it again.
 
 Every top-level session total that agtlog shows or reports is owned. In the TUI, these are list
 rows, the list grand total, the detail headline, and the Cost tables. In the CLI, they are the
-token and cost totals of `list` and `show`. `Session.Usage`, `Session.Cost`, model costs, and
+token and cost totals of `list` and `show`. `Session.TotalUsage`, `Session.Cost`, model costs, and
 timeline events stay gross. If duplicates exist, [the Cost tab](./20261223-cost-outline.md)
 shows owned and gross totals, the replayed amount and request count, and the origin sessions.
 
@@ -81,5 +81,4 @@ filesystem.
 We deferred replacing the gross aggregates with the request ledger. The replacement would have
 broadened a cost-correction change and risked the gross timeline and subagent behavior.
 [Summary cache repricing](./20260815-summary-cache-repricing.md) later priced each session from
-`Requests`. `Session.Usage` still duplicates the ledger's token data, and a later cleanup can derive
-it from `Requests`.
+`Requests`, and every token total is now a sum over `Requests`.

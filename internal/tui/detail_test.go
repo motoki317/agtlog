@@ -323,11 +323,11 @@ func TestDuplicateCostRowsWrapWithinNarrowWidth(t *testing.T) {
 }
 
 func TestCostTokenFlowNormalizesInclusiveInputBeforeSessionAggregation(t *testing.T) {
-	child := &model.Session{Usage: []model.Usage{{
+	child := &model.Session{Requests: []model.RequestUsage{{Usage: model.Usage{
 		InputTokens: 80, OutputTokens: 3, CacheReadTokens: 50, InputIncludesCacheRead: true,
-	}}}
+	}}}}
 	root := &model.Session{
-		Usage:     []model.Usage{{InputTokens: 100, OutputTokens: 2, CacheReadTokens: 20}},
+		Requests:  []model.RequestUsage{{Usage: model.Usage{InputTokens: 100, OutputTokens: 2, CacheReadTokens: 20}}},
 		Subagents: []*model.Session{child},
 	}
 
@@ -460,7 +460,6 @@ func TestCostWordWrappingKeepsRatesAndCurrencyAtomic(t *testing.T) {
 	tiered := model.Usage{Model: "gpt-5.6-sol", InputTokens: 450_000}
 	session := &model.Session{
 		Agent:    model.AgentCodex,
-		Usage:    []model.Usage{base, tiered},
 		Requests: []model.RequestUsage{{Usage: base}, {Usage: tiered}},
 	}
 	calculator.ApplySessionCodex(session, "gpt-5.6")
@@ -892,7 +891,7 @@ func TestSubagentsRowAppliesCellStylesAfterFitting(t *testing.T) {
 	selected := &model.Session{
 		ID: "map", Agent: model.AgentCodex, Title: "Map 洞窟 2m cavern", Models: []string{"gpt-5.6-sol"},
 		StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-2 * time.Minute),
-		Usage: []model.Usage{{InputTokens: 2_500}}, Cost: model.Cost{USD: 0.75, Estimated: true},
+		Requests: []model.RequestUsage{{Usage: model.Usage{InputTokens: 2_500}}}, Cost: model.Cost{USD: 0.75, Estimated: true},
 	}
 	styleSet := newStyles(themes["default"])
 	detail := newDetailState(&model.Session{ID: "route", Subagents: []*model.Session{first, selected}}, 100, 14, styleSet)
@@ -1158,7 +1157,7 @@ func timelineLineTexts(lines []detailLine) []string {
 
 func TestTimelineIsOneFlatChronologicalList(t *testing.T) {
 	child := &model.Session{ID: "scout", Agent: model.AgentClaude, Title: "Scout ridge", Models: []string{"claude-opus-4-8"},
-		Usage: []model.Usage{{InputTokens: 40_000, OutputTokens: 5_000}}, Cost: model.Cost{USD: 0.32}}
+		Requests: []model.RequestUsage{{Usage: model.Usage{InputTokens: 40_000, OutputTokens: 5_000}}}, Cost: model.Cost{USD: 0.32}}
 	session := &model.Session{ID: "lunar", Agent: model.AgentClaude, Path: "/workspace/lunar/session.jsonl", Subagents: []*model.Session{child}, Events: []model.Event{
 		{Kind: model.EventUser, Text: "Chart the route"},
 		{Kind: model.EventThinking, Text: "Compare routes"},

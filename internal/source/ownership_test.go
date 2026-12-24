@@ -91,11 +91,11 @@ func TestAttributeOwnershipDeduplicatesSharedCodexLedgerInPartialMirrors(t *test
 	unique := model.RequestUsage{Offset: 256, Usage: uniqueUsage, USD: 0.125}
 	firstPath := &model.Session{
 		ID: "session-shared", Agent: model.AgentCodex, Path: "/archive/a/session.jsonl", StartedAt: started,
-		Usage: []model.Usage{sharedUsage}, Requests: []model.RequestUsage{shared}, Cost: model.Cost{USD: shared.USD},
+		Requests: []model.RequestUsage{shared}, Cost: model.Cost{USD: shared.USD},
 	}
 	secondPath := &model.Session{
 		ID: "session-shared", Agent: model.AgentCodex, Path: "/archive/z/session.jsonl", StartedAt: started, Title: "extended copy",
-		Usage: []model.Usage{sharedUsage, uniqueUsage}, Requests: []model.RequestUsage{shared, unique}, Cost: model.Cost{USD: shared.USD + unique.USD},
+		Requests: []model.RequestUsage{shared, unique}, Cost: model.Cost{USD: shared.USD + unique.USD},
 	}
 
 	AttributeOwnership([]*model.Session{secondPath, firstPath})
@@ -185,12 +185,12 @@ func TestAttributeOwnershipSubtractsOnlySharedRequests(t *testing.T) {
 	}
 	origin := &model.Session{
 		ID: "session-origin", Agent: model.AgentClaude, StartedAt: started,
-		Usage: []model.Usage{shared.Usage}, Cost: model.Cost{USD: shared.USD},
+		Cost:     model.Cost{USD: shared.USD},
 		Requests: []model.RequestUsage{shared},
 	}
 	replay := &model.Session{
 		ID: "session-replay", Agent: model.AgentClaude, StartedAt: started.Add(time.Minute),
-		Usage: []model.Usage{shared.Usage, unique.Usage}, Cost: model.Cost{USD: shared.USD + unique.USD},
+		Cost:     model.Cost{USD: shared.USD + unique.USD},
 		Requests: []model.RequestUsage{shared, unique},
 	}
 

@@ -50,10 +50,11 @@ type partMemory struct {
 
 const partCacheVersion = 1
 
-// cacheVersion covers the cacheEntry envelope. A change to what a parser stores
-// in the Session payload bumps that adapter's CacheFingerprint instead. See
+// cacheVersion covers the cacheEntry envelope and the removal of a Session field
+// that an older agtlog still reads. Any other change to what a parser stores in
+// the Session payload bumps that adapter's CacheFingerprint instead. See
 // docs/ADR/20260815-summary-cache-repricing.md.
-const cacheVersion = 4
+const cacheVersion = 5
 
 const maxSummaryCacheBytes = 64 << 20
 

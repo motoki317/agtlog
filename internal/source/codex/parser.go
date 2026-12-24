@@ -364,10 +364,8 @@ func (a *summaryAccumulator) segmentRecords() []tokenUsageRecord {
 func (a *summaryAccumulator) finish(ctx context.Context, sourceSize int64) (*model.Session, error) {
 	session := cloneSummarySession(a.session)
 	session.SourceSize = sourceSize
-	session.Usage = nil
 	session.Requests = nil
 
-	usageIndex := make(map[string]int)
 	ledgers := [][]tokenUsageRecord{a.recordLedger}
 	if len(a.recordLedger) == 0 || a.keepTokenCountLedger {
 		ledgers = [][]tokenUsageRecord{a.closedRecords, a.segmentRecords()}
@@ -378,14 +376,6 @@ func (a *summaryAccumulator) finish(ctx context.Context, sourceSize int64) (*mod
 				return nil, err
 			}
 			usage := codexUsage(record.model, record.usage)
-			index, exists := usageIndex[record.model]
-			if !exists {
-				usageIndex[record.model] = len(session.Usage)
-				session.Usage = append(session.Usage, usage)
-			} else {
-				session.Usage[index] = session.Usage[index].Add(usage)
-				session.Usage[index].Model = record.model
-			}
 			session.Requests = append(session.Requests, model.RequestUsage{Offset: record.offset, Usage: usage, Unix: record.unix})
 		}
 	}

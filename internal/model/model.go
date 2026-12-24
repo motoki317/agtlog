@@ -309,7 +309,6 @@ type Session struct {
 	HasError    bool
 	Messages    int
 	ToolCalls   int
-	Usage       []Usage
 	// Requests is the billed-request ledger that the summary cache stores. Codex
 	// stores one entry per request for a clean partition. Otherwise it stores one
 	// authoritative aggregate per model.
@@ -385,8 +384,8 @@ func (s Session) TotalSteps() int {
 
 func (s Session) TotalUsage() Usage {
 	var total Usage
-	for _, usage := range s.Usage {
-		total = total.Add(usage)
+	for _, request := range s.Requests {
+		total = total.Add(request.Usage)
 	}
 	for _, subagent := range s.Subagents {
 		total = total.Add(subagent.TotalUsage())
@@ -412,8 +411,8 @@ func (s Session) OwnedUsage() Usage {
 
 func (s Session) OwnedSelfUsage() Usage {
 	var total Usage
-	for _, usage := range s.Usage {
-		total = total.Add(usage.WithUncachedInput())
+	for _, request := range s.Requests {
+		total = total.Add(request.Usage.WithUncachedInput())
 	}
 	return total.minus(s.DuplicatedUsage.WithUncachedInput())
 }

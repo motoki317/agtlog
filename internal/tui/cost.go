@@ -329,8 +329,8 @@ func attributionLine(key, text string, role detailRole) detailLine {
 
 func sessionFlowUsage(session *model.Session) model.Usage {
 	var total model.Usage
-	for _, usage := range session.Usage {
-		total = total.Add(usage.WithUncachedInput())
+	for _, request := range session.Requests {
+		total = total.Add(request.Usage.WithUncachedInput())
 	}
 	for _, child := range session.Subagents {
 		total = total.Add(sessionFlowUsage(child))

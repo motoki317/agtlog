@@ -21,9 +21,11 @@ recompute derived values after load.
 
 Each adapter's `CacheFingerprint()` covers parsing only. The Codex fallback model is pricing policy
 and stays outside it. Any parser or persisted `Session` change that can alter a cached field, its
-meaning, or a repricing input must bump the affected adapter's `CacheFingerprint()`. Repricing
-reads `Requests`, `Subagents`, and `Group`. `cacheVersion` owns the outer `cacheEntry` envelope
-that all adapters share, and an incompatible envelope change must bump it.
+meaning, or a repricing input must bump the affected adapter's `CacheFingerprint()`. Repricing reads
+`Requests`, `Subagents`, and `Group`. `cacheVersion` owns the outer `cacheEntry` envelope that all
+adapters share, and an incompatible envelope change must bump it. The removal of a `Session` field
+that an older agtlog still reads bumps `cacheVersion` instead of every `CacheFingerprint()`, because
+a new fingerprint abandons the Claude parts.
 
 Summary JSON excludes every priced field, including the per-request `RequestUsage.USD`, and keeps
 request identity and usage. Summary parsing leaves `Session.Events` empty, so summary entries
@@ -36,8 +38,8 @@ subagents before their parent. A [workflow group](./20260805-workflow-subagent-g
 synthetic `Session` node with `Group` set and no requests, so it takes each child's `ModelCosts`
 after the children are priced. Child-first traversal keeps Claude group totals correct.
 
-Pricing `Requests` instead of `Session.Usage` lets each Codex request select its own tier. The
-exception is a Codex [counter segment](./20260905-codex-counter-segments.md) whose request usage
+Pricing `Requests` instead of an aggregate per model lets each Codex request select its own tier.
+The exception is a Codex [counter segment](./20260905-codex-counter-segments.md) whose request usage
 does not reconcile with its cumulative total. Its `Requests` entries are aggregates, which the
 [context-length tier rule](./20261008-context-length-price-tiers.md) prices at base rates.
 
@@ -71,5 +73,5 @@ We rejected repricing after discovery because ownership attribution reads `Reque
 Attribution must see current request prices, or it subtracts a stale duplicate deduction from a
 fresh gross cost.
 
-We rejected pricing `Session.Usage` because Codex stores per-model aggregates there. A pricing tier
-applied to an aggregate can produce a different charge from the ordered per-request ledger.
+We rejected pricing per-model aggregates of the Codex requests. A pricing tier applied to an
+aggregate can produce a different charge from the ordered per-request ledger.

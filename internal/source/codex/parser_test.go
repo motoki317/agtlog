@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -83,6 +84,21 @@ func assertCleanRequests(t *testing.T, session *model.Session, want ...model.Usa
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Parse() request usages = %#v, want clean requests %#v", got, want)
 	}
+}
+
+// usageByModel totals the ledger per model, in the order of each model's first entry.
+func usageByModel(session *model.Session) []model.Usage {
+	var totals []model.Usage
+	for _, request := range session.Requests {
+		index := slices.IndexFunc(totals, func(total model.Usage) bool { return total.Model == request.Usage.Model })
+		if index < 0 {
+			totals = append(totals, request.Usage)
+			continue
+		}
+		totals[index] = totals[index].Add(request.Usage)
+		totals[index].Model = request.Usage.Model
+	}
+	return totals
 }
 
 func TestParseContextStopsForCancellation(t *testing.T) {
@@ -730,8 +746,8 @@ func TestParseUsesLastCumulativeTokenCount(t *testing.T) {
 		CacheReadTokens:        50,
 		InputIncludesCacheRead: true,
 	}
-	if len(session.Usage) != 1 || !reflect.DeepEqual(session.Usage[0], want) {
-		t.Fatalf("Parse().Usage = %#v, want %#v", session.Usage, want)
+	if len(usageByModel(session)) != 1 || !reflect.DeepEqual(usageByModel(session)[0], want) {
+		t.Fatalf("Parse() usage by model = %#v, want %#v", usageByModel(session), want)
 	}
 }
 
@@ -800,8 +816,8 @@ func TestParseBillsOwnThreadUsageRecords(t *testing.T) {
 		{Model: "gpt-5.4", InputTokens: 100, CacheReadTokens: 40, OutputTokens: 20, InputIncludesCacheRead: true},
 		{Model: "gpt-5.6", InputTokens: 270, CacheReadTokens: 90, OutputTokens: 53, InputIncludesCacheRead: true},
 	}
-	if !reflect.DeepEqual(session.Usage, wantUsage) || session.TotalUsage().TotalTokens() != 443 || session.Cost.USD != 664 {
-		t.Fatalf("summary = usage %#v, tokens %d, cost %v, want %#v, 443, 664", session.Usage, session.TotalUsage().TotalTokens(), session.Cost.USD, wantUsage)
+	if !reflect.DeepEqual(usageByModel(session), wantUsage) || session.TotalUsage().TotalTokens() != 443 || session.Cost.USD != 664 {
+		t.Fatalf("summary = usage %#v, tokens %d, cost %v, want %#v, 443, 664", usageByModel(session), session.TotalUsage().TotalTokens(), session.Cost.USD, wantUsage)
 	}
 	wantRequests := []model.RequestUsage{
 		{Usage: wantUsage[0], USD: 100},
@@ -1084,8 +1100,8 @@ func TestSummaryAccumulatorFinishRebuildsDerivedSlices(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first finish() error = %v", err)
 	}
-	if len(partial.Usage) != 1 || partial.Usage[0].InputTokens != 10 || len(partial.Requests) != 1 {
-		t.Fatalf("first finish() = usage %#v, requests %#v", partial.Usage, partial.Requests)
+	if len(usageByModel(partial)) != 1 || usageByModel(partial)[0].InputTokens != 10 || len(partial.Requests) != 1 {
+		t.Fatalf("first finish() = usage %#v, requests %#v", usageByModel(partial), partial.Requests)
 	}
 
 	accumulator.ingest([]byte(lines[2]), offset)
@@ -1100,8 +1116,8 @@ func TestSummaryAccumulatorFinishRebuildsDerivedSlices(t *testing.T) {
 	if !reflect.DeepEqual(final, full) {
 		t.Fatalf("second finish() differs from full parse:\n got %#v\nwant %#v", final, full)
 	}
-	if len(partial.Usage) != 1 || partial.Usage[0].InputTokens != 10 || len(partial.Requests) != 1 {
-		t.Fatalf("second finish() mutated first result = usage %#v, requests %#v", partial.Usage, partial.Requests)
+	if len(usageByModel(partial)) != 1 || usageByModel(partial)[0].InputTokens != 10 || len(partial.Requests) != 1 {
+		t.Fatalf("second finish() mutated first result = usage %#v, requests %#v", usageByModel(partial), partial.Requests)
 	}
 }
 
@@ -1488,8 +1504,8 @@ func TestParseSumsLastUsageWhenCumulativeTotalMissing(t *testing.T) {
 		CacheReadTokens:        5,
 		InputIncludesCacheRead: true,
 	}
-	if len(session.Usage) != 1 || !reflect.DeepEqual(session.Usage[0], want) {
-		t.Fatalf("Parse().Usage = %#v, want %#v", session.Usage, want)
+	if len(usageByModel(session)) != 1 || !reflect.DeepEqual(usageByModel(session)[0], want) {
+		t.Fatalf("Parse() usage by model = %#v, want %#v", usageByModel(session), want)
 	}
 }
 
@@ -1733,8 +1749,8 @@ func TestParseDoesNotAlterCleanRootAccounting(t *testing.T) {
 		t.Fatalf("Parse() costs = model %v, session %v; want 300600", session.ModelCosts["gpt-5.6"], session.Cost.USD)
 	}
 	wantUsage := []model.Usage{{Model: "gpt-5.6", InputTokens: 300_000, OutputTokens: 200, InputIncludesCacheRead: true}}
-	if !reflect.DeepEqual(session.Usage, wantUsage) {
-		t.Fatalf("Parse().Usage = %#v, want aggregate %#v", session.Usage, wantUsage)
+	if !reflect.DeepEqual(usageByModel(session), wantUsage) {
+		t.Fatalf("Parse() usage by model = %#v, want aggregate %#v", usageByModel(session), wantUsage)
 	}
 }
 
@@ -1748,8 +1764,8 @@ func TestParseExcludesForkReplayFromUsageAndCost(t *testing.T) {
 	)
 
 	wantUsage := []model.Usage{{Model: "gpt-5.6", InputTokens: 300_000, InputIncludesCacheRead: true}}
-	if !reflect.DeepEqual(session.Usage, wantUsage) {
-		t.Fatalf("Parse().Usage = %#v, want fork-owned aggregate %#v", session.Usage, wantUsage)
+	if !reflect.DeepEqual(usageByModel(session), wantUsage) {
+		t.Fatalf("Parse() usage by model = %#v, want fork-owned aggregate %#v", usageByModel(session), wantUsage)
 	}
 	request := model.Usage{Model: "gpt-5.6", InputTokens: 150_000, InputIncludesCacheRead: true}
 	assertCleanRequests(t, session, request, request)
@@ -1933,8 +1949,8 @@ func TestParseSubtractsReplayBaselineAcrossUsageFields(t *testing.T) {
 	)
 
 	want := []model.Usage{{Model: "gpt-5.6", InputTokens: 100_000, CacheReadTokens: 75_000, InputIncludesCacheRead: true}}
-	if !reflect.DeepEqual(session.Usage, want) {
-		t.Fatalf("Parse().Usage = %#v, want field-wise child aggregate %#v", session.Usage, want)
+	if !reflect.DeepEqual(usageByModel(session), want) {
+		t.Fatalf("Parse() usage by model = %#v, want field-wise child aggregate %#v", usageByModel(session), want)
 	}
 }
 
@@ -1948,8 +1964,8 @@ func TestParseForkFallbackUsesBaselineSubtractedCumulative(t *testing.T) {
 	)
 
 	wantUsage := []model.Usage{{Model: "gpt-5.6", InputTokens: 300_000, InputIncludesCacheRead: true}}
-	if !reflect.DeepEqual(session.Usage, wantUsage) {
-		t.Fatalf("Parse().Usage = %#v, want baseline-subtracted fallback %#v", session.Usage, wantUsage)
+	if !reflect.DeepEqual(usageByModel(session), wantUsage) {
+		t.Fatalf("Parse() usage by model = %#v, want baseline-subtracted fallback %#v", usageByModel(session), wantUsage)
 	}
 	assertLumpedAggregate(t, session)
 }
@@ -2090,8 +2106,8 @@ func TestParsePricesMismatchedDeltasAsCumulativeFallback(t *testing.T) {
 		t.Fatalf("Parse() fallback costs = model %v, session %v; want 1500000", session.ModelCosts["gpt-5.6"], session.Cost.USD)
 	}
 	wantUsage := []model.Usage{{Model: "gpt-5.6", InputTokens: 300_000, OutputTokens: 400_000, InputIncludesCacheRead: true}}
-	if !reflect.DeepEqual(session.Usage, wantUsage) {
-		t.Fatalf("Parse().Usage = %#v, want full cumulative fallback %#v", session.Usage, wantUsage)
+	if !reflect.DeepEqual(usageByModel(session), wantUsage) {
+		t.Fatalf("Parse() usage by model = %#v, want full cumulative fallback %#v", usageByModel(session), wantUsage)
 	}
 }
 
@@ -2154,8 +2170,8 @@ func TestParseAttributesPerTurnUsageToActiveModel(t *testing.T) {
 		{Model: "gpt-5.4", InputTokens: 10, InputIncludesCacheRead: true},
 		{Model: "gpt-5.6-sol", InputTokens: 20, InputIncludesCacheRead: true},
 	}
-	if !reflect.DeepEqual(session.Usage, want) {
-		t.Fatalf("Parse().Usage = %#v, want %#v", session.Usage, want)
+	if !reflect.DeepEqual(usageByModel(session), want) {
+		t.Fatalf("Parse() usage by model = %#v, want %#v", usageByModel(session), want)
 	}
 	if session.Cost.USD != 50 || !session.Cost.Estimated {
 		t.Fatalf("Parse().Cost = %#v, want USD 50 estimated", session.Cost)
@@ -2219,8 +2235,8 @@ func TestParseSkipsOversizedRecordAndContinues(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
-	if len(session.Usage) != 1 || session.Usage[0].InputTokens != 3 {
-		t.Fatalf("Parse().Usage = %#v, want later cumulative usage", session.Usage)
+	if len(usageByModel(session)) != 1 || usageByModel(session)[0].InputTokens != 3 {
+		t.Fatalf("Parse() usage by model = %#v, want later cumulative usage", usageByModel(session))
 	}
 }
 
@@ -2257,8 +2273,8 @@ func TestParsePrefersCumulativeTotalWhenDeltasAreIncomplete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
-	if len(session.Usage) != 1 || session.Usage[0].InputTokens != 30 {
-		t.Fatalf("Parse().Usage = %#v, want final cumulative 30", session.Usage)
+	if len(usageByModel(session)) != 1 || usageByModel(session)[0].InputTokens != 30 {
+		t.Fatalf("Parse() usage by model = %#v, want final cumulative 30", usageByModel(session))
 	}
 	wantRequests := []model.RequestUsage{{
 		Offset: -1,
@@ -2285,8 +2301,8 @@ func TestParseSkipsNegativeTokenCount(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
-	if len(session.Usage) != 1 || session.Usage[0].InputTokens != 3 {
-		t.Fatalf("Parse().Usage = %#v, want only valid token count", session.Usage)
+	if len(usageByModel(session)) != 1 || usageByModel(session)[0].InputTokens != 3 {
+		t.Fatalf("Parse() usage by model = %#v, want only valid token count", usageByModel(session))
 	}
 }
 
@@ -2305,8 +2321,8 @@ func TestParseDoesNotAddReasoningToMaximumOutput(t *testing.T) {
 		t.Fatalf("Parse() error = %v", err)
 	}
 	want := []model.Usage{{Model: "gpt-5.4", OutputTokens: math.MaxInt64, InputIncludesCacheRead: true}}
-	if !reflect.DeepEqual(session.Usage, want) {
-		t.Fatalf("Parse().Usage = %#v, want reasoning included in maximum output %#v", session.Usage, want)
+	if !reflect.DeepEqual(usageByModel(session), want) {
+		t.Fatalf("Parse() usage by model = %#v, want reasoning included in maximum output %#v", usageByModel(session), want)
 	}
 }
 
@@ -3568,8 +3584,8 @@ func TestParseCounterSegmentsPreservesModelAttribution(t *testing.T) {
 		{Model: "gpt-5.6", InputTokens: 110, CacheReadTokens: 45, OutputTokens: 22, InputIncludesCacheRead: true},
 		{Model: "gpt-5.4", InputTokens: 40, CacheReadTokens: 20, OutputTokens: 8, InputIncludesCacheRead: true},
 	}
-	if !reflect.DeepEqual(session.Usage, want) {
-		t.Fatalf("usage = %#v, want %#v", session.Usage, want)
+	if !reflect.DeepEqual(usageByModel(session), want) {
+		t.Fatalf("usage = %#v, want %#v", usageByModel(session), want)
 	}
 	if len(session.Requests) != 3 {
 		t.Fatalf("requests = %#v, want clean, aggregate, clean", session.Requests)

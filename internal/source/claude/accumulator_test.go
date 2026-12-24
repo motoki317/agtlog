@@ -58,8 +58,8 @@ func TestFileAccumulatorFixtureParity(t *testing.T) {
 				parser.calculator.ApplySession(got)
 				got.Title = "Changed result"
 				attachSubagent(got, &model.Session{UpdatedAt: got.UpdatedAt.Add(time.Hour)})
-				if len(got.Usage) > 0 {
-					got.Usage[0].InputTokens++
+				if len(got.Requests) > 0 {
+					got.Requests[0].Usage.InputTokens++
 					got.Requests[0].MessageID = "changed-result"
 					got.Models[0] = "changed-model"
 				}
@@ -106,10 +106,9 @@ func TestFileAccumulatorFinishRebuildsAfterAppend(t *testing.T) {
 	}
 	for i, session := range results {
 		want := steps[i].want
-		if !reflect.DeepEqual(session.Usage, []model.Usage{want.Usage}) ||
-			!reflect.DeepEqual(session.Requests, []model.RequestUsage{want}) ||
+		if !reflect.DeepEqual(session.Requests, []model.RequestUsage{want}) ||
 			!reflect.DeepEqual(session.Models, []string{want.Usage.Model}) {
-			t.Errorf("step %d: usage = %#v, requests = %#v, models = %v, want only %#v", i, session.Usage, session.Requests, session.Models, want)
+			t.Errorf("step %d: requests = %#v, models = %v, want only %#v", i, session.Requests, session.Models, want)
 		}
 	}
 }

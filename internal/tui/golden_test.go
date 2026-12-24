@@ -77,7 +77,7 @@ func TestGoldenDetail(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	child := &model.Session{
 		ID: "scout", Agent: model.AgentClaude, Title: "Scout terrain", Models: []string{"claude-opus-4-8"},
-		Usage: []model.Usage{{InputTokens: 42_000, OutputTokens: 3_000}}, Cost: model.Cost{USD: 0.32},
+		Requests: []model.RequestUsage{{Usage: model.Usage{InputTokens: 42_000, OutputTokens: 3_000}}}, Cost: model.Cost{USD: 0.32},
 		Events: []model.Event{
 			{Kind: model.EventUser, Text: "Inspect the ridge"},
 			{Kind: model.EventAssistantText, Text: "The ridge is clear"},
@@ -87,7 +87,7 @@ func TestGoldenDetail(t *testing.T) {
 	parent := &model.Session{
 		ID: "route", Agent: model.AgentCodex, Path: "/workspace/starship/route.jsonl", CWD: "/workspace/starship", Project: "starship", Title: "Plan route",
 		Models: []string{"gpt-5.6-sol"}, GitBranch: "orbit/alpha", StartedAt: goldenNow.Add(-20 * time.Minute), UpdatedAt: goldenNow,
-		Usage: []model.Usage{{InputTokens: 120_000, OutputTokens: 8_000}}, Cost: model.Cost{USD: 0.84}, Subagents: []*model.Session{child},
+		Requests: []model.RequestUsage{{Usage: model.Usage{InputTokens: 120_000, OutputTokens: 8_000}}}, Cost: model.Cost{USD: 0.84}, Subagents: []*model.Session{child},
 		Events: []model.Event{
 			{Timestamp: goldenNow.Add(-14 * time.Minute), Kind: model.EventUser, Text: "Delegate the survey"},
 			{Timestamp: goldenNow.Add(-13 * time.Minute), Kind: model.EventThinking, Text: "Select a safe path"},
@@ -123,7 +123,7 @@ func TestGoldenItem(t *testing.T) {
 	session := &model.Session{
 		ID: "route", Agent: model.AgentClaude, Path: path, CWD: "/workspace/starship", Project: "starship", Title: "Plot route",
 		Models: []string{"claude-opus-4-8"}, GitBranch: "orbit/alpha", StartedAt: goldenNow.Add(-12 * time.Minute), UpdatedAt: goldenNow,
-		Usage: []model.Usage{{InputTokens: 64_000, OutputTokens: 4_000}}, Cost: model.Cost{USD: 0.48},
+		Requests: []model.RequestUsage{{Usage: model.Usage{InputTokens: 64_000, OutputTokens: 4_000}}}, Cost: model.Cost{USD: 0.48},
 		Events: []model.Event{
 			{Kind: model.EventUser, Text: "Adjust the lunar route"},
 			{Timestamp: goldenNow.Add(-5 * time.Minute), Kind: model.EventToolCall, Model: "claude-opus-4-8", ToolName: "Edit", ToolInput: "/workspace/starship/route.go", CallID: "call-route", AgentID: "agent-builder", ResultSummary: "route updated", Duration: 750 * time.Millisecond,

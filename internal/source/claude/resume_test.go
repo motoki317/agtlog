@@ -100,14 +100,14 @@ func TestPartCacheRetainsCostErrorAndSpeed(t *testing.T) {
 	}
 	assertUsage := func(session *model.Session, speed string) {
 		t.Helper()
-		if !session.HasError || len(session.Usage) != 3 || len(session.Requests) != 3 {
+		if !session.HasError || len(session.Requests) != 3 {
 			t.Fatalf("persisted error or dedup differs: %#v", session)
 		}
-		if session.Usage[0].CostUSD == nil || *session.Usage[0].CostUSD != 1.23 || session.ModelCosts["unknown-model"] != 1.23 {
-			t.Fatalf("persisted recorded cost differs: %#v / %#v", session.Usage[0], session.ModelCosts)
+		if session.Requests[0].Usage.CostUSD == nil || *session.Requests[0].Usage.CostUSD != 1.23 || session.ModelCosts["unknown-model"] != 1.23 {
+			t.Fatalf("persisted recorded cost differs: %#v / %#v", session.Requests[0].Usage, session.ModelCosts)
 		}
-		if session.Usage[2].Speed != speed || session.Requests[2].Usage.Speed != speed {
-			t.Fatalf("persisted speed = %q / %q, want %q", session.Usage[2].Speed, session.Requests[2].Usage.Speed, speed)
+		if session.Requests[2].Usage.Speed != speed {
+			t.Fatalf("persisted speed = %q, want %q", session.Requests[2].Usage.Speed, speed)
 		}
 	}
 	parser, parts := testParser(), newMemoryParts()

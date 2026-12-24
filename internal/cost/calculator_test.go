@@ -162,7 +162,6 @@ func TestApplySessionCodexPricesStoredRequestsIndividually(t *testing.T) {
 		Model: "gpt-5.6", InputTokens: 150_000, InputIncludesCacheRead: true,
 	}}
 	session := &model.Session{
-		Usage:    []model.Usage{{Model: "gpt-5.6", InputTokens: 300_000, InputIncludesCacheRead: true}},
 		Requests: []model.RequestUsage{request, request},
 	}
 

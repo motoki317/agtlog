@@ -90,7 +90,11 @@ func TestCostCursorLiveUpdate(t *testing.T) {
 			before.place(line)
 			key := before.focusKey()
 			replacement := cloneSession(before.session)
-			ledgerSession(replacement, nil, append([]model.Usage{{Model: "new-model", InputTokens: 400}}, replacement.Usage...)...)
+			usages := []model.Usage{{Model: "new-model", InputTokens: 400}}
+			for _, request := range replacement.Requests {
+				usages = append(usages, request.Usage)
+			}
+			ledgerSession(replacement, nil, usages...)
 			replacement.Subagents[1].UpdatedAt = m.now()
 			if target == "shrinking metadata" {
 				ledgerSession(replacement, nil)

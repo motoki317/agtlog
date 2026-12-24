@@ -214,8 +214,8 @@ func selectedModelLabel(session *model.Session, cost model.Cost) modelLabel {
 		}
 	} else {
 		tokens := make(map[string]int64)
-		for _, usage := range session.Usage {
-			tokens[usage.Model] += usage.TotalTokens()
+		for _, request := range session.Requests {
+			tokens[request.Usage.Model] += request.Usage.TotalTokens()
 		}
 		for _, candidate := range session.Models[1:] {
 			if tokens[candidate] > tokens[selected] {

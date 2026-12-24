@@ -116,7 +116,6 @@ func (s Source) parseNode(ctx context.Context, conversation conversationPath, cl
 		session.Project = filepath.Base(session.CWD)
 	}
 
-	usageIndexes := make(map[string]int)
 	var spawnCalls map[int]string
 	var promptSeen bool
 	size, err := readTranscript(ctx, root, 0, func(step transcriptStep, answered *toolCallRef, _ []byte, offset, _ int64) {
@@ -143,17 +142,9 @@ func (s Source) parseNode(ctx context.Context, conversation conversationPath, cl
 			session.ToolCalls += len(step.ToolCalls)
 			usage := step.usage()
 			session.Requests = append(session.Requests, model.RequestUsage{Offset: offset, Usage: usage, Unix: unix})
-			index, ok := usageIndexes[usage.Model]
-			if !ok {
-				index = len(session.Usage)
-				usageIndexes[usage.Model] = index
-				session.Usage = append(session.Usage, model.Usage{})
-				if usage.Model != "" {
-					session.Models = append(session.Models, usage.Model)
-				}
+			if usage.Model != "" && !slices.Contains(session.Models, usage.Model) {
+				session.Models = append(session.Models, usage.Model)
 			}
-			session.Usage[index] = session.Usage[index].Add(usage)
-			session.Usage[index].Model = usage.Model
 		case genericResult:
 			if answered != nil && answered.name == invokeSubagent {
 				if spawnCalls == nil {
