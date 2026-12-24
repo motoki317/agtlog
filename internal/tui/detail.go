@@ -208,7 +208,7 @@ func (d *detailState) build(pos anchor) {
 			d.lines = d.timelineLines()
 		}
 	}
-	d.rendered = layoutLines(d.lines, contentWidth(d.width)-d.gutterWidth())
+	d.rendered = layoutLines(d.lines, d.bodyWidth())
 	d.passive = d.lines[0].key == ""
 	d.newestLast = d.tab == tabTimeline || d.tab == tabSubagents && d.sort.newestLast()
 
@@ -288,6 +288,8 @@ func (d *detailState) gutterWidth() int {
 	return min(width+detailTimeGapWidth, contentWidth(d.width))
 }
 
+func (d *detailState) bodyWidth() int { return contentWidth(d.width) - d.gutterWidth() }
+
 func (d *detailState) gutter(row renderedRow) string {
 	width := d.gutterWidth()
 	if width == 0 {
@@ -306,7 +308,7 @@ func (d *detailState) gutter(row renderedRow) string {
 
 func (d *detailState) line(index int) panelLine {
 	row := d.rendered[index]
-	gutter, body := d.gutter(row), d.styles.line(row)
+	gutter, body := d.gutter(row), d.styles.line(row, d.bodyWidth())
 	return panelLine{gutter + body.plain, d.styles.muted.Render(gutter) + body.styled, d.gutterWidth()}
 }
 

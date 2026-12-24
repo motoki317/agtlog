@@ -86,7 +86,7 @@ func (i *itemView) frame() frame {
 	return frame{
 		width: i.width, height: i.height, styles: st, view: &i.viewState, back: true,
 		tabs: controlRow{st.heading(model.TerminalLine(itemLabel(i.event, i.agent), 96))}, path: i.path,
-		line: func(index int) panelLine { return st.line(i.rendered[index]) },
+		line: func(index int) panelLine { return st.line(i.rendered[index], contentWidth(i.width)) },
 	}.fit()
 }
 

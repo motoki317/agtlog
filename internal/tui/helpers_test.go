@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/motoki317/agtlog/internal/model"
+	"github.com/motoki317/agtlog/internal/source"
 )
 
 func TestMain(m *testing.M) {
@@ -71,8 +72,26 @@ func step(m Model, input tea.Msg) (Model, tea.Cmd) {
 			key = typed(v)
 		}
 		input = key
+	case source.SessionUpdate:
+		m, cmd := m.update(v)
+		if v.DiscoveryPartial || v.DiscoveryComplete {
+			return m, cmd
+		}
+		attribute, rest := splitOwnership(cmd)
+		m, _ = m.update(attribute())
+		return m, rest
 	}
 	return m.update(input)
+}
+
+// splitOwnership separates the attribution of a live update from what else the
+// update starts.
+func splitOwnership(cmd tea.Cmd) (attribute, rest tea.Cmd) {
+	msg := cmd()
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		return batch[0], batch[1]
+	}
+	return func() tea.Msg { return msg }, nil
 }
 
 func send(m Model, inputs ...tea.Msg) Model {

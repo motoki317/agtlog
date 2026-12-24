@@ -3263,8 +3263,11 @@ func TestExpandedToolHeaderStaysOnOneRowWhileBodyWraps(t *testing.T) {
 	if headerIndex+1 < len(detail.lines) {
 		headerEnd = detail.firstRenderedRow(headerIndex + 1)
 	}
-	if rows := detail.rendered[headerStart:headerEnd]; len(rows) != 1 || !rows[0].first || !strings.Contains(rows[0].text, "update_plan") || strings.Contains(rows[0].text, input) || ansi.StringWidth(rows[0].text) != contentWidth(detail.width)-detail.gutterWidth() {
-		t.Fatalf("tool header rows = %#v, want one first viewport-width row without duplicated input", rows)
+	if rows := detail.rendered[headerStart:headerEnd]; len(rows) != 1 || !rows[0].first {
+		t.Fatalf("tool header rows = %#v, want one first row", rows)
+	}
+	if header := detail.line(headerStart).plain; !strings.Contains(header, "update_plan") || strings.Contains(header, input) || ansi.StringWidth(header) != contentWidth(detail.width) {
+		t.Fatalf("tool header = %q, want a viewport-width row without duplicated input", header)
 	}
 
 	for _, body := range []string{input, output} {

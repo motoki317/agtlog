@@ -781,7 +781,7 @@ func TestSessionUpdateReattributesOwnershipAcrossFullSet(t *testing.T) {
 		ID: "session-earlier", Agent: model.AgentClaude, Path: "/workspace/earlier.jsonl",
 		StartedAt: started, Requests: []model.RequestUsage{request},
 	}
-	_, _ = m.Update(source.SessionUpdate{Sessions: []*model.Session{earlier}})
+	send(m, source.SessionUpdate{Sessions: []*model.Session{earlier}})
 
 	if earlier.DuplicatedCount != 0 || currentOwner.DuplicatedCount != 1 || replay.DuplicatedCount != 1 ||
 		len(currentOwner.DuplicatedOwners) != 1 || len(replay.DuplicatedOwners) != 1 ||
@@ -829,12 +829,33 @@ func TestSessionUpdateReattributesOwnershipAfterOriginMutation(t *testing.T) {
 	replacement := cloneSession(origin)
 	replacement.StartedAt = started.Add(2 * time.Minute)
 
-	_, _ = m.Update(source.SessionUpdate{Sessions: []*model.Session{replacement}})
+	send(m, source.SessionUpdate{Sessions: []*model.Session{replacement}})
 
 	if replay.DuplicatedCount != 0 || replacement.DuplicatedCount != 1 ||
 		len(replacement.DuplicatedOwners) != 1 ||
 		replacement.DuplicatedOwners[0].SessionID != replay.ID {
 		t.Fatalf("mutated-origin attribution = replacement %#v, replay %#v; want replay to become owner", replacement, replay)
+	}
+}
+
+func TestLiveUpdateKeepsTheNewestAttribution(t *testing.T) {
+	request := model.RequestUsage{MessageID: "message-shared", RequestID: "request-shared", USD: 0.25}
+	origin := &model.Session{ID: "origin", Path: "/workspace/origin.jsonl", StartedAt: goldenNow, Requests: []model.RequestUsage{request}}
+	replay := &model.Session{ID: "replay", Path: "/workspace/replay.jsonl", StartedAt: goldenNow.Add(time.Minute), Requests: []model.RequestUsage{request}}
+	source.AttributeOwnership([]*model.Session{origin, replay})
+	m := NewModel([]*model.Session{origin, replay}, nil)
+
+	grown := cloneSession(replay)
+	grown.Requests, grown.DuplicatedCount = []model.RequestUsage{request, model.RequestUsage{MessageID: "message-own"}}, 0
+	m, older := m.update(source.SessionUpdate{RemovedPaths: []string{origin.Path}})
+	m, newer := m.update(source.SessionUpdate{Sessions: []*model.Session{origin, grown}})
+	if grown.DuplicatedCount != 1 {
+		t.Fatal("a changed session shows its gross cost until the attribution arrives")
+	}
+	for _, result := range []tea.Msg{newer(), older()} {
+		if m = send(m, result); grown.DuplicatedCount != 1 || replay.DuplicatedCount != 1 || len(grown.DuplicatedRequests) != 2 {
+			t.Fatalf("a stale attribution replaces a newer one: %+v", grown)
+		}
 	}
 }
 
@@ -1199,16 +1220,21 @@ func TestNewerDetailLoadSupersedesOlderResult(t *testing.T) {
 }
 
 func TestAgeTickRefreshesRelativeAge(t *testing.T) {
-	now := time.Date(2026, 1, 2, 6, 0, 30, 0, time.UTC)
-	m := newModelWithClock([]*model.Session{{ID: "lunar", UpdatedAt: time.Date(2026, 1, 2, 6, 0, 0, 0, time.UTC)}}, nil, func() time.Time { return now })
-	if !strings.Contains(m.View().Content, "now") {
-		t.Fatalf("initial view missing now age:\n%s", m.View().Content)
-	}
-	now = now.Add(2 * time.Minute)
+	started := time.Date(2026, 1, 2, 6, 0, 0, 0, time.UTC)
+	lunar := &model.Session{ID: "lunar", UpdatedAt: started, Events: []model.Event{{Timestamp: started, Kind: model.EventUser, Text: "Survey"}}}
+	lunar.Subagents = []*model.Session{{ID: "scout", UpdatedAt: started}}
+	for _, open := range [][]tea.Msg{nil, {"enter"}, {"enter", use("Subagents (1)")}, {"enter", use("Overview")}} {
+		now := started.Add(30 * time.Second)
+		m := send(newModelWithClock([]*model.Session{lunar}, nil, func() time.Time { return now }), open...)
+		if !strings.Contains(view(m), "now") {
+			t.Fatalf("initial view missing now age:\n%s", view(m))
+		}
+		now = now.Add(2 * time.Minute)
 
-	m = send(m, ageTickMsg{})
-	if !strings.Contains(m.View().Content, "2m") {
-		t.Fatalf("ticked view missing updated age:\n%s", m.View().Content)
+		m = send(m, ageTickMsg{})
+		if !strings.Contains(view(m), "2m") {
+			t.Fatalf("ticked view missing updated age:\n%s", view(m))
+		}
 	}
 }
 
