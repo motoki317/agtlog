@@ -43,6 +43,6 @@ func (m *Model) helpFrame() frame {
 	return frame{
 		width: m.width, height: m.height, styles: st, view: &m.help, back: true,
 		tabs: controlRow{st.heading("Help")},
-		line: func(i int) panelLine { return st.line(rows[i]) },
+		line: func(i int) panelLine { return st.line(rows[i], contentWidth(m.width)) },
 	}.fit()
 }

@@ -63,7 +63,7 @@ func layoutLines(lines []detailLine, width int) []renderedRow {
 			owner = len(rows)
 		}
 		for part, text := range line.wrap(max(1, width)) {
-			rows = append(rows, renderedRow{line, owner, fitPlain(text, width, false), part == 0})
+			rows = append(rows, renderedRow{line, owner, text, part == 0})
 		}
 	}
 	return rows
@@ -71,9 +71,7 @@ func layoutLines(lines []detailLine, width int) []renderedRow {
 
 func (l *detailLine) wrap(width int) []string {
 	switch {
-	case l.metrics != "":
-		return []string{composeMetricRow(l.text, l.metrics, width)}
-	case l.nowrap || cells.StringWidth(l.text) <= width:
+	case l.metrics != "" || l.nowrap || cells.StringWidth(l.text) <= width:
 		return []string{l.text}
 	case l.hang == 0:
 		return strings.Split(cells.Hardwrap(l.text, width, true), "\n")
@@ -164,7 +162,11 @@ func renderStyleCells(line string, base lipgloss.Style, cells []styleCell) strin
 
 // line colors only the label and mutes the metrics. The rest of the row keeps the
 // role's base style, so a long timeline does not become one color.
-func (s styles) line(row renderedRow) panelLine {
+//
+// The row is fitted here and not in layoutLines, because a long timeline draws
+// only a few of its rows.
+func (s styles) line(row renderedRow, width int) panelLine {
+	row.text = composeMetricRow(row.text, row.line.metrics, width)
 	return panelLine{plain: row.text, styled: s.renderLine(row)}
 }
 

@@ -460,7 +460,7 @@ func (m *Model) topFrame() frame {
 	}
 	if m.passive {
 		f.rows = append(f.rows, controlRow{{}}) // Sets the text off from the controls.
-		f.line = func(i int) panelLine { return st.line(m.text[i]) }
+		f.line = func(i int) panelLine { return st.line(m.text[i], width) }
 	} else if m.tab == topCost {
 		columns := m.costs.columns(width, true)
 		f.rows = append(f.rows, st.headers(columns, nil))
