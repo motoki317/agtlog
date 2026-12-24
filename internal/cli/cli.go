@@ -28,7 +28,7 @@ type nodeDetailRegistry interface {
 }
 
 type detailReleaser interface {
-	ReleaseDetail(*model.Session)
+	ReleaseNodeDetail(*model.Session)
 }
 
 type commandDiagnostic struct {

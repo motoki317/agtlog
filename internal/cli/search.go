@@ -8,6 +8,7 @@ import (
 	"io"
 	"path/filepath"
 	"regexp"
+	"regexp/syntax"
 	"runtime"
 	"slices"
 	"strings"
@@ -66,6 +67,8 @@ type textMatcher struct {
 	foldsBeyondASCII bool
 	regex            *regexp.Regexp
 	caseSensitive    bool
+	// required matches a literal that every match of regex contains.
+	required *textMatcher
 }
 
 func runSearch(ctx context.Context, args []string, help io.Writer, factory RegistryFactory) (any, string, error) {
@@ -438,78 +441,82 @@ func searchResponseFits(response SearchResponse) bool {
 
 func scanCandidate(ctx context.Context, registry Registry, candidate searchCandidate, matcher textMatcher, kinds map[model.EventKind]bool, snippet, capHits int) candidateResult {
 	result := candidateResult{index: candidate.index, complete: true}
-	if releaser, ok := registry.(detailReleaser); ok {
-		defer releaser.ReleaseDetail(candidate.start.session)
-	}
+	releaser, releases := registry.(detailReleaser)
 	failedPaths := make(map[string]bool)
 	loadedPaths := make(map[string]bool)
 	for _, node := range candidate.nodes {
 		path := node.session.PhysicalPath()
-		if loadedPaths[path] {
-			continue
-		}
-		loadedPaths[path] = true
-		if err := loadNodeDetail(ctx, registry, node.session); err != nil {
-			if ctx.Err() != nil {
-				result.err = ctx.Err()
-				result.complete = false
-				return result
-			}
-			result.err = err
-			result.complete = false
-			failedPaths[path] = true
-			result.warnings = append(result.warnings, Warning{Code: "unreadable_session", Message: fmt.Sprintf("could not read %s session: %v", node.session.Agent, err), Ref: node.ref})
-			continue
-		}
-	}
-	for _, node := range candidate.nodes {
-		if failedPaths[node.session.PhysicalPath()] {
-			continue
-		}
-		if err := ctx.Err(); err != nil {
-			result.err = err
-			result.complete = false
-			return result
-		}
-		result.scanned++
-		matchedSession := false
-		for index, event := range node.session.Events {
-			kindName, valid := wireEventKind(event.Kind)
-			if !valid {
-				result.err = unmappedEventKindError(event.Kind)
-				result.fatal = true
-				result.complete = false
-				return result
-			}
-			if kinds != nil && !kinds[event.Kind] {
-				continue
-			}
-			for _, field := range eventSearchFields(event) {
-				start, end, count, ok := matcher.find(field.text)
-				if !ok {
-					continue
-				}
-				matchedSession = true
-				result.hits = append(result.hits, SearchHit{
-					Session: HitSession{Ref: node.ref, Agent: string(node.session.Agent), Project: node.session.Project, Title: node.session.Title, UpdatedAt: timestamp(node.session.UpdatedAt)},
-					Event:   HitEvent{Index: index, Timestamp: timestamp(event.Timestamp), Kind: kindName, Tool: event.ToolName},
-					Field:   field.name,
-					Range:   [2]int{start, end},
-					Snippet: matchSnippet(field.text, start, end, snippet),
-					Matches: count,
-				})
-				if capHits > 0 && len(result.hits) >= capHits {
+		if !loadedPaths[path] {
+			loadedPaths[path] = true
+			if err := loadNodeDetail(ctx, registry, node.session); err != nil {
+				if ctx.Err() != nil {
+					result.err = ctx.Err()
 					result.complete = false
-					result.matched++
 					return result
 				}
+				result.err = err
+				result.complete = false
+				failedPaths[path] = true
+				result.warnings = append(result.warnings, Warning{Code: "unreadable_session", Message: fmt.Sprintf("could not read %s session: %v", node.session.Agent, err), Ref: node.ref})
 			}
 		}
-		if matchedSession {
-			result.matched++
+		// After the cap, the remaining logs still load, so that an unreadable one
+		// is reported wherever the page ends.
+		if !failedPaths[path] && (capHits == 0 || len(result.hits) < capHits) {
+			if err := ctx.Err(); err != nil {
+				result.err = err
+				result.complete = false
+				return result
+			}
+			result.scanNode(node, matcher, kinds, snippet, capHits)
+			if result.fatal {
+				return result
+			}
+		}
+		if releases {
+			releaser.ReleaseNodeDetail(node.session)
 		}
 	}
 	return result
+}
+
+func (result *candidateResult) scanNode(node graphNode, matcher textMatcher, kinds map[model.EventKind]bool, snippet, capHits int) {
+	result.scanned++
+	matchedSession := false
+	for index, event := range node.session.Events {
+		kindName, valid := wireEventKind(event.Kind)
+		if !valid {
+			result.err = unmappedEventKindError(event.Kind)
+			result.fatal = true
+			result.complete = false
+			return
+		}
+		if kinds != nil && !kinds[event.Kind] {
+			continue
+		}
+		for _, field := range eventSearchFields(event) {
+			start, end, count, ok := matcher.find(field.text)
+			if !ok {
+				continue
+			}
+			if !matchedSession {
+				matchedSession = true
+				result.matched++
+			}
+			result.hits = append(result.hits, SearchHit{
+				Session: HitSession{Ref: node.ref, Agent: string(node.session.Agent), Project: node.session.Project, Title: node.session.Title, UpdatedAt: timestamp(node.session.UpdatedAt)},
+				Event:   HitEvent{Index: index, Timestamp: timestamp(event.Timestamp), Kind: kindName, Tool: event.ToolName},
+				Field:   field.name,
+				Range:   [2]int{start, end},
+				Snippet: matchSnippet(field.text, start, end, snippet),
+				Matches: count,
+			})
+			if capHits > 0 && len(result.hits) >= capHits {
+				result.complete = false
+				return
+			}
+		}
+	}
 }
 
 func eventSearchFields(event model.Event) []searchableField {
@@ -548,7 +555,43 @@ func newTextMatcher(pattern string, regex, caseSensitive bool) (textMatcher, err
 		return textMatcher{}, UsageError("invalid regular expression: " + err.Error())
 	}
 	matcher.regex = compiled
+	// Go skips to a literal prefix by itself, but a prefix with foldable letters
+	// is not literal to it.
+	if prefix, _ := compiled.LiteralPrefix(); prefix == "" {
+		parsed, err := syntax.Parse(expression, syntax.Perl)
+		if err != nil {
+			return textMatcher{}, UsageError("invalid regular expression: " + err.Error())
+		}
+		if literal := requiredLiteral(parsed); literal != "" {
+			required, _ := newTextMatcher(literal, false, false)
+			matcher.required = &required
+		}
+	}
 	return matcher, nil
+}
+
+// requiredLiteral returns the longest literal that it finds in every match of
+// expression, up to case folding, or "" if it finds none.
+func requiredLiteral(expression *syntax.Regexp) string {
+	switch expression.Op {
+	case syntax.OpLiteral:
+		return string(expression.Rune)
+	case syntax.OpCapture, syntax.OpPlus:
+		return requiredLiteral(expression.Sub[0])
+	case syntax.OpRepeat:
+		if expression.Min > 0 {
+			return requiredLiteral(expression.Sub[0])
+		}
+	case syntax.OpConcat:
+		longest := ""
+		for _, part := range expression.Sub {
+			if literal := requiredLiteral(part); len(literal) > len(longest) {
+				longest = literal
+			}
+		}
+		return longest
+	}
+	return ""
 }
 
 func (matcher textMatcher) find(value string) (int, int, int, bool) {
@@ -556,6 +599,11 @@ func (matcher textMatcher) find(value string) (int, int, int, bool) {
 		return 0, 0, 0, false
 	}
 	if matcher.regex != nil {
+		if matcher.required != nil {
+			if _, _, _, found := matcher.required.find(value); !found {
+				return 0, 0, 0, false
+			}
+		}
 		first := matcher.regex.FindStringIndex(value)
 		if first == nil {
 			return 0, 0, 0, false
