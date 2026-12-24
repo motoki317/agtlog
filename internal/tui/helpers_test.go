@@ -8,11 +8,10 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/motoki317/agtlog/internal/model"
-	"github.com/muesli/termenv"
 )
 
 func TestMain(m *testing.M) {
@@ -20,10 +19,22 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-var keys = map[string]tea.KeyMsg{
-	"up": {Type: tea.KeyUp}, "down": {Type: tea.KeyDown}, "left": {Type: tea.KeyLeft}, "right": {Type: tea.KeyRight},
-	"tab": {Type: tea.KeyTab}, "shift+tab": {Type: tea.KeyShiftTab}, "enter": {Type: tea.KeyEnter}, "esc": {Type: tea.KeyEsc},
-	"backspace": {Type: tea.KeyBackspace}, "ctrl+h": {Type: tea.KeyCtrlH}, "space": {Type: tea.KeySpace, Runes: []rune(" ")}, "ctrl+c": {Type: tea.KeyCtrlC},
+var keys = map[string]tea.KeyPressMsg{
+	"up": {Code: tea.KeyUp}, "down": {Code: tea.KeyDown}, "left": {Code: tea.KeyLeft}, "right": {Code: tea.KeyRight},
+	"tab": {Code: tea.KeyTab}, "shift+tab": {Code: tea.KeyTab, Mod: tea.ModShift}, "enter": {Code: tea.KeyEnter}, "esc": {Code: tea.KeyEscape},
+	"backspace": {Code: tea.KeyBackspace}, "ctrl+h": {Code: 'h', Mod: tea.ModCtrl}, "space": typed(" "), "ctrl+c": {Code: 'c', Mod: tea.ModCtrl},
+}
+
+func typed(text string) tea.KeyPressMsg {
+	return tea.KeyPressMsg{Code: []rune(text)[0], Text: text}
+}
+
+// newStyles has every color of a theme, and no escape sequences without one.
+func newStyles(theme ...Theme) styles {
+	if len(theme) == 0 {
+		return styles{}
+	}
+	return stylesFor(theme[0], colorprofile.TrueColor)
 }
 
 // use runs the control with this name.
@@ -43,7 +54,7 @@ func step(m Model, input tea.Msg) (Model, tea.Cmd) {
 		}
 		c, ok := findControl(&m, string(v))
 		if !ok {
-			panic(fmt.Sprintf("no control %q:\n%s", v, ansi.Strip(m.View())))
+			panic(fmt.Sprintf("no control %q:\n%s", v, ansi.Strip(m.View().Content)))
 		}
 		cmd := c.run(&m)
 		m.layout()
@@ -57,7 +68,7 @@ func step(m Model, input tea.Msg) (Model, tea.Cmd) {
 	case string:
 		key, ok := keys[v]
 		if !ok {
-			key = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(v)}
+			key = typed(v)
 		}
 		input = key
 	}
@@ -117,10 +128,10 @@ func (d *detailState) eventRow(index int) int {
 	return -1
 }
 
-func view(m Model) string { return ansi.Strip(m.View()) }
+func view(m Model) string { return ansi.Strip(m.View().Content) }
 
 func leftClick(x, y int) tea.MouseMsg {
-	return tea.MouseMsg{X: x, Y: y, Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft}
+	return tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseLeft}
 }
 
 func clickOnRow(d *detailState, index int) tea.MouseMsg {
@@ -137,20 +148,12 @@ func clickOn(t testing.TB, m Model, text string) tea.MouseMsg {
 		}
 	}
 	t.Fatalf("missing %q:\n%s", text, view(m))
-	return tea.MouseMsg{}
+	return nil
 }
 
 func clickText(t testing.TB, m Model, text string) Model {
 	t.Helper()
 	return send(m, clickOn(t, m, text))
-}
-
-func trueColor(t *testing.T) {
-	t.Helper()
-	unsetEnv(t, "NO_COLOR")
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
 }
 
 // inputModel lists flight-000 to the newest, which has an event and, but for

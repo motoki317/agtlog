@@ -4,8 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
+	"charm.land/lipgloss/v2"
 	"github.com/motoki317/agtlog/internal/model"
 )
 
@@ -74,15 +73,15 @@ func (l *detailLine) wrap(width int) []string {
 	switch {
 	case l.metrics != "":
 		return []string{composeMetricRow(l.text, l.metrics, width)}
-	case l.nowrap || ansi.StringWidth(l.text) <= width:
+	case l.nowrap || cells.StringWidth(l.text) <= width:
 		return []string{l.text}
 	case l.hang == 0:
-		return strings.Split(ansi.Hardwrap(l.text, width, true), "\n")
+		return strings.Split(cells.Hardwrap(l.text, width, true), "\n")
 	case l.hang > width/2:
 		return wordWrapRows(l.text, width)
 	}
-	rows := wordWrapRows(ansi.TruncateLeft(l.text, l.hang, ""), width-l.hang)
-	head := ansi.Truncate(l.text, l.hang, "")
+	rows := wordWrapRows(cells.TruncateLeft(l.text, l.hang, ""), width-l.hang)
+	head := truncate(l.text, l.hang, "")
 	for i := range rows {
 		rows[i] = head + rows[i]
 		head = strings.Repeat(" ", l.hang)
@@ -93,12 +92,12 @@ func (l *detailLine) wrap(width int) []string {
 func wordWrapRows(value string, width int) []string {
 	var rows []string
 	protected := strings.ReplaceAll(value, " × $", "\u00a0×\u00a0$")
-	for _, row := range strings.Split(ansi.Wordwrap(protected, width, ""), "\n") {
-		if ansi.StringWidth(row) <= width {
+	for _, row := range strings.Split(cells.Wordwrap(protected, width, ""), "\n") {
+		if cells.StringWidth(row) <= width {
 			rows = append(rows, strings.ReplaceAll(row, "\u00a0", " "))
 			continue
 		}
-		for _, hardwrapped := range strings.Split(ansi.Hardwrap(row, width, true), "\n") {
+		for _, hardwrapped := range strings.Split(cells.Hardwrap(row, width, true), "\n") {
 			rows = append(rows, strings.ReplaceAll(hardwrapped, "\u00a0", " "))
 		}
 	}
@@ -117,7 +116,7 @@ func fieldLines(groups ...[]field) []detailLine {
 	for _, group := range groups {
 		for _, f := range group {
 			if f.value != "" {
-				hang = max(hang, ansi.StringWidth(f.label)+2)
+				hang = max(hang, cells.StringWidth(f.label)+2)
 			}
 		}
 	}
@@ -180,7 +179,7 @@ func (s styles) renderLine(row renderedRow) string {
 		if line.agent != "" {
 			value = s.agentStyle(line.agent)
 		}
-		label := ansi.Truncate(text, line.hang, "")
+		label := truncate(text, line.hang, "")
 		return s.muted.Render(label) + value.Render(strings.TrimPrefix(text, label))
 	}
 	if line.role == detailSecondary && line.label != "" {

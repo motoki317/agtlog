@@ -3,9 +3,8 @@ package tui
 import (
 	"slices"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/motoki317/agtlog/internal/model"
 )
 
@@ -85,17 +84,17 @@ func (row controlRow) wrap(width int) []controlRow {
 		}
 		need := 0
 		for _, c := range row[i:end] {
-			need += c.gap + ansi.StringWidth(c.text)
+			need += c.gap + cells.StringWidth(c.text)
 		}
 		if row[0].gap-c.gap+need > width {
-			need = c.gap + ansi.StringWidth(c.text)
+			need = c.gap + cells.StringWidth(c.text)
 		}
 		if i == 0 || x+need > width {
 			lines = append(lines, nil)
 			x = row[0].gap - c.gap
 		}
 		lines[len(lines)-1] = append(lines[len(lines)-1], c)
-		x += c.gap + ansi.StringWidth(c.text)
+		x += c.gap + cells.StringWidth(c.text)
 	}
 	return lines
 }
@@ -150,7 +149,7 @@ func (f frame) focused() (control, bool) {
 	return rows[row][column], true
 }
 
-func (f frame) arrow(key tea.KeyType) {
+func (f frame) arrow(key string) {
 	v, rows := f.view, f.focusable()
 	row, column, found := f.locate(rows)
 	focus := func(row, column int) {
@@ -162,15 +161,15 @@ func (f frame) arrow(key tea.KeyType) {
 	}
 	if v.onControl && found {
 		switch key {
-		case tea.KeyLeft:
+		case "left":
 			focus(row, max(0, column-1))
-		case tea.KeyRight:
+		case "right":
 			focus(row, min(column+1, len(rows[row])-1))
-		case tea.KeyUp:
+		case "up":
 			if row > 0 {
 				focus(row-1, 0)
 			}
-		case tea.KeyDown:
+		case "down":
 			focus(row+1, 0)
 		}
 		return
@@ -180,18 +179,18 @@ func (f frame) arrow(key tea.KeyType) {
 		mark = f.fold(v.cursor)
 	}
 	switch {
-	case key == tea.KeyDown:
+	case key == "down":
 		v.move(1)
-	case key == tea.KeyUp && v.cursor > 0:
+	case key == "up" && v.cursor > 0:
 		v.move(-1)
-	case key == tea.KeyRight:
+	case key == "right":
 		if mark.expandable && !mark.expanded {
 			f.toggleFold()
 		}
-	case key == tea.KeyLeft && mark.expanded:
+	case key == "left" && mark.expanded:
 		f.toggleFold()
 	case len(rows) == 0:
-	case key == tea.KeyLeft:
+	case key == "left":
 		if found || len(rows) > 1 {
 			focus(row, column)
 		}

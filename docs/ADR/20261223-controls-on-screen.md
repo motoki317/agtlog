@@ -49,10 +49,8 @@ top screen with nothing left to undo, it quits. An `esc` within 500 ms of leavin
 on the top screen, and neither do its repeats while the key is held. One press too many on the way back
 therefore loses neither the filter nor the app.
 
-**An escape sequence is joined before Bubble Tea reads it.** Every arrow and wheel event starts with
-the same byte as `esc`. If a slow connection splits that sequence, Bubble Tea v1 reports `esc`, which
-would leave the screen. agtlog waits up to 50 ms for the rest of an unfinished sequence. Bubble Tea v2
-does the same, so we can remove this reader after upgrading.
+**A split escape sequence is not an `esc`.** Every arrow and wheel event starts with the same byte as
+`esc`, and a slow connection can split it. Bubble Tea v2 waits 50 ms for the rest.
 
 This record supersedes One input model. It replaces the keys, but not the other rules, of
 [Table sorting](./20260722-table-sorting.md), [Bulk fold default](./20260723-bulk-fold-default.md), and

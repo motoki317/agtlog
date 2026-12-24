@@ -3,7 +3,7 @@ package tui
 import (
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/motoki317/agtlog/internal/model"
 )
 
@@ -26,63 +26,85 @@ func (m *Model) frame() frame {
 	}
 }
 
-func (m *Model) updateKey(msg tea.KeyMsg) tea.Cmd {
-	f := m.frame()
-	if f.view.focuses(filterField) && m.typeFilter(msg) {
+func (m *Model) updateKey(msg tea.KeyPressMsg) tea.Cmd {
+	f, name := m.frame(), keyName(msg)
+	if f.view.focuses(filterField) && m.typeFilter(name, msg.Text) {
 		return nil
 	}
-	if msg.Type == tea.KeyEsc {
-		// Two quick presses arrive as one esc with Alt.
+	switch name {
+	case "esc", "alt+esc": // Two quick presses arrive as one esc with Alt.
 		return m.escape(f)
-	}
-	if msg.Alt || msg.Paste {
-		return nil
-	}
-	switch msg.Type {
-	case tea.KeyCtrlC:
+	case "ctrl+c":
 		return tea.Quit
-	case tea.KeyUp, tea.KeyDown, tea.KeyLeft, tea.KeyRight:
-		f.arrow(msg.Type)
-	case tea.KeyTab, tea.KeyShiftTab:
+	case "up", "down", "left", "right":
+		f.arrow(name)
+	case "tab", "shift+tab":
 		step := 1
-		if msg.Type == tea.KeyShiftTab {
+		if name == "shift+tab" {
 			step = len(f.tabs) - 1
 		}
 		if next := f.tabs[(f.view.tab+step)%len(f.tabs)]; next.run != nil {
 			return next.run(m)
 		}
-	case tea.KeyEnter:
+	case "enter":
 		if c, ok := f.focused(); ok {
 			return c.run(m)
 		}
 		if f.open != nil {
 			return f.open(m)
 		}
-	case tea.KeyRunes:
-		if string(msg.Runes) == "?" {
+	default:
+		if msg.Text == "?" {
 			m.toggleHelp()
 		}
 	}
 	return nil
 }
 
+// keyName undoes what only terminals with the Kitty keyboard protocol tell apart.
+func keyName(msg tea.KeyPressMsg) string {
+	key := msg.Key()
+	switch key.Code {
+	case tea.KeyEnter, tea.KeyKpEnter, tea.KeyBackspace, tea.KeyEscape:
+		key.Mod &= tea.ModAlt
+	}
+	switch name := key.Keystroke(); name {
+	case "ctrl+[":
+		return "esc"
+	case "ctrl+i":
+		return "tab"
+	case "ctrl+m":
+		return "enter"
+	default:
+		return name
+	}
+}
+
 // typeFilter handles the keys that mean something else in the filter field.
-func (m *Model) typeFilter(msg tea.KeyMsg) bool {
-	text := []rune(m.filter)
+func (m *Model) typeFilter(name, text string) bool {
 	switch {
-	case msg.Alt:
-		return false
-	case msg.Type == tea.KeyRunes || msg.Type == tea.KeySpace:
-		text = append(text, []rune(model.TerminalText(string(msg.Runes)))...)
-		m.setFilter(string(text[:min(len(text), filterRunes)]))
-	case msg.Type == tea.KeyBackspace || msg.Type == tea.KeyCtrlH: // Some terminals send ^H.
-		m.setFilter(string(text[:max(0, len(text)-1)]))
-	case msg.Type == tea.KeyEnter:
+	case text != "":
+		m.appendFilter(text)
+	case name == "backspace" || name == "ctrl+h": // Some terminals send ^H.
+		filter := []rune(m.filter)
+		m.setFilter(string(filter[:max(0, len(filter)-1)]))
+	case name == "enter":
 		m.onControl = false
 	default:
 		return false
 	}
 	return true
+}
+
+func (m *Model) appendFilter(text string) {
+	filter := []rune(m.filter + model.TerminalText(text))
+	m.setFilter(string(filter[:min(len(filter), filterRunes)]))
+}
+
+func (m *Model) paste(text string) {
+	if m.frame().view.focuses(filterField) {
+		m.appendFilter(text)
+	}
 }
 
 func (m *Model) escape(f frame) tea.Cmd {
@@ -102,14 +124,18 @@ func (m *Model) escape(f frame) tea.Cmd {
 	return nil
 }
 
-func (m *Model) updateMouse(mouse tea.MouseMsg) tea.Cmd {
-	switch mouse.Button {
-	case tea.MouseButtonWheelUp:
-		m.frame().view.move(-1)
-	case tea.MouseButtonWheelDown:
-		m.frame().view.move(1)
-	case tea.MouseButtonLeft:
-		if mouse.Action != tea.MouseActionRelease {
+func (m *Model) updateMouse(msg tea.MouseMsg) tea.Cmd {
+	mouse := msg.Mouse()
+	switch msg.(type) {
+	case tea.MouseWheelMsg:
+		switch mouse.Button {
+		case tea.MouseWheelUp:
+			m.frame().view.move(-1)
+		case tea.MouseWheelDown:
+			m.frame().view.move(1)
+		}
+	case tea.MouseReleaseMsg:
+		if mouse.Button != tea.MouseLeft {
 			return nil
 		}
 		h := hit{x: mouse.X, y: mouse.Y}

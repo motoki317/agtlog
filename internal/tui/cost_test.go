@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/model"
@@ -316,7 +316,7 @@ func TestCostRowsInsideASessionOpenIt(t *testing.T) {
 }
 
 func TestCostColorsNameAnAgent(t *testing.T) {
-	trueColor(t)
+	unsetEnv(t, "NO_COLOR")
 	st := newStyles(themes["default"])
 	claude, neutral, plain := st.agentStyle(model.AgentClaude), st.muted, st.row
 	child := paidSession("Moon", model.AgentClaude, map[string]float64{"atlas": 1})
@@ -335,12 +335,12 @@ func TestCostColorsNameAnAgent(t *testing.T) {
 	} {
 		color, _, _ := strings.Cut(test.want.Render("x"), "x")
 		found := false
-		for _, line := range strings.Split(test.View(), "\n") {
+		for _, line := range strings.Split(test.View().Content, "\n") {
 			before, _, ok := strings.Cut(line, test.text)
 			found = found || ok && strings.Contains(ansi.Strip(line), test.line) && strings.HasSuffix(strings.TrimRight(before, " ▾"), color)
 		}
 		if !found {
-			t.Errorf("no row %q has %q in %q:\n%s", test.line, test.text, color, ansi.Strip(test.View()))
+			t.Errorf("no row %q has %q in %q:\n%s", test.line, test.text, color, ansi.Strip(test.View().Content))
 		}
 	}
 }
