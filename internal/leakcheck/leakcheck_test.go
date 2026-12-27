@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"go.yaml.in/yaml/v2"
+	"go.yaml.in/yaml/v4"
 )
 
 var allowlist = map[string]bool{
@@ -139,7 +139,7 @@ func kubeconfigNames() []string {
 				} `yaml:"context"`
 			} `yaml:"contexts"`
 		}
-		_ = yaml.Unmarshal(data, &config)
+		_ = yaml.Load(data, &config, yaml.WithUniqueKeys(false))
 		for _, entry := range slices.Concat(config.Clusters, config.Users) {
 			names = append(names, entry.Name)
 		}
