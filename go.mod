@@ -10,7 +10,7 @@ require (
 	github.com/charmbracelet/x/exp/golden v0.1.0
 	github.com/json-iterator/go v1.1.12
 	github.com/sahilm/fuzzy v0.1.3
-	go.yaml.in/yaml/v2 v2.4.5
+	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/term v0.49.0
 	golang.org/x/text v0.45.0
 )
