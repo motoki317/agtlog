@@ -44,21 +44,32 @@ func runShow(ctx context.Context, args []string, help io.Writer, factory Registr
 	if err != nil {
 		return nil, "", err
 	}
-	roots, diagnostics, err := registry.DiscoverWithDiagnostics(ctx)
-	if err != nil {
-		return nil, "", runtimeError("internal", err.Error())
-	}
-	_, nodes, commandDiags := addressableGraph(roots, commandDiagnostics(diagnostics))
-	selected, err := resolveSelector(selector, nodes, commandDiags)
-	if err != nil {
-		return nil, "", err
-	}
-	if options.noEvents {
-		response, buildErr := buildShowResponse(selected, nodes, options)
-		return response, options.common.format, buildErr
-	}
-	if err := registry.LoadNodeDetail(ctx, selected.session); err != nil {
-		return nil, "", runtimeError("unreadable_session", "the selected session could not be read: "+err.Error())
+	var selected graphNode
+	var nodes []graphNode
+	// The agent can change the log between the list and the timeline. Both must
+	// describe the same state, so read both again.
+	for attempt := 1; ; attempt++ {
+		roots, diagnostics, err := registry.DiscoverWithDiagnostics(ctx)
+		if err != nil {
+			return nil, "", runtimeError("internal", err.Error())
+		}
+		var commandDiags []commandDiagnostic
+		_, nodes, commandDiags = addressableGraph(roots, commandDiagnostics(diagnostics))
+		selected, err = resolveSelector(selector, nodes, commandDiags)
+		if err != nil {
+			return nil, "", err
+		}
+		if options.noEvents {
+			response, err := buildShowResponse(selected, nodes, options)
+			return response, options.common.format, err
+		}
+		err = registry.LoadNodeDetail(ctx, selected.session)
+		if err == nil {
+			break
+		}
+		if attempt == 3 || !errors.Is(err, source.ErrRecordChanged) {
+			return nil, "", runtimeError("unreadable_session", "the selected session could not be read: "+err.Error())
+		}
 	}
 	if options.hasRaw {
 		response, err := rawResponse(ctx, selected.session, options.raw)

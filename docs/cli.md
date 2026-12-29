@@ -505,7 +505,9 @@ agtlog show <session.ref> --offset <event.index> --limit 1 --full
 
 A warning object has `code`, `message`, and either `ref` or `path`. Its code is one of these:
 
-- `unreadable_session`: agtlog could not load or parse a log.
+- `unreadable_session`: agtlog could not load or parse a log. This also happens when an agent
+  changes an OpenCode or Pi session while `search` runs. `show` reads such a session again, up to
+  three times in total.
 - `unaddressable_session`: a parsed session has an empty ID, or its canonical ref collides with
   another, as with two diverged copies of one session.
 
