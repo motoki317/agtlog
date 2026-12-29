@@ -641,7 +641,7 @@ func claudeToolDetail(name string, input json.RawMessage) *model.ToolDetail {
 			detail.Input = model.ElideEncrypted(string(input))
 			return detail
 		}
-		detail.Diff = model.ElideEncrypted(sourceinternal.ReplacementDiff(fields.Old, fields.New))
+		detail.Diff = sourceinternal.ReplacementDiff(fields.Old, fields.New)
 	case "MultiEdit":
 		var fields struct {
 			Edits json.RawMessage `json:"edits"`
@@ -655,7 +655,7 @@ func claudeToolDetail(name string, input json.RawMessage) *model.ToolDetail {
 			detail.Input = model.ElideEncrypted(string(input))
 			return detail
 		}
-		detail.Diff = model.ElideEncrypted(diff)
+		detail.Diff = diff
 	case "Write":
 		var fields struct {
 			Content string `json:"content"`
@@ -664,7 +664,7 @@ func claudeToolDetail(name string, input json.RawMessage) *model.ToolDetail {
 			detail.Input = model.ElideEncrypted(string(input))
 			return detail
 		}
-		detail.Diff = model.ElideEncrypted(sourceinternal.ReplacementDiff("", fields.Content))
+		detail.Diff = sourceinternal.ReplacementDiff("", fields.Content)
 	case "Bash":
 		var fields struct {
 			Command string `json:"command"`

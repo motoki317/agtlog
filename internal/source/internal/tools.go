@@ -58,13 +58,13 @@ func jsonNestingWithin(input []byte, limit int) bool {
 func ReplacementDiff(oldText, newText string) string {
 	var output strings.Builder
 	if oldText != "" {
-		writePrefixedLines(&output, '-', oldText)
+		writePrefixedLines(&output, '-', model.ElideEncrypted(oldText))
 	}
 	if newText != "" {
 		if oldText != "" {
 			output.WriteByte('\n')
 		}
-		writePrefixedLines(&output, '+', newText)
+		writePrefixedLines(&output, '+', model.ElideEncrypted(newText))
 	}
 	return output.String()
 }

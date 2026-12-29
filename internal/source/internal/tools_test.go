@@ -15,3 +15,10 @@ func TestPrettyToolInputKeepsRawBeyondFormattingLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestReplacementDiffElidesBeforeAddingPrefixes(t *testing.T) {
+	token := "gAAAA" + strings.Repeat("x", 59)
+	if got := ReplacementDiff(token, token); got != "-<encrypted 64 chars>\n+<encrypted 64 chars>" {
+		t.Errorf("diff = %q", got)
+	}
+}
