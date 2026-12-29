@@ -464,3 +464,38 @@ func TestToolResultsDoNotCrossPlannerOrStepGap(t *testing.T) {
 		t.Fatalf("matched=%v last result call=%q", matched, last.CallID)
 	}
 }
+
+func loadTranscript(t *testing.T, steps string) *model.Session {
+	t.Helper()
+	brain := filepath.Join(fixtureHome(t), "brain")
+	path := writeFixture(t, brain, filepath.Join("relay", transcriptName), steps)
+	adapter := NewSource(cost.NewCalculator(nil), []string{brain})
+	session, err := adapter.ParseContext(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := adapter.LoadNodeEvents(t.Context(), session); err != nil {
+		t.Fatal(err)
+	}
+	return session
+}
+
+func TestToolOutcomesAndPlannerCancellation(t *testing.T) {
+	s := loadTranscript(t, `{"step_index":0,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command"},{"name":"run_command"},{"name":"run_command"},{"name":"run_command"}]}
+{"step_index":1,"type":"GENERIC","status":"DONE","exit_code":7}
+{"step_index":2,"type":"GENERIC","status":"DONE","exit_code":0}
+{"step_index":3,"type":"GENERIC","status":"CANCELED","exit_code":1,"error":"Stopped","content":"Partial"}
+{"step_index":4,"type":"GENERIC","status":"ERROR","exit_code":1}
+{"step_index":5,"type":"PLANNER_RESPONSE","status":"CANCELED","output_tokens":4}`)
+	for i, want := range []string{"Exit 7", "Exit 0", "Canceled", "Error"} {
+		if s.Events[i].ResultSummary != want || s.Events[i+5].Text != want {
+			t.Errorf("call %d: want %s on call and result", i, want)
+		}
+	}
+	if s.Events[2].Detail.Output != "Stopped\nPartial" || s.HasError {
+		t.Error("lost cancellation details or counted an API failure")
+	}
+	if len(s.Events) != 11 || s.Events[9].Kind != model.EventSystem || s.Events[9].Text != "Canceled" || s.Events[10].Usage.OutputTokens != 4 {
+		t.Error("missing cancellation or billed usage")
+	}
+}

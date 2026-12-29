@@ -19,18 +19,19 @@ const (
 )
 
 type transcriptStep struct {
-	Index           int        `json:"step_index"`
-	Type            string     `json:"type"`
-	Status          string     `json:"status"`
-	CreatedAt       string     `json:"created_at"`
-	Content         string     `json:"content"`
-	Error           string     `json:"error"`
-	Thinking        string     `json:"thinking"`
-	ToolCalls       []toolCall `json:"tool_calls"`
-	Model           string     `json:"model"`
-	InputTokens     int64      `json:"input_tokens"`
-	CacheReadTokens int64      `json:"cache_read_tokens"`
-	OutputTokens    int64      `json:"output_tokens"`
+	Index           int             `json:"step_index"`
+	Type            string          `json:"type"`
+	Status          string          `json:"status"`
+	ExitCode        json.RawMessage `json:"exit_code"`
+	CreatedAt       string          `json:"created_at"`
+	Content         string          `json:"content"`
+	Error           string          `json:"error"`
+	Thinking        string          `json:"thinking"`
+	ToolCalls       []toolCall      `json:"tool_calls"`
+	Model           string          `json:"model"`
+	InputTokens     int64           `json:"input_tokens"`
+	CacheReadTokens int64           `json:"cache_read_tokens"`
+	OutputTokens    int64           `json:"output_tokens"`
 }
 
 type toolCall struct {

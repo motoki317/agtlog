@@ -2,6 +2,7 @@ package agy
 
 import (
 	"context"
+	"strconv"
 
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source/jsonl"
@@ -62,6 +63,11 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 				callEvents = append(callEvents, len(events))
 				events = append(events, call)
 			}
+			if step.Status == "CANCELED" {
+				canceled := base
+				canceled.Kind, canceled.Text = model.EventSystem, "Canceled"
+				events = append(events, canceled)
+			}
 			usage, ok := step.usage()
 			if !ok {
 				return
@@ -71,15 +77,12 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 		case genericResult:
 			base.Kind = model.EventToolResult
 			output := step.Content
-			base.Text = "Completed"
-			if step.Status == "ERROR" {
-				base.Text = "Error"
-				if step.Error != "" {
-					if output == "" || output == step.Error {
-						output = step.Error
-					} else {
-						output = step.Error + "\n" + output
-					}
+			base.Text = step.resultSummary()
+			if step.Error != "" && output != step.Error {
+				if output == "" {
+					output = step.Error
+				} else {
+					output = step.Error + "\n" + output
 				}
 			}
 			if answered != nil {
@@ -112,4 +115,17 @@ func (s Source) priceEvent(event *model.Event) {
 	if len(priced.EstimatedRates) != 0 {
 		event.PricingModel = priced.EstimatedRates[0].PricingModel
 	}
+}
+
+func (step transcriptStep) resultSummary() string {
+	switch step.Status {
+	case "CANCELED":
+		return "Canceled"
+	case "ERROR":
+		return "Error"
+	}
+	if code, err := strconv.Atoi(string(step.ExitCode)); err == nil {
+		return "Exit " + strconv.Itoa(code)
+	}
+	return "Completed"
 }
