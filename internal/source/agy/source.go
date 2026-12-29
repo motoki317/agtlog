@@ -60,7 +60,7 @@ func (s Source) VisitLogs(ctx context.Context, visit func(string, fs.FileInfo)) 
 	return sourceinternal.VisitSessionLogs(ctx, []string{transcriptName, shortTranscriptName}, s.roots, visit)
 }
 
-func (s Source) CacheFingerprint() string { return "agy-6" }
+func (s Source) CacheFingerprint() string { return "agy-7" }
 
 func (s Source) Reprice(session *model.Session) { s.calculator.ApplySessionAgy(session) }
 
@@ -202,12 +202,16 @@ func readTranscript(ctx context.Context, root *os.Root, size int64, visit func(t
 	}
 	defer file.Close()
 	var unanswered []toolCallRef
-	var callCount int
+	var callCount, nextStep int
 	return jsonl.ForEachFile(ctx, file, info.Size(), size, func(line []byte, offset int64) {
 		var step transcriptStep
 		if jsonl.Unmarshal(line, &step) != nil || step.Type == "" {
 			return
 		}
+		if step.Type == plannerResponse || step.Index != nextStep {
+			unanswered = nil
+		}
+		nextStep = step.Index + 1
 		var answered *toolCallRef
 		switch step.Type {
 		case plannerResponse:

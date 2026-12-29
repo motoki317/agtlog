@@ -42,7 +42,8 @@ wrote.
 Each `PLANNER_RESPONSE` with nonnegative token counts is one billed request: input, cache read, and output tokens as logged, with
 cache reads outside input. agy logs no request ID, so the ledger gives its requests no cross-session
 identity, and [cross-session deduplication](./20260724-cross-session-cost-dedup.md) never matches
-them. Each `GENERIC` step answers the next unanswered tool call.
+them. We pair `GENERIC` steps with calls in order only until a new `PLANNER_RESPONSE` or a gap
+in step indices. After a gap, the transcript cannot tell us which call a result answers.
 
 We set `HasError` only for an `ERROR_MESSAGE` step. A `GENERIC` step with status `ERROR` is a
 failed tool call, which the tool result already shows. Counting it would break the meaning of

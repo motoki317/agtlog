@@ -441,3 +441,26 @@ func TestInvalidUsageKeepsPlannerContent(t *testing.T) {
 		t.Fatalf("requests=%d cost=%v events=%d", len(session.Requests), session.Cost.USD, len(session.Events))
 	}
 }
+
+func TestToolResultsDoNotCrossPlannerOrStepGap(t *testing.T) {
+	brain := filepath.Join(fixtureHome(t), "brain")
+	path := writeFixture(t, brain, filepath.Join("relay", transcriptName), `{"step_index":0,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"old"}]}
+{"step_index":1,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"current"},{"name":"lost"},{"name":"last"}]}
+{"step_index":2,"type":"GENERIC","content":"current result"}
+{"step_index":3,
+{"step_index":4,"type":"GENERIC","content":"orphan"}`)
+	session := &model.Session{Path: path}
+	if err := NewSource(cost.Calculator{}, []string{brain}).LoadNodeEvents(t.Context(), session); err != nil {
+		t.Fatal(err)
+	}
+	var matched []string
+	for _, event := range session.Events {
+		if event.Kind == model.EventToolCall && event.Detail.Output != "" {
+			matched = append(matched, event.ToolName)
+		}
+	}
+	last := session.Events[len(session.Events)-1]
+	if !reflect.DeepEqual(matched, []string{"current"}) || last.CallID != "" || last.Detail == nil || last.Detail.Output != "orphan" {
+		t.Fatalf("matched=%v last result call=%q", matched, last.CallID)
+	}
+}
