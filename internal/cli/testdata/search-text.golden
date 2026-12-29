@@ -1,4 +1,6 @@
 REF                                            INDEX  KIND            FIELD        RANGE  MATCHES  SNIPPET
+opencode:ses-dock                              0      user            text         14:19  1        Test the pier relay
+opencode:ses-dock#ses-lamp                     0      assistant-text  text         0:5    1        Relay working
 freehand:relay-fork                            0      user            text         16:21  1        Check the lunar relay.
 freehand:relay-fork                            2      tool-call       text         9:14   1        bash(cat relay-status.txt)
 freehand:relay-fork                            2      tool-call       tool.input   4:9    1        cat relay-status.txt
@@ -23,4 +25,4 @@ claude:session-claude                          1      tool-call       tool.outpu
 claude:session-claude#scout                    0      user            text         6:11   1        Scout relay
 claude:session-claude#scout                    1      assistant-text  text         0:5    1        relay beacon found
 pi:watch#652.0                                 0      assistant-text  text         0:5    1        Relay works
-PAGE	returned=24	total=24	has_more=false	next_offset=24	complete=true	sessions_scanned=10	sessions_matched=8
+PAGE	returned=26	total=26	has_more=false	next_offset=26	complete=true	sessions_scanned=12	sessions_matched=10

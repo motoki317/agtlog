@@ -1,8 +1,9 @@
 REF                    AGENT     PROJECT        TITLE                         UPDATED  STEPS  SUBS  TOKENS  COST
+opencode:ses-dock      opencode  harbor         Light the pier                32m      3      1     25      0.03
 freehand:relay-fork    freehand  project-forge  Check the relay (branch)      47m      5      -     20      0.03
 agy:relay-navigation   agy       project-forge  Inspect the navigation relay  47m      6      2     121     ~0.24
 freehand:relay-origin  freehand  project-forge  Check the relay               47m      3      -     52      0.09
 claude:session-claude  claude    forge          Repair relay                  2h       4      1     40      0.03!
 pi:watch               pi        harbor         /skill:check harbor           2h       3      1     135     0.05
 codex:session-codex    codex     forge          Add JSON output               5h       2      -     105     ~0.15
-PAGE	returned=6	total=6	has_more=false	next_offset=6
+PAGE	returned=7	total=7	has_more=false	next_offset=7

@@ -12,6 +12,7 @@ import (
 	"github.com/motoki317/agtlog/internal/source/claude"
 	"github.com/motoki317/agtlog/internal/source/codex"
 	"github.com/motoki317/agtlog/internal/source/freehand"
+	"github.com/motoki317/agtlog/internal/source/opencode"
 	"github.com/motoki317/agtlog/internal/source/pi"
 )
 
@@ -54,6 +55,10 @@ var table = [...]Definition{
 	},
 	{
 		Kind: model.AgentPi, Label: "Pi", DefaultHome: pi.DefaultHome, Roots: piLogs,
+	},
+	{
+		Kind: model.AgentOpenCode, Label: "OpenCode", DefaultHome: opencode.DefaultHome,
+		Roots: openCodeLocations,
 	},
 }
 
@@ -129,4 +134,29 @@ func Kinds(separator string) string {
 		kinds = append(kinds, string(definition.Kind))
 	}
 	return strings.Join(kinds, separator)
+}
+
+func openCodeLocations(home string, getenv func(string) string, extra []string) Locations {
+	data := filepath.Join(home, opencode.DefaultHome)
+	if xdg := getenv("XDG_DATA_HOME"); xdg != "" {
+		data = filepath.Join(xdg, "opencode")
+	}
+	const filename = "opencode.db"
+	var databases []string
+	if db := getenv("OPENCODE_DB"); db != ":memory:" {
+		if db == "" {
+			db = filename
+		}
+		if !filepath.IsAbs(db) {
+			db = filepath.Join(data, db)
+		}
+		databases = append(databases, db)
+	}
+	for _, dir := range extra {
+		databases = append(databases, filepath.Join(dir, filename))
+	}
+	return Locations{
+		Protected: slices.Concat([]string{data}, extra, databases),
+		NewSource: func(c cost.Calculator) source.Source { return opencode.NewSource(c, databases) },
+	}
 }

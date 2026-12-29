@@ -91,7 +91,7 @@ func parseShowOptions(args []string, help io.Writer) (showOptions, string, error
 	flags.IntVar(&options.maxText, "max-text", 2000, "maximum runes per text field, or 0 for no limit")
 	flags.BoolVar(&options.full, "full", false, "same as --max-text 0")
 	flags.BoolVar(&options.noEvents, "no-events", false, "return the summary, subagent refs, and totals without reading the timeline")
-	flags.IntVar(&options.raw, "raw", 0, "return the exact source line of the event at this index")
+	flags.IntVar(&options.raw, "raw", 0, "return the source record of the event at this index")
 	operands, err := parseFlexible(flags, args, "session selector")
 	if err != nil {
 		return showOptions{}, "", err

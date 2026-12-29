@@ -8,7 +8,7 @@ Pass the **home**, not the log directory inside it. A missing log directory unde
 
 ### `--agent`
 
-One of `claude`, `codex`, `agy`, `freehand`, or `pi`. By default agtlog reads all agents. Selecting one skips discovery and added-home validation for the others.
+One of `claude`, `codex`, `agy`, `freehand`, `pi`, or `opencode`. By default agtlog reads all agents. Selecting one skips discovery and added-home validation for the others.
 
 ### `--claude-dir`, `AGTLOG_CLAUDE_DIRS`, `CLAUDE_CONFIG_DIR`
 
@@ -31,6 +31,12 @@ FreeHand logs live under `sessions`. Set `FREEHAND_HOME` to replace `~/.freehand
 Pi logs live in `sessions/*.jsonl` and `sessions/*/*.jsonl` under each agent home. agtlog reads session formats 1 to 3, not the logs that extensions keep deeper in the tree. Set `PI_CODING_AGENT_DIR` to replace `~/.pi/agent`.
 
 To read a custom session directory, set `PI_CODING_AGENT_SESSION_DIR`. agtlog reads only `*.jsonl` directly in that directory instead of the primary home's `sessions`. Added homes still use `sessions`. agtlog does not read `sessionDir` from Pi's `settings.json`.
+
+### `--opencode-dir`, `AGTLOG_OPENCODE_DIRS`, `OPENCODE_DB`
+
+On Linux and macOS, agtlog reads `opencode.db` from `$XDG_DATA_HOME/opencode` (default `~/.local/share/opencode`). Set `OPENCODE_DB` to replace that default file. A relative path starts in the data directory. Set `OPENCODE_DB=:memory:` to skip the default database. Each directory added with `--opencode-dir` or `AGTLOG_OPENCODE_DIRS` still supplies its own `opencode.db`.
+
+agtlog reads SQLite databases in WAL mode, including committed changes in `-wal`. It does not scan for channel databases such as `opencode-next.db` or read the JSON files from before OpenCode 1.2. To read a channel database, run `OPENCODE_DB=opencode-next.db agtlog list --agent opencode`.
 
 ## Terminal UI
 
