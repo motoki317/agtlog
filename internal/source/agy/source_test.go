@@ -424,3 +424,20 @@ func writeFixture(t *testing.T, dir, name, contents string) string {
 	}
 	return path
 }
+
+func TestInvalidUsageKeepsPlannerContent(t *testing.T) {
+	brain := filepath.Join(fixtureHome(t), "brain")
+	path := writeFixture(t, brain, filepath.Join("relay", transcriptName), `{"type":"PLANNER_RESPONSE","model":"m","output_tokens":-3,"content":"Check","tool_calls":[{"name":"read"}]}
+{"type":"PLANNER_RESPONSE","model":"m","output_tokens":1}`)
+	adapter := NewSource(cost.NewCalculator(cost.Table{"m": {Output: 1}}), []string{brain})
+	session, err := adapter.ParseContext(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := adapter.LoadNodeEvents(t.Context(), session); err != nil {
+		t.Fatal(err)
+	}
+	if len(session.Requests) != 1 || session.Cost.USD != 1 || session.Messages != 1 || session.ToolCalls != 1 || len(session.Events) != 3 || session.Events[0].Text != "Check" || session.Events[1].ToolName != "read" || session.Events[2].Cost.Total() != 1 {
+		t.Fatalf("requests=%d cost=%v events=%d", len(session.Requests), session.Cost.USD, len(session.Events))
+	}
+}

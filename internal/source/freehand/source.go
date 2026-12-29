@@ -51,7 +51,7 @@ func (s Source) Agent() model.AgentKind { return model.AgentFreeHand }
 
 func (s Source) Roots() []string { return slices.Clone(s.roots) }
 
-func (s Source) CacheFingerprint() string { return "freehand-7" }
+func (s Source) CacheFingerprint() string { return "freehand-8" }
 
 func (s Source) Discover(ctx context.Context) ([]string, error) {
 	var paths []string
@@ -125,7 +125,10 @@ func (s Source) ParseContext(ctx context.Context, path string) (*model.Session, 
 		case "tool_call":
 			session.ToolCalls++
 		case "model_call":
-			usage := rec.usage()
+			usage, ok := rec.usage()
+			if !ok {
+				return
+			}
 			session.AppendRequest(model.RequestUsage{
 				MessageID: modelCallID(line), Offset: offset, Usage: usage, Unix: unix,
 			})

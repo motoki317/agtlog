@@ -60,7 +60,7 @@ func (s Source) VisitLogs(ctx context.Context, visit func(string, fs.FileInfo)) 
 	return sourceinternal.VisitSessionLogs(ctx, []string{transcriptName, shortTranscriptName}, s.roots, visit)
 }
 
-func (s Source) CacheFingerprint() string { return "agy-5" }
+func (s Source) CacheFingerprint() string { return "agy-6" }
 
 func (s Source) Reprice(session *model.Session) { s.calculator.ApplySessionAgy(session) }
 
@@ -139,7 +139,10 @@ func (s Source) parseNode(ctx context.Context, conversation conversationPath, cl
 				session.Messages++
 			}
 			session.ToolCalls += len(step.ToolCalls)
-			usage := step.usage()
+			usage, ok := step.usage()
+			if !ok {
+				return
+			}
 			session.AppendRequest(model.RequestUsage{Offset: offset, Usage: usage, Unix: unix})
 		case genericResult:
 			if answered != nil && answered.name == invokeSubagent {

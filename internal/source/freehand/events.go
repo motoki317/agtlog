@@ -70,7 +70,10 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 			if rec.Purpose == "compaction" {
 				event.Text = "Compaction call"
 			}
-			usage := rec.usage()
+			usage, ok := rec.usage()
+			if !ok {
+				return
+			}
 			event.Model, event.Usage = usage.Model, &usage
 			_, event.Cost, event.Priced = s.calculator.PriceRequest(usage)
 		case "compaction":

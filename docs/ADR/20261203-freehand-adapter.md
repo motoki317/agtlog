@@ -39,7 +39,8 @@ export (`export.py`) decides. Content that an edit inserted appears only as the 
 it, never as a turn. A rewind keeps the rewound events, because their requests were billed, and
 marks the rewind.
 
-Each `model_call` line is one billed request. Its `input_tokens` include cached and cache-written
+We skip a `model_call` if a token count is negative or cache reads and writes together exceed
+`input_tokens`. Each remaining line bills one request. Its input includes cached and cache-written
 tokens. agtlog subtracts `cache_write_tokens` from input and bills them as 5-minute cache creation.
 It also sets `InputIncludesCacheRead`, so the calculator subtracts `cached_tokens` before it applies
 the input rate. agtlog prices the request with the same rates as the other agents and ignores the

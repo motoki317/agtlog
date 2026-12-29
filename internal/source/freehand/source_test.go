@@ -440,3 +440,25 @@ func TestFreeHandTitlesHeadlessSessionFromTask(t *testing.T) {
 		}
 	}
 }
+
+func TestInvalidModelCallCounters(t *testing.T) {
+	root := t.TempDir()
+	path := writeJournal(t, root, "relay", `{"kind":"model_call","model":"gpt-6.1-sol","output_tokens":-3}
+{"kind":"model_call","input_tokens":1,"cache_write_tokens":2}
+{"kind":"model_call","input_tokens":3,"cache_write_tokens":2,"cached_tokens":2}
+{"kind":"model_call","input_tokens":-9223372036854775808,"cache_write_tokens":1}
+{"kind":"model_call","cached_tokens":-1}
+{"kind":"model_call","cache_write_tokens":-1}
+{"kind":"model_call","model":"gpt-6.1-sol","output_tokens":1}`)
+	adapter := fixtureSource(root)
+	session, err := adapter.ParseContext(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := adapter.LoadNodeEvents(t.Context(), session); err != nil {
+		t.Fatal(err)
+	}
+	if len(session.Requests) != 1 || session.Cost.USD != 1 || len(session.Events) != 1 || session.Events[0].Cost.Total() != 1 {
+		t.Fatalf("requests=%d cost=%v events=%d", len(session.Requests), session.Cost.USD, len(session.Events))
+	}
+}

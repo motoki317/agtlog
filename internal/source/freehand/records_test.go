@@ -24,12 +24,12 @@ func TestModelCallUsage(t *testing.T) {
 		InputTokens: 80, CachedTokens: 30, CacheWriteTokens: 10, OutputTokens: 12}
 	want := model.Usage{Model: "rated-model", InputTokens: 70, CacheReadTokens: 30,
 		CacheCreation5mTokens: 10, OutputTokens: 12, InputIncludesCacheRead: true}
-	if got := record.usage(); got != want || got.PromptTokens() != 80 || got.TotalTokens() != 92 {
+	if got, ok := record.usage(); !ok || got != want || got.PromptTokens() != 80 || got.TotalTokens() != 92 {
 		t.Fatalf("usage = %+v, want %+v", got, want)
 	}
 	record.Model = ""
 	want.Model = record.RequestModel
-	if got := record.usage(); got != want {
+	if got, ok := record.usage(); !ok || got != want {
 		t.Fatalf("usage without response model = %+v, want %+v", got, want)
 	}
 }

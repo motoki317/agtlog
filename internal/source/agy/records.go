@@ -65,11 +65,12 @@ func (step transcriptStep) message() string {
 	}
 }
 
-func (step transcriptStep) usage() model.Usage {
-	return model.Usage{
+func (step transcriptStep) usage() (model.Usage, bool) {
+	usage := model.Usage{
 		Model: step.Model, InputTokens: step.InputTokens, CacheReadTokens: step.CacheReadTokens,
 		OutputTokens: step.OutputTokens,
 	}
+	return usage, usage.Valid()
 }
 
 func userRequest(content string) string {

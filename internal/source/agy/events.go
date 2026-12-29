@@ -62,7 +62,11 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 				callEvents = append(callEvents, len(events))
 				events = append(events, call)
 			}
-			base.Kind, base.Text, base.Usage = model.EventUsage, "Model call", new(step.usage())
+			usage, ok := step.usage()
+			if !ok {
+				return
+			}
+			base.Kind, base.Text, base.Usage = model.EventUsage, "Model call", &usage
 			s.priceEvent(&base)
 		case genericResult:
 			base.Kind = model.EventToolResult

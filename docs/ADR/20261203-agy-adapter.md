@@ -39,7 +39,7 @@ We read agy logs with an adapter in `internal/source/agy`. A session is one
 conversation's `transcript_full.jsonl`, so the watcher refreshes the session whichever file agy
 wrote.
 
-Each `PLANNER_RESPONSE` is one billed request: input, cache read, and output tokens as logged, with
+Each `PLANNER_RESPONSE` with nonnegative token counts is one billed request: input, cache read, and output tokens as logged, with
 cache reads outside input. agy logs no request ID, so the ledger gives its requests no cross-session
 identity, and [cross-session deduplication](./20260724-cross-session-cost-dedup.md) never matches
 them. Each `GENERIC` step answers the next unanswered tool call.
