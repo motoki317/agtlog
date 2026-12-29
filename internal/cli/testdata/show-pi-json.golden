@@ -1,0 +1,193 @@
+{
+  "schema_version": 4,
+  "command": "show",
+  "session": {
+    "ref": "pi:watch",
+    "agent": "pi",
+    "project": "harbor",
+    "cwd": "/ship/harbor",
+    "title": "/skill:check harbor",
+    "git_branch": "",
+    "models": [
+      "beam-2"
+    ],
+    "started_at": "2026-08-05T00:01:00Z",
+    "updated_at": "2026-08-05T00:01:05Z",
+    "messages": 1,
+    "steps": 3,
+    "subagents": 1,
+    "has_error": false,
+    "tokens": {
+      "uncached_input": 70,
+      "output": 25,
+      "cache_write": 10,
+      "cache_read": 30,
+      "total": 135
+    },
+    "cost": {
+      "usd": 0.05,
+      "complete": true,
+      "estimated": false,
+      "missing_pricing": []
+    },
+    "path": "testdata/corpus/pi/sessions/--ship-harbor--/watch.jsonl"
+  },
+  "subagent_refs": [
+    "pi:watch#652.0"
+  ],
+  "totals": {
+    "steps": {
+      "self": 2,
+      "descendants": 1,
+      "total": 3
+    },
+    "tokens": {
+      "self": {
+        "uncached_input": 60,
+        "output": 20,
+        "cache_write": 10,
+        "cache_read": 30,
+        "total": 120
+      },
+      "descendants": {
+        "uncached_input": 10,
+        "output": 5,
+        "cache_write": 0,
+        "cache_read": 0,
+        "total": 15
+      },
+      "total": {
+        "uncached_input": 70,
+        "output": 25,
+        "cache_write": 10,
+        "cache_read": 30,
+        "total": 135
+      }
+    },
+    "cost": {
+      "self": {
+        "usd": 0.04,
+        "complete": true,
+        "estimated": false,
+        "missing_pricing": []
+      },
+      "descendants": {
+        "usd": 0.01,
+        "complete": true,
+        "estimated": false,
+        "missing_pricing": []
+      },
+      "total": {
+        "usd": 0.05,
+        "complete": true,
+        "estimated": false,
+        "missing_pricing": []
+      }
+    }
+  },
+  "events": [
+    {
+      "index": 0,
+      "timestamp": "2026-08-05T00:01:01Z",
+      "kind": "user",
+      "text": "/skill:check harbor",
+      "model": "",
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/pi/sessions/--ship-harbor--/watch.jsonl",
+        "offset": 100,
+        "length": 204
+      }
+    },
+    {
+      "index": 1,
+      "timestamp": "2026-08-05T00:01:02Z",
+      "kind": "tool-call",
+      "text": "subagent({\"agent\":\"lens\",\"task\":\"Check prism\"})",
+      "model": "beam-2",
+      "tool": {
+        "name": "subagent",
+        "call_id": "lamp",
+        "summary": "Completed",
+        "input": "{\n  \"agent\": \"lens\",\n  \"task\": \"Check prism\"\n}",
+        "diff": "",
+        "output": "Steady",
+        "duration_ms": 2500
+      },
+      "usage": {
+        "uncached_input": 60,
+        "output": 20,
+        "cache_write": 10,
+        "cache_read": 30,
+        "flow": 90,
+        "context": 100
+      },
+      "cost": {
+        "usd": 0.04,
+        "complete": true,
+        "estimated": false
+      },
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/pi/sessions/--ship-harbor--/watch.jsonl",
+        "offset": 305,
+        "length": 346
+      }
+    },
+    {
+      "index": 2,
+      "timestamp": "2026-08-05T00:01:05Z",
+      "kind": "tool-result",
+      "text": "Completed",
+      "model": "",
+      "tool": {
+        "name": "subagent",
+        "call_id": "lamp",
+        "summary": "",
+        "input": "",
+        "diff": "",
+        "output": "",
+        "duration_ms": 2500
+      },
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/pi/sessions/--ship-harbor--/watch.jsonl",
+        "offset": 652,
+        "length": 428
+      }
+    },
+    {
+      "index": 3,
+      "timestamp": "2026-08-05T00:01:05Z",
+      "kind": "subagent",
+      "text": "subagent(lens: Check prism)",
+      "model": "",
+      "tool": {
+        "name": "subagent",
+        "call_id": "lamp",
+        "summary": "",
+        "input": "lens: Check prism",
+        "diff": "",
+        "output": "",
+        "duration_ms": 0
+      },
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/pi/sessions/--ship-harbor--/watch.jsonl",
+        "offset": 652,
+        "length": 428
+      },
+      "subagent_ref": "pi:watch#652.0"
+    }
+  ],
+  "page": {
+    "offset": 0,
+    "limit": 0,
+    "returned": 4,
+    "total": 4,
+    "has_more": false,
+    "next_offset": 4,
+    "complete": true
+  },
+  "warnings": []
+}

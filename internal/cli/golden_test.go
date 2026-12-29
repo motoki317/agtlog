@@ -18,6 +18,7 @@ import (
 	"github.com/motoki317/agtlog/internal/source/claude"
 	"github.com/motoki317/agtlog/internal/source/codex"
 	"github.com/motoki317/agtlog/internal/source/freehand"
+	"github.com/motoki317/agtlog/internal/source/pi"
 )
 
 func TestCommandGoldenOutput(t *testing.T) {
@@ -36,6 +37,7 @@ func TestCommandGoldenOutput(t *testing.T) {
 		{name: "show-agy-child-json", args: []string{"show", "agy:relay-navigation#relay-wiring", "--all"}},
 		{name: "show-agy-grandchild-json", args: []string{"show", "agy:relay-navigation#relay-wiring/relay-gauge", "--all", "--no-events"}},
 		{name: "show-freehand-json", args: []string{"show", "freehand:relay-origin", "--all"}},
+		{name: "show-pi-json", args: []string{"show", "pi:watch", "--all"}},
 		{name: "search-json", args: []string{"search", "relay", "--all"}},
 		{name: "search-text", args: []string{"search", "relay", "--all", "--format", "text"}},
 	}
@@ -132,5 +134,6 @@ func goldenRegistry() *source.Registry {
 		codex.NewSource(calculator, "gpt-5.6", []string{filepath.Join(corpus, "codex")}),
 		agy.NewSource(calculator, []string{filepath.Join(corpus, "agy", "brain")}),
 		freehand.NewSource(calculator, []string{filepath.Join(corpus, "freehand", "sessions")}),
+		pi.NewSource(calculator, []string{filepath.Join(corpus, "pi", "sessions")}, ""),
 	}, source.Options{Workers: 1})
 }

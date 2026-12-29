@@ -16,6 +16,7 @@ const (
 	AgentCodex    AgentKind = "codex"
 	AgentAgy      AgentKind = "agy"
 	AgentFreeHand AgentKind = "freehand"
+	AgentPi       AgentKind = "pi"
 )
 
 // Log identifies one independently refreshable input. Revision distinguishes
@@ -316,9 +317,7 @@ type Event struct {
 	PricingModel  string `json:"-"`
 	// Harness distinguishes injected user-role records (skills, notifications, compaction summaries,
 	// and command output) from typed prompts so the timeline can label them.
-	Harness bool
-	// CompactTrigger is "manual" or "auto" for an EventCompact. The log has no usage
-	// for the summarization request, so a compaction carries no Usage.
+	Harness        bool
 	CompactTrigger string
 	// ContextBefore and ContextAfter are the context tokens around a compaction or
 	// a context edit. A size that the log does not tell is 0.

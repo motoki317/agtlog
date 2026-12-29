@@ -8,7 +8,7 @@ Pass the **home**, not the log directory inside it. A missing log directory unde
 
 ### `--agent`
 
-One of `claude`, `codex`, `agy`, or `freehand`. By default agtlog reads all four. Selecting one skips discovery and added-home validation for the others.
+One of `claude`, `codex`, `agy`, `freehand`, or `pi`. By default agtlog reads all agents. Selecting one skips discovery and added-home validation for the others.
 
 ### `--claude-dir`, `AGTLOG_CLAUDE_DIRS`, `CLAUDE_CONFIG_DIR`
 
@@ -25,6 +25,12 @@ agy logs live under `brain`, with titles and working directories from `annotatio
 ### `--freehand-dir`, `AGTLOG_FREEHAND_DIRS`, `FREEHAND_HOME`
 
 FreeHand logs live under `sessions`. Set `FREEHAND_HOME` to replace `~/.freehand`.
+
+### `--pi-dir`, `AGTLOG_PI_DIRS`, `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`
+
+Pi logs live in `sessions/*.jsonl` and `sessions/*/*.jsonl` under each agent home. agtlog reads session formats 1 to 3, not the logs that extensions keep deeper in the tree. Set `PI_CODING_AGENT_DIR` to replace `~/.pi/agent`.
+
+To read a custom session directory, set `PI_CODING_AGENT_SESSION_DIR`. agtlog reads only `*.jsonl` directly in that directory instead of the primary home's `sessions`. Added homes still use `sessions`. agtlog does not read `sessionDir` from Pi's `settings.json`.
 
 ## Terminal UI
 

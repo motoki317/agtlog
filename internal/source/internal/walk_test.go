@@ -31,7 +31,7 @@ func TestJSONLLogsPassesOverWhatItCannotRead(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
 
 	roots := []string{filepath.Join(root, "missing"), root}
-	paths, err := JSONLLogs(context.Background(), roots, func(name string) bool { return name == "skipped" }, nil)
+	paths, err := JSONLLogs(context.Background(), roots, func(root, path string) bool { return path == filepath.Join(root, "a", "skipped") }, nil)
 
 	if want := []string{filepath.Join(root, "a", "one.jsonl"), filepath.Join(root, "z", "four.jsonl")}; !slices.EqualFunc(paths, want, func(log model.Log, path string) bool { return log.Path == path }) {
 		t.Fatalf("JSONLLogs() = %v, want %v", paths, want)

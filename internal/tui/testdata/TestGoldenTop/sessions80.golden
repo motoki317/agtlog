@@ -3,10 +3,10 @@
 │  AGENT    PROJECT  TITLE                    STARTED↑     UPDATED SUBS    COST│
 │  freehand harbor   Test the relay           —                 1h        $0.02│
 │  claude   starship Plan the lunar launch    2025-12-31       10m    1   $5.23│
+│  pi       harbor   /skill:check harbor      01-02 02:04       3h        $0.04│
 │  codex    harbor   Chart autonomous route   01-02 03:04       2h        $0.76│
 │› agy      starship Inspect the navigation … 01-02 05:24      30m       ~$0.02│
 │                                                                              │
 │                                                                              │
 │                                                                              │
-│                                                                              │
-╰──────────────────────────────────────────────────────────────── 4/4  ? help ─╯
+╰──────────────────────────────────────────────────────────────── 5/5  ? help ─╯

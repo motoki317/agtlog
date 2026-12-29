@@ -130,6 +130,37 @@
       "path": "testdata/corpus/claude/project-forge/session-claude.jsonl"
     },
     {
+      "ref": "pi:watch",
+      "agent": "pi",
+      "project": "harbor",
+      "cwd": "/ship/harbor",
+      "title": "/skill:check harbor",
+      "git_branch": "",
+      "models": [
+        "beam-2"
+      ],
+      "started_at": "2026-08-05T00:01:00Z",
+      "updated_at": "2026-08-05T00:01:05Z",
+      "messages": 1,
+      "steps": 3,
+      "subagents": 1,
+      "has_error": false,
+      "tokens": {
+        "uncached_input": 70,
+        "output": 25,
+        "cache_write": 10,
+        "cache_read": 30,
+        "total": 135
+      },
+      "cost": {
+        "usd": 0.05,
+        "complete": true,
+        "estimated": false,
+        "missing_pricing": []
+      },
+      "path": "testdata/corpus/pi/sessions/--ship-harbor--/watch.jsonl"
+    },
+    {
       "ref": "codex:session-codex",
       "agent": "codex",
       "project": "forge",
@@ -164,10 +195,10 @@
   "page": {
     "offset": 0,
     "limit": 0,
-    "returned": 5,
-    "total": 5,
+    "returned": 6,
+    "total": 6,
     "has_more": false,
-    "next_offset": 5
+    "next_offset": 6
   },
   "warnings": []
 }

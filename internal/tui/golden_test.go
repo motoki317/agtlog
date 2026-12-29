@@ -51,6 +51,10 @@ func TestGoldenTop(t *testing.T) {
 			ID: "relay", Agent: model.AgentFreeHand, Project: "harbor", Title: "Test the relay",
 			Models: []string{"gpt-6.1-sol"}, UpdatedAt: goldenNow.Add(-time.Hour),
 		}, nil, model.Usage{CostUSD: new(0.02)}),
+		ledgerSession(&model.Session{
+			ID: "watch", Agent: model.AgentPi, Project: "harbor", Title: "/skill:check harbor",
+			Models: []string{"beam-2"}, StartedAt: goldenNow.Add(-4 * time.Hour), UpdatedAt: goldenNow.Add(-3 * time.Hour),
+		}, nil, model.Usage{CostUSD: new(0.04)}),
 	}
 	route, survey := goldenCostSession(t), goldenCodexSession()
 	survey.ID, survey.Project, survey.Title, survey.Path = "map", "lunar", "Survey the crater", "/workspace/lunar/map.jsonl"
