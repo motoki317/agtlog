@@ -2611,3 +2611,17 @@ func TestDetailStopsAtEachTranscriptSnapshot(t *testing.T) {
 		}
 	}
 }
+
+func TestMissingCallTimeHasNoDuration(t *testing.T) {
+	path := writeSpawnFixture(t, []string{
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Read","input":{}}]}}`,
+		`{"type":"user","timestamp":"2026-01-02T03:00:03Z","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"ready"}]}}`,
+	}, nil)
+	s := &model.Session{Path: path}
+	if err := testParser().LoadNodeEvents(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	if call := s.Events[0]; call.ResultSummary != "ready" || call.Duration != 0 {
+		t.Fatalf("summary=%q duration=%v", call.ResultSummary, call.Duration)
+	}
+}

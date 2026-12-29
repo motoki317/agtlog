@@ -113,7 +113,7 @@
         "input": "{\"role\":\"Gauge inspector\"}",
         "diff": "",
         "output": "Gauge checked.",
-        "duration_ms": 0
+        "duration_ms": 3000
       },
       "truncated": [],
       "record": {

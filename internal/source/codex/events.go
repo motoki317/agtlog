@@ -274,9 +274,7 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 						call.Detail.Output = model.ElideEncrypted(output)
 					}
 					call.ResultSummary = event.Text
-					if !timestamp.Before(call.Timestamp) {
-						call.Duration = timestamp.Sub(call.Timestamp)
-					}
+					call.Duration = model.ToolDuration(call.Timestamp, timestamp)
 				}
 			default:
 				return

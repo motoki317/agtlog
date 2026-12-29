@@ -89,6 +89,7 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 				call := &events[callEvents[answered.ordinal]]
 				base.CallID, base.ToolName = call.CallID, call.ToolName
 				call.ResultSummary, call.Detail.Output = base.Text, output
+				call.Duration = model.ToolDuration(call.Timestamp, base.Timestamp)
 			} else {
 				base.Detail = &model.ToolDetail{Output: output}
 			}

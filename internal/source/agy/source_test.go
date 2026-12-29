@@ -118,6 +118,9 @@ func TestConversation(t *testing.T) {
 		{"2:1", `{"command":"read-dial"}`, "Error", "Meter unavailable\nNo dial reading"},
 	} {
 		call, result := calls[index], results[index]
+		if want := time.Duration(index+1) * time.Second; call.Duration != want {
+			t.Errorf("duration=%v, want %v", call.Duration, want)
+		}
 		if call.CallID != want.callID || result.CallID != call.CallID || result.ToolName != call.ToolName ||
 			call.ToolInput != want.input || call.ResultSummary != want.summary || call.Detail.Output != want.output {
 			t.Fatalf("call = %+v, detail = %+v, result = %+v, want %+v", call, call.Detail, result, want)

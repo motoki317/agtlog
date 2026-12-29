@@ -276,6 +276,9 @@ A nested event object that is present has all of its fields:
 | `record` | `path` string, `offset` integer byte offset, `length` integer byte length. |
 | `compact` | `trigger` string, `post_tokens` integer. |
 
+On a tool call, `duration_ms` measures the time from the call to its result, or zero if either
+timestamp is missing or the result predates the call. FreeHand reports the duration directly.
+
 `usage.context` is the prompt size of the request. `usage.flow` is the uncached input, cache
 writes, and output that the request added. Event usage is diagnostic. For totals, use the session
 `tokens`, not a sum of events.

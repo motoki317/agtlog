@@ -3481,3 +3481,15 @@ func TestExitCodeOnlyFromOriginalHeader(t *testing.T) {
 		}
 	}
 }
+
+func TestMissingCallTimeHasNoDuration(t *testing.T) {
+	s := parseTieredSession(t,
+		`{"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"a"}}`,
+		`{"timestamp":"2026-01-02T03:00:03Z","type":"response_item","payload":{"type":"function_call_output","call_id":"a","output":"ready"}}`)
+	if err := testSource().LoadNodeEvents(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	if call := s.Events[0]; call.ResultSummary != "ready" || call.Duration != 0 {
+		t.Fatalf("summary=%q duration=%v", call.ResultSummary, call.Duration)
+	}
+}

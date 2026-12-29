@@ -361,9 +361,7 @@ func (p Parser) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 					}
 					event.Text = model.ElideEncrypted(claudeResultSummary(call.ToolName, event.Text, block.IsError))
 					call.ResultSummary = event.Text
-					if !timestamp.Before(call.Timestamp) {
-						call.Duration = timestamp.Sub(call.Timestamp)
-					}
+					call.Duration = model.ToolDuration(call.Timestamp, timestamp)
 				}
 			case "server_tool_use":
 				// The ID check keeps a re-logged block from adding a second row.
