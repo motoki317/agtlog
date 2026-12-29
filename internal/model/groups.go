@@ -215,14 +215,13 @@ type Replay struct {
 // gross, so it includes the replayed requests.
 type ModelRates struct {
 	Breakdown CostBreakdown
-	Logged    bool
+	RateUsage Usage
 	Replayed  *Replay
 }
 
 func (s *Session) ModelRates() map[string]ModelRates {
 	models := make(map[string]ModelRates)
-	var visit func(*Session)
-	visit = func(s *Session) {
+	for s := range s.Tree() {
 		for name, breakdown := range s.ModelCostBreakdowns {
 			m := models[name]
 			m.Breakdown = m.Breakdown.Add(breakdown)
@@ -230,7 +229,9 @@ func (s *Session) ModelRates() map[string]ModelRates {
 		}
 		for i, r := range s.Requests {
 			m := models[r.Usage.Model]
-			m.Logged = m.Logged || r.Usage.CostUSD != nil
+			if r.Usage.CostUSD == nil {
+				m.RateUsage = m.RateUsage.Add(r.Usage.WithUncachedInput())
+			}
 			if !s.ownsRequest(i) {
 				if m.Replayed == nil {
 					m.Replayed = &Replay{}
@@ -240,10 +241,6 @@ func (s *Session) ModelRates() map[string]ModelRates {
 			}
 			models[r.Usage.Model] = m
 		}
-		for _, child := range s.Subagents {
-			visit(child)
-		}
 	}
-	visit(s)
 	return models
 }

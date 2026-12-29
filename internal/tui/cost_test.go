@@ -14,7 +14,7 @@ import (
 )
 
 // ledgerSession gives session one request per usage and prices them as its adapter
-// does. Only the Claude and FreeHand adapters take a CostUSD over the rates in table.
+// does.
 func ledgerSession(session *model.Session, table cost.Table, usages ...model.Usage) *model.Session {
 	session.Requests = nil
 	for _, usage := range usages {
@@ -353,5 +353,23 @@ func TestCostTitlesUseTheFreeWidth(t *testing.T) {
 		if !strings.Contains(got, title[:test.title]) || !strings.Contains(got, strings.Repeat("█", test.bar)) {
 			t.Errorf("width %d hides too much of the title or the bar:\n%s", test.width, got)
 		}
+	}
+}
+
+func TestLoggedRequestAndRateShareAModel(t *testing.T) {
+	table := cost.Table{"atlas": {Input: 0.01}}
+	logged := model.Usage{Model: "atlas", InputTokens: 40, CostUSD: new(1.23)}
+	root := ledgerSession(&model.Session{}, table, logged, model.Usage{Model: "atlas", InputTokens: 60})
+	text := strings.Join(timelineLineTexts(costSessionLines(root, model.ByModel)), "\n")
+	for _, want := range []string{"60 × $10000/Mtok ≈ $0.60", "logged cost", "$1.23", "$1.83"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q:\n%s", want, text)
+		}
+	}
+	e := model.Event{Usage: &logged}
+	_, e.Cost, e.Priced = cost.NewCalculator(table).PriceRequest(logged)
+	item := strings.Join(timelineLineTexts(itemRequestLines(e)), "\n")
+	if !strings.Contains(item, "logged cost") || !strings.Contains(item, "$1.23") || !strings.Contains(strings.Join(eventMetricParts(e), " "), "$1.23") {
+		t.Errorf("item %s, metrics %v", item, eventMetricParts(e))
 	}
 }

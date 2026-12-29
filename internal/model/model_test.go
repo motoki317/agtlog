@@ -156,17 +156,17 @@ func TestUsagePromptAndFlowTokens(t *testing.T) {
 }
 
 func TestCostBreakdownAddAndTotal(t *testing.T) {
-	left := CostBreakdown{
+	left := CostBreakdown{RatedUSD: 10,
 		Input:     CostBuckets{{RatePerToken: 1, Tokens: 2}, {RatePerToken: 2, Tokens: 3, AboveThreshold: true}},
 		CacheRead: CostBuckets{{RatePerToken: 0.5, Tokens: 4}},
 	}
-	right := CostBreakdown{
+	right := CostBreakdown{RatedUSD: 29,
 		Input:     CostBuckets{{RatePerToken: 1, Tokens: 5}, {RatePerToken: 3, Tokens: 7}},
 		CacheRead: CostBuckets{{RatePerToken: 0.5, Tokens: 6}},
 	}
 
 	got := left.Add(right)
-	want := CostBreakdown{
+	want := CostBreakdown{RatedUSD: 39,
 		Input:     CostBuckets{{RatePerToken: 1, Tokens: 7}, {RatePerToken: 3, Tokens: 7}, {RatePerToken: 2, Tokens: 3, AboveThreshold: true}},
 		CacheRead: CostBuckets{{RatePerToken: 0.5, Tokens: 10}},
 	}

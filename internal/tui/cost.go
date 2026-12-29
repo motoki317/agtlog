@@ -349,11 +349,7 @@ func sessionFlowUsage(session *model.Session) model.Usage {
 }
 
 func rateLines(g model.CostGroup, rates model.ModelRates) []detailLine {
-	usage, modelUSD := g.Usage, g.Cost.USD
-	if r := rates.Replayed; r != nil {
-		usage = usage.Add(r.Usage)
-		modelUSD += r.USD
-	}
+	usage := rates.RateUsage
 	breakdown := rates.Breakdown
 	priced := len(g.Cost.MissingPricingModels) == 0 && validCostBreakdown(breakdown)
 	modelEstimated := g.Cost.Estimated
@@ -389,12 +385,8 @@ func rateLines(g model.CostGroup, rates model.ModelRates) []detailLine {
 		groupCost := model.Cost{USD: group.buckets.Cost(), Estimated: modelEstimated}
 		add(fmt.Sprintf("  %-12s %s", group.label, group.terms), formatCost(groupCost))
 	}
-	if priced && math.Abs(modelUSD-breakdown.Total()) > 1e-9 {
-		label := "model cost"
-		if rates.Logged {
-			label = "logged cost"
-		}
-		add("  "+label, formatCost(model.Cost{USD: modelUSD, Estimated: modelEstimated}))
+	if breakdown.LoggedUSD != nil {
+		add("  logged cost", formatCost(model.Cost{USD: *breakdown.LoggedUSD}))
 	}
 	if r := rates.Replayed; r != nil {
 		add(fmt.Sprintf("  %-12s %s", "replayed", formatTokenFlow(r.Usage)), formatReplayedCost(r.USD, modelEstimated))

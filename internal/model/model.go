@@ -186,6 +186,9 @@ func (c CostBuckets) TotalTokens() int64 {
 }
 
 type CostBreakdown struct {
+	// Summing grouped rate buckets would round differently from the ledger.
+	RatedUSD   float64
+	LoggedUSD  *float64
 	Input      CostBuckets
 	Output     CostBuckets
 	CacheWrite CostBuckets
@@ -193,7 +196,15 @@ type CostBreakdown struct {
 }
 
 func (c CostBreakdown) Add(other CostBreakdown) CostBreakdown {
+	logged := c.LoggedUSD
+	if logged == nil {
+		logged = other.LoggedUSD
+	} else if other.LoggedUSD != nil {
+		logged = new(*logged + *other.LoggedUSD)
+	}
 	return CostBreakdown{
+		RatedUSD:   c.RatedUSD + other.RatedUSD,
+		LoggedUSD:  logged,
 		Input:      c.Input.Add(other.Input),
 		Output:     c.Output.Add(other.Output),
 		CacheWrite: c.CacheWrite.Add(other.CacheWrite),
@@ -203,6 +214,8 @@ func (c CostBreakdown) Add(other CostBreakdown) CostBreakdown {
 
 func (c CostBreakdown) Clone() CostBreakdown {
 	return CostBreakdown{
+		RatedUSD:   c.RatedUSD,
+		LoggedUSD:  c.LoggedUSD,
 		Input:      append(CostBuckets(nil), c.Input...),
 		Output:     append(CostBuckets(nil), c.Output...),
 		CacheWrite: append(CostBuckets(nil), c.CacheWrite...),
@@ -211,7 +224,11 @@ func (c CostBreakdown) Clone() CostBreakdown {
 }
 
 func (c CostBreakdown) Total() float64 {
-	return c.Input.Cost() + c.Output.Cost() + c.CacheWrite.Cost() + c.CacheRead.Cost()
+	usd := c.RatedUSD
+	if c.LoggedUSD != nil {
+		usd += *c.LoggedUSD
+	}
+	return usd
 }
 
 type EventKind string

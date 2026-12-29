@@ -163,6 +163,9 @@ func itemRequestLines(event model.Event) []detailLine {
 			role: detailRow,
 		})
 	}
+	if logged := event.Cost.LoggedUSD; logged != nil {
+		return append(lines, detailLine{text: "logged cost  " + formatPreciseCost(*logged, false), role: detailRow})
+	}
 	groups, termsWidth := formatCostRateGroups(costRateGroups(event.Cost))
 	for _, group := range groups {
 		if group.terms == "" {

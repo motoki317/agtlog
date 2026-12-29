@@ -59,8 +59,7 @@ func (c Calculator) ApplySessionAgy(session *model.Session) {
 	applySession(session, c.priceAgyRequest)
 }
 
-// PriceRequest reports whether the table has a rate. The breakdown ignores
-// CostUSD, so its rate-based total can differ from the cost.
+// PriceRequest prefers a logged charge, even zero, to a token rate.
 func (c Calculator) PriceRequest(usage model.Usage) (model.Cost, model.CostBreakdown, bool) {
 	return c.priceRequest(usage, true)
 }
@@ -74,18 +73,15 @@ func (c Calculator) PriceAgyRequest(usage model.Usage) (model.Cost, model.CostBr
 }
 
 func (c Calculator) priceRequest(usage model.Usage, tiered bool) (model.Cost, model.CostBreakdown, bool) {
-	var calculated model.Cost
-	var breakdown model.CostBreakdown
-	card, priced := c.card(usage, tiered)
-	if priced {
-		calculated.USD, breakdown = card.cost(usage), card.breakdown(usage)
-	} else {
-		calculated.MissingPricingModels = []string{usage.Model}
-	}
 	if usage.CostUSD != nil {
-		calculated = model.Cost{USD: *usage.CostUSD}
+		return model.Cost{USD: *usage.CostUSD}, model.CostBreakdown{LoggedUSD: usage.CostUSD}, true
 	}
-	return calculated, breakdown, priced
+	card, priced := c.card(usage, tiered)
+	if !priced {
+		return model.Cost{MissingPricingModels: []string{usage.Model}}, model.CostBreakdown{}, false
+	}
+	breakdown := card.breakdown(usage)
+	return model.Cost{USD: breakdown.RatedUSD}, breakdown, true
 }
 
 func (c Calculator) priceCodexRequest(usage model.Usage, defaultModel string, tiered bool) (model.Cost, model.CostBreakdown, bool) {
@@ -144,18 +140,7 @@ func applySession(session *model.Session, price requestPricer) {
 			current := session.ModelCostBreakdowns[request.Usage.Model]
 			session.ModelCostBreakdowns[request.Usage.Model] = current.Add(breakdown)
 		}
-		session.Cost.USD += calculated.USD
-		session.Cost.Estimated = session.Cost.Estimated || calculated.Estimated
-		for _, rate := range calculated.EstimatedRates {
-			if !slices.Contains(session.Cost.EstimatedRates, rate) {
-				session.Cost.EstimatedRates = append(session.Cost.EstimatedRates, rate)
-			}
-		}
-		for _, name := range calculated.MissingPricingModels {
-			if !slices.Contains(session.Cost.MissingPricingModels, name) {
-				session.Cost.MissingPricingModels = append(session.Cost.MissingPricingModels, name)
-			}
-		}
+		session.Cost.Add(calculated)
 	}
 	if session.Group {
 		for _, subagent := range session.Subagents {
@@ -252,6 +237,7 @@ func (c rateCard) cost(usage model.Usage) float64 {
 
 func (c rateCard) breakdown(usage model.Usage) model.CostBreakdown {
 	return model.CostBreakdown{
+		RatedUSD:   c.cost(usage),
 		Input:      c.buckets(usage.WithUncachedInput().InputTokens, c.input),
 		Output:     c.buckets(usage.OutputTokens, c.output),
 		CacheWrite: c.buckets(usage.CacheCreation5mTokens, c.cacheWrite5m).Add(c.buckets(usage.CacheCreation1hTokens, c.cacheWrite1h)),

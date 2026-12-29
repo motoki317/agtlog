@@ -406,7 +406,7 @@ func TestCostModelMathDoesNotTreatRecordedCostAsRatePricing(t *testing.T) {
 	for _, line := range costSessionLines(session, model.ByModel) {
 		text += line.text + "\n"
 	}
-	if !strings.Contains(text, "input        10 · price unavailable") || strings.Contains(text, "$0/Mtok") || !strings.Contains(text, "$1.23") {
+	if strings.Contains(text, "price unavailable") || !strings.Contains(text, "logged cost") || strings.Contains(text, "$0/Mtok") || !strings.Contains(text, "$1.23") {
 		t.Fatalf("recorded unknown cost was presented as rate pricing:\n%s", text)
 	}
 }
@@ -417,7 +417,7 @@ func TestCostModelMathJoinsEmptyModelKeysBeforeDisplay(t *testing.T) {
 	for _, line := range costSessionLines(session, model.ByModel) {
 		text += line.text + "\n"
 	}
-	if strings.Count(text, "unknown") != 1 || !strings.Contains(text, "input        10 · price unavailable") || !strings.Contains(text, "$0.02!") {
+	if strings.Count(text, "unknown") != 1 || !strings.Contains(text, "input        6 · price unavailable") || !strings.Contains(text, "$0.02!") {
 		t.Fatalf("empty model key was not joined before display:\n%s", text)
 	}
 }
@@ -1155,7 +1155,7 @@ func TestTimelineIsOneFlatChronologicalList(t *testing.T) {
 		{Kind: model.EventThinking, Text: "Compare routes"},
 		{Kind: model.EventToolCall, ToolName: "Read", ToolInput: "/workspace/lunar/map.go", Priced: true,
 			Usage: &model.Usage{InputTokens: 5_000, OutputTokens: 1_000, CacheReadTokens: 20_000},
-			Cost:  model.CostBreakdown{Output: model.CostBuckets{{Tokens: 1_000, RatePerToken: 0.00002}}}},
+			Cost:  model.CostBreakdown{RatedUSD: 0.02, Output: model.CostBuckets{{Tokens: 1_000, RatePerToken: 0.00002}}}},
 		{Kind: model.EventSubagent, ToolName: "Task", ToolInput: "Scout ridge", Subagent: child},
 		{Kind: model.EventAssistantText, Text: "Route ready",
 			Usage: &model.Usage{InputTokens: 3_000, OutputTokens: 4_000, CacheReadTokens: 37_000}},
@@ -1211,7 +1211,7 @@ func TestTimelineKeepsGrossEventCost(t *testing.T) {
 		Events: []model.Event{{
 			Kind: model.EventAssistantText, Text: "Route ready", Priced: true,
 			Usage: &model.Usage{OutputTokens: 10},
-			Cost:  model.CostBreakdown{Output: model.CostBuckets{{Tokens: 10, RatePerToken: 0.01}}},
+			Cost:  model.CostBreakdown{RatedUSD: 0.1, Output: model.CostBuckets{{Tokens: 10, RatePerToken: 0.01}}},
 		}},
 	}
 
@@ -1336,7 +1336,7 @@ func TestUsageRowShowsStandardMetricsWithSystemPromptRole(t *testing.T) {
 		Text:          "unattributed usage",
 		Model:         "gpt-5.6-sol",
 		Usage:         &usage,
-		Cost:          model.CostBreakdown{Input: model.CostBuckets{{RatePerToken: 0.001, Tokens: 10}}},
+		Cost:          model.CostBreakdown{RatedUSD: 0.01, Input: model.CostBuckets{{RatePerToken: 0.001, Tokens: 10}}},
 		Priced:        true,
 		CostEstimated: true,
 	}

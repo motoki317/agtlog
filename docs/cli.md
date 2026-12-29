@@ -174,12 +174,17 @@ Token totals have these required integer fields:
 | `cache_read` | Prompt-cache read tokens. |
 | `total` | Sum of the four disjoint fields above. |
 
+A logged charge takes precedence over token rates, even when agtlog has no price for the model.
+A request in `show` carries the same cost as its entry in the ledger. Events include replays,
+while session totals count only owned requests. A Codex aggregate that cannot be attributed to
+individual requests contributes only to the totals.
+
 Cost totals have these required fields:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `usd` | number | API-equivalent cost in US dollars. |
-| `complete` | boolean | `false` when a logged model has no rate in LiteLLM or in the [fallback tables](ADR/20261203-fallback-pricing.md). |
+| `complete` | boolean | `false` when a request has neither a logged cost nor a rate in LiteLLM or in the [fallback tables](ADR/20261203-fallback-pricing.md). |
 | `estimated` | boolean | `true` when a Codex or agy model has no published rate of its own and agtlog applied the rate of a [stand-in model](ADR/20260719-cost-model.md). For agy, the stand-in is the base Gemini model, as [fallback pricing](ADR/20261203-fallback-pricing.md) describes. |
 | `missing_pricing` | string array | Unpriced model names in lexical order. |
 

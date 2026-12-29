@@ -1085,11 +1085,11 @@ func TestParseCalculatesOwnCostPerMessageModel(t *testing.T) {
 		t.Fatalf("Parse().Cost.USD = %v, want %v", session.Cost.USD, want)
 	}
 	wantBreakdowns := map[string]model.CostBreakdown{
-		"claude-opus-4-8": {
+		"claude-opus-4-8": {RatedUSD: 153,
 			Input: model.CostBuckets{{RatePerToken: 1, Tokens: 100}}, Output: model.CostBuckets{{RatePerToken: 2, Tokens: 20}},
 			CacheWrite: model.CostBuckets{{RatePerToken: 1.25, Tokens: 10}}, CacheRead: model.CostBuckets{{RatePerToken: 0.1, Tokens: 5}},
 		},
-		"claude-fable-5": {
+		"claude-fable-5": {RatedUSD: 105.5,
 			Input: model.CostBuckets{{RatePerToken: 2, Tokens: 30}}, Output: model.CostBuckets{{RatePerToken: 3, Tokens: 10}},
 			CacheWrite: model.CostBuckets{{RatePerToken: 2.5, Tokens: 3}, {RatePerToken: 4, Tokens: 2}},
 		},
@@ -1099,7 +1099,7 @@ func TestParseCalculatesOwnCostPerMessageModel(t *testing.T) {
 	}
 }
 
-func TestParseDoesNotInventBreakdownForRecordedCostWithoutPricing(t *testing.T) {
+func TestRecordedCostNeedsNoRate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "session-recorded-cost.jsonl")
 	line := `{"type":"assistant","sessionId":"session-recorded-cost","costUSD":1.23,"message":{"id":"msg-recorded","model":"unknown-model","usage":{"input_tokens":10,"output_tokens":2}}}` + "\n"
 	if err := os.WriteFile(path, []byte(line), 0o600); err != nil {
@@ -1113,8 +1113,8 @@ func TestParseDoesNotInventBreakdownForRecordedCostWithoutPricing(t *testing.T) 
 	if session.Cost.USD != 1.23 || session.ModelCosts["unknown-model"] != 1.23 {
 		t.Fatalf("Parse() recorded cost = %#v / %#v, want 1.23", session.Cost, session.ModelCosts)
 	}
-	if _, ok := session.ModelCostBreakdowns["unknown-model"]; ok {
-		t.Fatalf("Parse().ModelCostBreakdowns = %#v, want no unavailable breakdown", session.ModelCostBreakdowns)
+	if session.ModelCostBreakdowns["unknown-model"].Total() != 1.23 {
+		t.Fatalf("Parse().ModelCostBreakdowns = %#v, want recorded amount", session.ModelCostBreakdowns)
 	}
 	if len(session.Requests) != 1 {
 		t.Fatalf("Parse().Requests = %#v, want recorded-cost request", session.Requests)
@@ -2559,7 +2559,7 @@ func TestTimelineUsesBilledClaudeRequests(t *testing.T) {
 	for i, index := range []int{0, 2, 3} {
 		e := session.Events[index]
 		r := session.Requests[i]
-		if !reflect.DeepEqual(e.Usage, &r.Usage) || (r.Usage.CostUSD == nil && e.Cost.Total() != r.USD) {
+		if !reflect.DeepEqual(e.Usage, &r.Usage) || !e.Priced || e.Cost.Total() != r.USD {
 			t.Errorf("event %d usage=%+v cost=%v want %+v", index, e.Usage, e.Cost.Total(), r)
 		}
 		if i > 0 && (e.Kind != model.EventUsage || e.RecordRef.Offset != int64(len(strings.Join(lines[:index+1], "\n"))+1)) {

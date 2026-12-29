@@ -29,7 +29,9 @@ input * inputRate
 If LiteLLM omits cache rates, `cacheWriteRate` defaults to `inputRate * 1.25` and `cacheReadRate`
 defaults to `inputRate * 0.1`. If a Claude record contains the structured cache creation object, its
 5-minute and 1-hour fields replace the legacy flat cache-creation count. A `costUSD` value in a
-Claude record takes precedence over the formula. The Codex parser reads no recorded cost.
+Claude record replaces the formula in the summary and the event, even without a known rate.
+The Codex parser reads no recorded cost. For a rated request the event keeps the ledger amount.
+Adding the displayed rate groups instead can change the last digits through rounding.
 
 LiteLLM lists higher rates above a prompt-size threshold for some models.
 [Context-length price tiers](./20261008-context-length-price-tiers.md) decides how they apply: the
@@ -37,7 +39,7 @@ prompt size of a request selects one rate card for all of its tokens.
 
 A record whose `speed` is `fast` uses the model's `-fast` entry if one exists and the base entry
 otherwise. If the entry in use has a `provider_specific_entry.fast` multiplier, that multiplier
-scales the whole result, also for a `-fast` entry. A model without a price costs zero and carries
+scales the whole result, also for a `-fast` entry. A request without a charge or rate costs zero and carries
 its name as a missing-pricing flag. The TUI marks that partial value with `!`, and every caller
 must check the flag before it treats zero as a real cost.
 

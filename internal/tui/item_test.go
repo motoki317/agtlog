@@ -301,7 +301,7 @@ func TestItemRequestSectionShowsAuditableRateArithmetic(t *testing.T) {
 	}
 	item := newTestItem(model.Event{
 		Kind: model.EventAssistantText, Model: "model-a", Usage: &usage, Priced: true,
-		Cost: model.CostBreakdown{
+		Cost: model.CostBreakdown{RatedUSD: 0.0021,
 			Input:     model.CostBuckets{{RatePerToken: 0.000005, Tokens: 200}},
 			CacheRead: model.CostBuckets{{RatePerToken: 0.0000005, Tokens: 1_000}},
 			Output:    model.CostBuckets{{RatePerToken: 0.000030, Tokens: 20}},
@@ -362,7 +362,7 @@ func TestItemRequestSectionShowsUnavailablePriceAndRequiresUsage(t *testing.T) {
 
 func TestItemRequestNamesSubstitutionOnlyWhenApplied(t *testing.T) {
 	usage := model.Usage{Model: "agents-a1", InputTokens: 10}
-	breakdown := model.CostBreakdown{Input: model.CostBuckets{{RatePerToken: 0.000005, Tokens: 10}}}
+	breakdown := model.CostBreakdown{RatedUSD: 0.00005, Input: model.CostBuckets{{RatePerToken: 0.000005, Tokens: 10}}}
 	substituted := newTestItem(model.Event{
 		Kind: model.EventAssistantText, Model: "agents-a1", Usage: &usage,
 		Cost: breakdown, Priced: true, CostEstimated: true, PricingModel: "gpt-5",
@@ -392,7 +392,7 @@ func TestItemRequestWrapsWithinFortyColumns(t *testing.T) {
 	}
 	item := newTestItem(model.Event{
 		Kind: model.EventAssistantText, Model: "agents-a1", Usage: &usage,
-		Cost: model.CostBreakdown{
+		Cost: model.CostBreakdown{RatedUSD: 1.75,
 			Input: model.CostBuckets{
 				{RatePerToken: 0.000005, Tokens: 100_000},
 				{RatePerToken: 0.000010, Tokens: 50_000, AboveThreshold: true},
