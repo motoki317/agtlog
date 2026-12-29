@@ -216,10 +216,10 @@ func TestModelRatesExplainGrossCost(t *testing.T) {
 
 	rates := root.ModelRates()
 	atlas, breeze, mystery := rates["atlas"], rates["breeze"], rates["mystery"]
-	if atlas.Breakdown.Input.TotalTokens() != 30 || atlas.Logged || atlas.Replayed == nil || atlas.Replayed.USD != 0.75 || atlas.Replayed.Usage.OutputTokens != 3 {
+	if atlas.Breakdown.Input.TotalTokens() != 30 || atlas.Replayed == nil || atlas.Replayed.USD != 0.75 || atlas.Replayed.Usage.OutputTokens != 3 {
 		t.Errorf("atlas = %+v", atlas)
 	}
-	if breeze.Replayed == nil || breeze.Replayed.USD != 2 || !mystery.Logged || mystery.Replayed == nil || mystery.Replayed.USD != 0 {
+	if breeze.Replayed == nil || breeze.Replayed.USD != 2 || mystery.Replayed == nil || mystery.Replayed.USD != 0 {
 		t.Errorf("breeze = %+v, mystery = %+v", breeze, mystery)
 	}
 }

@@ -23,7 +23,7 @@ compaction structure, not a cross-session relationship.
 
 # Decision
 
-We deduplicate billable Claude requests globally across the top-level session set by
+We deduplicate billable Claude requests globally across roots and descendants by
 `(agent, messageId, requestId)`. A Claude request with an empty `messageId` is not safe to match, so
 every file in which it appears owns it. We first excluded Codex because we observed no such copies
 in Codex logs. [Extra agent home directories](./20260823-extra-agent-home-directories.md) later
@@ -58,15 +58,14 @@ The detail view reconciles the owned headline with the gross timeline without ma
 replayed events.
 
 Attribution fields exist only at runtime: the summary cache excludes them, and agtlog recomputes
-them after load. Attribution is linear in the number of top-level ledger entries, which keeps live
+them after load. Attribution is linear in the number of ledger entries, which keeps live
 re-attribution practical at interactive scale.
 
 # Impact
 
-The decision affects Claude top-level session summaries and the owned totals of both agents. It does
-not change Codex parsing, agent-log files, pricing, per-event timeline costs, or the recursive
-subagent rollup. A top-level session's ledger contains only that file's requests, so cross-session
-deduplication inside subagent files is out of scope.
+Each node owns only its own ledger entries. A clone can copy a whole tree, so agtlog also compares
+requests in subagents, including children inside a parent's log. The root's owned totals add each
+node's share. A copied child still shows its full timeline even if another child owns every request.
 
 # Alternatives
 

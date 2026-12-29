@@ -367,11 +367,15 @@ type parseCountingSource struct {
 	paths  []string
 }
 
-func (s *parseCountingSource) Discover(ctx context.Context) ([]string, error) {
+func (s *parseCountingSource) Discover(ctx context.Context) ([]model.Log, error) {
 	if s.paths == nil {
 		return s.Source.Discover(ctx)
 	}
-	return append([]string(nil), s.paths...), nil
+	var logs []model.Log
+	for _, path := range s.paths {
+		logs = append(logs, model.Log{Path: path})
+	}
+	return logs, nil
 }
 
 func (s *parseCountingSource) ParseContext(ctx context.Context, path string) (*model.Session, error) {
@@ -379,16 +383,17 @@ func (s *parseCountingSource) ParseContext(ctx context.Context, path string) (*m
 	return s.Source.ParseContext(ctx, path)
 }
 
-func (s diagnosticSource) Agent() model.AgentKind   { return model.AgentClaude }
-func (s diagnosticSource) CacheFingerprint() string { return "test-diagnostic-parser-v1" }
-func (s diagnosticSource) Roots() []string          { return nil }
-func (s diagnosticSource) Discover(context.Context) ([]string, error) {
-	paths := make([]string, 0, len(s.sessions)+len(s.errors))
+func (s diagnosticSource) Agent() model.AgentKind                                   { return model.AgentClaude }
+func (diagnosticSource) FingerprintContext(context.Context, string) (string, error) { return "", nil }
+func (s diagnosticSource) CacheFingerprint() string                                 { return "test-diagnostic-parser-v1" }
+func (s diagnosticSource) Roots() []string                                          { return nil }
+func (s diagnosticSource) Discover(context.Context) ([]model.Log, error) {
+	paths := make([]model.Log, 0, len(s.sessions)+len(s.errors))
 	for path := range s.sessions {
-		paths = append(paths, path)
+		paths = append(paths, model.Log{Path: path})
 	}
 	for path := range s.errors {
-		paths = append(paths, path)
+		paths = append(paths, model.Log{Path: path})
 	}
 	return paths, nil
 }
@@ -744,5 +749,15 @@ func TestRegistryLoadsDetailThroughBothAdapters(t *testing.T) {
 	}
 	if !loaded[model.AgentClaude] || !loaded[model.AgentCodex] {
 		t.Fatalf("loaded agents = %v", loaded)
+	}
+}
+
+func TestReadRecordRejectsMixedCoordinates(t *testing.T) {
+	ref := model.RecordRef{Path: "store.db", Length: 1, Row: &model.RowRef{Table: "message", Read: func(context.Context, string, string, int64) ([]byte, error) {
+		t.Fatal("attempted read")
+		return nil, nil
+	}}}
+	if _, err := source.ReadRecord(t.Context(), ref); !errors.Is(err, source.ErrRecordRead) || source.ValidRecordRef(ref) {
+		t.Fatalf("mixed reference: %v", err)
 	}
 }

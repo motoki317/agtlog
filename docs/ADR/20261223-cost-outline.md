@@ -42,7 +42,8 @@ time zone when it shows the table. A changed time zone therefore needs no repars
 no single time and shows as `no date`, last.
 
 In a session, rate lines explain each model only while model is the only checked dimension. They multiply
-gross tokens by rates, and a `replayed` line subtracts what another session owns. Notes below the table
+tokens by rates only for requests without a logged charge. A `logged cost` line adds the charges the log
+supplied, and a `replayed` line subtracts what another session owns. Notes below the table
 explain the total for every combination: replay owners, unattributed Codex usage, and estimates.
 
 This record supersedes Cost views.

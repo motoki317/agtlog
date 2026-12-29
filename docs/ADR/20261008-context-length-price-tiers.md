@@ -45,8 +45,8 @@ selected input rate. This replaces the marginal-tier paragraph of
 
 The selected tier has the highest N that the prompt size strictly exceeds. `Usage.PromptTokens()`
 computes the prompt size from input, cache writes, and cache reads. LiteLLM compares with ≥ for
-xAI models instead. We keep > for every model because one comparison is simpler: agtlog reads only
-Claude Code and Codex logs, and the two rules differ only for a prompt of exactly N tokens.
+xAI models instead. We keep > for every model. The two rules differ only for a prompt of exactly
+N tokens.
 
 A tier for threshold N exists when `input_cost_per_token_above_<N>_tokens` holds a number, where N
 is digits with an optional `k` for thousands. A null input rate counts as absent. The tier's output,
@@ -60,9 +60,11 @@ such as `100k` and `100000`, also make an entry invalid. A downloaded table with
 rejected whole: the background refresh keeps the previous cache, and `--refresh-prices` aborts
 startup.
 
-A Codex aggregate ledger entry (`RequestUsage.Offset < 0`) stays on the base card. Such an entry
-sums the requests of a [counter segment](./20260905-codex-counter-segments.md) whose request usage
-does not add up to its cumulative total.
+An aggregate can span many calls, so its sum cannot select a context tier. Without a logged
+charge it uses base rates. An adapter can mark `Usage.Aggregate` even for a record at a known
+offset. Codex uses a negative offset for a different reason: an unreconciled
+[counter segment](./20260905-codex-counter-segments.md) has no single source record. That sum
+also uses base rates.
 
 `AboveThreshold` marks every breakdown bucket of a request priced at a tier, including a bucket that
 keeps a base rate. `CostBuckets.Add` lists marked buckets after unmarked ones.

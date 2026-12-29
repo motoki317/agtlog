@@ -69,7 +69,7 @@ func TestRegistryPartStoreDiscoveryAndRefresh(t *testing.T) {
 	if _, _, err := registry.discoverSession(adapter, adapter.path); err != nil {
 		t.Fatal(err)
 	}
-	sessions, failed := registry.refresh(context.Background(), []string{adapter.path}, make(followedLogs))
+	sessions, failed := registry.refresh(context.Background(), watched(adapter.path), make(followedLogs))
 	if len(sessions) != 1 || len(failed) != 0 || adapter.partParses != 1 || adapter.hits != 2 {
 		t.Fatalf("refresh: sessions = %v, failed = %v, parses = %d, hits = %d", sessions, failed, adapter.partParses, adapter.hits)
 	}
@@ -275,7 +275,7 @@ func TestFollowRefreshLimitsCacheWrites(t *testing.T) {
 			followed[path].saved = time.Time{}
 		}
 		clear(adapter.stores)
-		sessions, failed := registry.refresh(t.Context(), []string{path}, followed)
+		sessions, failed := registry.refresh(t.Context(), watched(path), followed)
 		want, err := adapter.ParseContext(t.Context(), path)
 		if err != nil {
 			t.Fatal(err)

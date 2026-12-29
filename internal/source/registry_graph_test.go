@@ -164,14 +164,14 @@ func TestLinkSessionGraphsDoesNotDuplicateOrReparent(t *testing.T) {
 	})
 
 	t.Run("matches the same agent only", func(t *testing.T) {
-		parent := &model.Session{ID: "thread-root", Agent: model.AgentCodex, Path: "/fictional/atlas/codex-root.jsonl"}
-		otherAgentParent := &model.Session{ID: parent.ID, Agent: model.AgentClaude, Path: "/fictional/atlas/claude-root.jsonl"}
-		child := &model.Session{ID: "thread-child", ParentID: parent.ID, Agent: model.AgentClaude, Path: "/fictional/atlas/claude-child.jsonl"}
+		parent := &model.Session{ID: "thread-root", Agent: model.AgentClaude, Path: "/fictional/atlas/codex-root.jsonl"}
+		otherAgentParent := &model.Session{ID: parent.ID, Agent: model.AgentCodex, Path: "/fictional/atlas/claude-root.jsonl"}
+		child := &model.Session{ID: "thread-child", ParentID: parent.ID, Agent: model.AgentCodex, Path: "/fictional/atlas/claude-child.jsonl"}
 
 		linkSessionGraphs([]*model.Session{parent, otherAgentParent, child})
 
 		if len(parent.Subagents) != 0 || len(otherAgentParent.Subagents) != 1 || otherAgentParent.Subagents[0] != child {
-			t.Fatalf("cross-agent graph = codex %v, claude %v; want only same-agent parent", parent.Subagents, otherAgentParent.Subagents)
+			t.Fatalf("cross-agent graph = claude %v, codex %v; want only same-agent parent", parent.Subagents, otherAgentParent.Subagents)
 		}
 	})
 
@@ -215,5 +215,16 @@ func TestLinkSessionGraphsRejectsChildDrivenCycle(t *testing.T) {
 	linkSessionGraphs([]*model.Session{first, second})
 	if len(first.Subagents) != 1 || len(second.Subagents) != 0 || first.Subagents[0] != second {
 		t.Fatalf("existing cyclic graph = first %v, second %v; want rejected back-edge", first.Subagents, second.Subagents)
+	}
+}
+
+func TestAdapterBuiltTreeDoesNotLinkAcrossStores(t *testing.T) {
+	const agent = "database"
+	child := &model.Session{Agent: agent, ID: "child", Path: "one.db/child", ParentID: "parent"}
+	parent := &model.Session{Agent: agent, ID: "parent", Path: "one.db/parent", Subagents: []*model.Session{child}}
+	orphan := &model.Session{Agent: agent, ID: "orphan", Path: "two.db/orphan", ParentID: "parent"}
+	linked := linkSessionGraphs([]*model.Session{parent, orphan})
+	if linked[orphan] || len(parent.Subagents) != 1 || child.Path != "one.db/child" || child.InlineName() != "" {
+		t.Fatalf("orphan linked=%v, children=%d, child path=%q inline=%q", linked[orphan], len(parent.Subagents), child.Path, child.InlineName())
 	}
 }

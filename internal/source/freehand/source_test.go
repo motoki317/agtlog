@@ -30,7 +30,7 @@ func TestFreeHandJournal(t *testing.T) {
 	adapter := fixtureSource("testdata")
 	paths, err := adapter.Discover(t.Context())
 	wantPath := filepath.Join("testdata", "relay", "log", "journal.jsonl")
-	if err != nil || !reflect.DeepEqual(paths, []string{wantPath}) {
+	if err != nil || (len(paths) != 1 || paths[0].Path != wantPath) {
 		t.Fatalf("discover = %v, %v, want %s", paths, err, wantPath)
 	}
 	session, err := adapter.ParseContext(t.Context(), wantPath)

@@ -15,17 +15,18 @@ import (
 )
 
 type gatedSource struct {
-	paths    []string
+	paths    []model.Log
 	listErr  error
 	sessions map[string]*model.Session
 	gates    map[string]chan struct{}
 }
 
-func (gatedSource) Agent() model.AgentKind   { return model.AgentCodex }
-func (gatedSource) Roots() []string          { return nil }
-func (gatedSource) CacheFingerprint() string { return "" }
-func (gatedSource) Reprice(*model.Session)   {}
-func (s gatedSource) Discover(context.Context) ([]string, error) {
+func (gatedSource) Agent() model.AgentKind                                     { return model.AgentCodex }
+func (gatedSource) Roots() []string                                            { return nil }
+func (gatedSource) FingerprintContext(context.Context, string) (string, error) { return "", nil }
+func (gatedSource) CacheFingerprint() string                                   { return "" }
+func (gatedSource) Reprice(*model.Session)                                     {}
+func (s gatedSource) Discover(context.Context) ([]model.Log, error) {
 	return s.paths, s.listErr
 }
 func (s gatedSource) ParseContext(ctx context.Context, path string) (*model.Session, error) {
@@ -65,19 +66,15 @@ func identities(sessions []*model.Session) []string {
 }
 
 func TestDiscoveryShowsTheNewestLogsWhileOthersLoad(t *testing.T) {
-	root := t.TempDir()
-	log := func(name string, age time.Duration) string {
-		path := filepath.Join(root, name)
-		writeFileAt(t, path, 1, time.Now().Add(-age))
-		return path
-	}
-	old, child, broken, newest := log("a", 4*time.Hour), log("b", 2*time.Hour), log("c", time.Hour), log("d", 0)
+	old, child, broken, newest := "db/old", "db/child", "db/bad", "db/newest"
 	session := func(id, parent string) *model.Session {
 		return &model.Session{ID: id, ParentID: parent, Agent: model.AgentCodex, Messages: 1}
 	}
 	gate := make(chan struct{})
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
 	adapter := gatedSource{
-		paths:    []string{old, child, broken, newest},
+		paths:    []model.Log{{Path: old}, {Path: child, Modified: time.Unix(1, 0)}, {Path: broken, Modified: time.Unix(2, 0)}, {Path: newest, Modified: time.Unix(3, 0)}},
 		sessions: map[string]*model.Session{old: session("old", ""), child: session("child", "old"), newest: session("newest", "")},
 		gates:    map[string]chan struct{}{old: gate},
 	}
@@ -88,7 +85,7 @@ func TestDiscoveryShowsTheNewestLogsWhileOthersLoad(t *testing.T) {
 		}
 	})
 
-	sessions, diagnostics, err := registry.DiscoverWithDiagnostics(t.Context())
+	sessions, diagnostics, err := registry.DiscoverWithDiagnostics(ctx)
 
 	if err != nil || len(diagnostics) != 1 {
 		t.Fatalf("DiscoverWithDiagnostics() = %v, %v; want one diagnostic for the broken log", diagnostics, err)
@@ -127,7 +124,7 @@ func TestDiscoveryKeepsLogsBesideAnUnreadableDirectory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "log")
 	unreadable := func(path string) error { return &os.PathError{Op: "open", Path: path, Err: os.ErrPermission} }
 	adapter := gatedSource{
-		paths: []string{path}, listErr: errors.Join(unreadable("first"), unreadable("second")),
+		paths: []model.Log{{Path: path}}, listErr: errors.Join(unreadable("first"), unreadable("second")),
 		sessions: map[string]*model.Session{path: {ID: "readable", Agent: model.AgentCodex, Messages: 1}},
 	}
 	sessions, diagnostics, err := NewRegistry([]Source{adapter}, Options{}).DiscoverWithDiagnostics(t.Context())

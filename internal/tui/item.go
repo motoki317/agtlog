@@ -68,7 +68,7 @@ func (i *itemView) update(msg tea.Msg) tea.Cmd {
 }
 
 func (i *itemView) requestRaw() tea.Cmd {
-	if !validRecordRef(i.event.RecordRef) || i.rawLoading {
+	if !source.ValidRecordRef(i.event.RecordRef) || i.rawLoading {
 		return nil
 	}
 	i.rawLoading = true
@@ -102,7 +102,7 @@ func (i *itemView) lines() []detailLine {
 	} else {
 		lines = appendItemLinesSection(lines, itemContentTitle(i.event), content)
 	}
-	if !validRecordRef(i.event.RecordRef) {
+	if !source.ValidRecordRef(i.event.RecordRef) {
 		return lines
 	}
 	raw := i.rawLines
@@ -146,8 +146,8 @@ func itemRequestLines(event model.Event) []detailLine {
 		return nil
 	}
 	tokenLine := "tokens  " + formatTokenFlow(*event.Usage)
-	if event.Usage.TotalTokens() > 0 {
-		tokenLine += " · ctx " + humanTokens(event.Usage.TotalTokens())
+	if event.Usage.ContextTokens() > 0 {
+		tokenLine += " · ctx " + humanTokens(event.Usage.ContextTokens())
 	}
 	lines := []detailLine{{text: model.TerminalText(tokenLine), role: detailRow}}
 	if event.PricingModel != "" {
@@ -162,6 +162,9 @@ func itemRequestLines(event model.Event) []detailLine {
 			text: model.TerminalText("price unavailable for " + displayModelName(event.Model)),
 			role: detailRow,
 		})
+	}
+	if logged := event.Cost.LoggedUSD; logged != nil {
+		return append(lines, detailLine{text: "logged cost  " + formatPreciseCost(*logged, false), role: detailRow})
 	}
 	groups, termsWidth := formatCostRateGroups(costRateGroups(event.Cost))
 	for _, group := range groups {
@@ -219,10 +222,6 @@ func loadRawRecord(ctx context.Context, ref model.RecordRef, generation uint64) 
 		}
 		return rawRecordLoadedMsg{generation: generation, safeLines: safeLines, err: err}
 	}
-}
-
-func validRecordRef(ref model.RecordRef) bool {
-	return ref.Path != "" && ref.Offset >= 0 && ref.Length > 0
 }
 
 func rawUnavailableMessage(err error) string {

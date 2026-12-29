@@ -16,7 +16,7 @@ as fields.
 
 ## Compatibility
 
-Every JSON document contains `schema_version`. This document defines version 3, and [its end](#changes-between-schema-versions) lists what changed. Consumers must
+Every JSON document contains `schema_version`. This document defines version 4, and [its end](#changes-between-schema-versions) lists what changed. Consumers must
 ignore unknown fields and reject a schema version that they do not support.
 
 A change to the meaning, scope, unit, required status, or nullability of a field, or to a closed
@@ -142,7 +142,7 @@ canonical-ref order, each with `ref`, `agent`, `project`, `title`, and `updated_
 | `has_error` | boolean | `true` when this node logged an API error: a Claude assistant record with an API error, an agy `ERROR_MESSAGE` step, or a FreeHand error (see below). Codex logs never set it. |
 | `tokens` | token totals | Recursive owned token totals. |
 | `cost` | cost totals | Recursive owned API-equivalent cost. |
-| `path` | string | Log file of this node. A Workflow group, or a Codex child stored in its parent's log, has `<parent log>#<suffix>` instead. That value is not a file, and no selector matches it. |
+| `path` | string | Log locator for this node. A file uses its path, a database session uses `<database>/<session id>`, and a node stored in its parent's log uses `<parent log>#<suffix>`. The last form is not a selector. |
 
 A FreeHand node has an error when its journal logs a `turn_end` or `finish` line with status
 `error`, or a `transcript_revert`, `image_strip`, or `reasoning_strip` line. FreeHand writes the
@@ -158,7 +158,7 @@ parent's journal, so two byte-identical `model_call` lines are the same request,
 [FreeHand adapter](ADR/20261203-freehand-adapter.md) records. For agy and Codex, [copies of one session](ADR/20261229-partial-mirrors.md)
 share a request when its record offset and usage match.
 
-agtlog assigns owners across all discovered sessions before the `list` filters run. A filtered list
+agtlog assigns owners across roots and descendants before the `list` filters run. A filtered list
 therefore leaves out each request whose owner is outside the filter. The rows of an unfiltered
 `list --all` without warnings sum to a corpus total that counts no request twice. With a warning,
 the sum can miss requests, because a session that `unaddressable_session` leaves out can still own
@@ -174,12 +174,17 @@ Token totals have these required integer fields:
 | `cache_read` | Prompt-cache read tokens. |
 | `total` | Sum of the four disjoint fields above. |
 
+A logged charge takes precedence over token rates, even when agtlog has no price for the model.
+A request in `show` carries the same cost as its entry in the ledger. Events include replays,
+while session totals count only owned requests. A Codex aggregate that cannot be attributed to
+individual requests contributes only to the totals.
+
 Cost totals have these required fields:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `usd` | number | API-equivalent cost in US dollars. |
-| `complete` | boolean | `false` when a logged model has no rate in LiteLLM or in the [fallback tables](ADR/20261203-fallback-pricing.md). |
+| `complete` | boolean | `false` when a request has neither a logged cost nor a rate in LiteLLM or in the [fallback tables](ADR/20261203-fallback-pricing.md). |
 | `estimated` | boolean | `true` when a Codex or agy model has no published rate of its own and agtlog applied the rate of a [stand-in model](ADR/20260719-cost-model.md). For agy, the stand-in is the base Gemini model, as [fallback pricing](ADR/20261203-fallback-pricing.md) describes. |
 | `missing_pricing` | string array | Unpriced model names in lexical order. |
 
@@ -189,7 +194,7 @@ Cost totals have these required fields:
 
 ```json
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "command": "list",
   "sessions": [],
   "page": {
@@ -269,20 +274,20 @@ An event can also contain these fields:
 | `subagent_ref` | optional string | Canonical ref of the child that the event links to. |
 | `compact` | optional object | Compaction metadata. |
 
-A nested event object that is present has all of its fields:
+A nested event object that is present has all the fields of its form:
 
 | Object | Fields |
 | --- | --- |
 | `tool` | Identity: `name` string and `call_id` string. Text: `summary`, `input`, `diff`, and `output` strings. Duration: `duration_ms` integer. |
 | `usage` | Token integers: `uncached_input`, `output`, `cache_write`, `cache_read`, `flow`, and `context`. |
 | `cost` | `usd` number, `complete` boolean, `estimated` boolean. |
-| `record` | `path` string, `offset` integer byte offset, `length` integer byte length. |
+| `record` | `path` string and exactly one pair: `offset` and `length` in bytes (integers), or `table` (string) and `rowid` (integer). |
 | `compact` | `trigger` string, `post_tokens` integer. |
 
 On a tool call, `duration_ms` measures the time from the call to its result, or zero if either
 timestamp is missing or the result predates the call. FreeHand reports the duration directly.
 
-`usage.context` is the prompt size of the request. `usage.flow` is the uncached input, cache
+`usage.context` is the prompt size of the request, or zero for usage aggregated across calls. `usage.flow` is the uncached input, cache
 writes, and output that the request added. Event usage is diagnostic. For totals, use the session
 `tokens`, not a sum of events.
 
@@ -316,11 +321,12 @@ not mean an unbounded request. Combining `--no-events` with `--raw` is a usage e
 
 ### `--raw`
 
-`--raw INDEX` selects a separate response that holds the exact source line of one event:
+`--raw INDEX` selects a separate response with the same coordinates as the event's `record`,
+plus `index` and `raw_json`. For a JSONL line, `offset` can be zero:
 
 ```json
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "command": "show",
   "raw_record": {
     "index": 12,
@@ -333,8 +339,15 @@ not mean an unbounded request. Combining `--no-events` with `--raw` is a usage e
 }
 ```
 
-`raw_json` is a string. agtlog does not decode it, so its key order and spacing are those of the
-source. `--format text` with `--raw` is a usage error. The 256 KiB limit does not apply.
+For a database row, the coordinates name the database itself, not the session locator:
+
+```json
+{"path":"/workspace/logs/session.db","table":"message","rowid":17}
+```
+
+`raw_json` is a string. For JSONL it preserves the source line's key order and spacing. For a
+row it contains the adapter's JSON representation of the row. `--format text` with `--raw` is a
+usage error. The 256 KiB limit does not apply.
 
 ## `search`
 
@@ -344,7 +357,7 @@ before any `--max-text` bound.
 
 ```json
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "command": "search",
   "hits": [
     {
@@ -456,7 +469,7 @@ Errors go to stderr as JSON, also with `--format text`:
 
 ```json
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "error": {
     "code": "not_found",
     "message": "no session matches the selector"
@@ -478,6 +491,15 @@ Errors go to stderr as JSON, also with `--format text`:
 Exit 0 means success, including an empty result.
 
 ## Changes between schema versions
+
+Version 4 changed these fields from version 3:
+
+- `record` and `raw_record` require either `offset` and `length` or `table` and `rowid`, not both.
+  `raw_json` can represent a database row. The session `path` can be a database locator.
+- `usage.context` is zero when a record sums multiple requests. Such records count toward tokens
+  and cost without selecting a context-length price tier.
+- Owned totals now exclude replays in descendants too. A logged request cost also supplies the
+  event's `cost.usd` and makes it `complete` without a token rate.
 
 Version 3 changed these fields from version 2:
 

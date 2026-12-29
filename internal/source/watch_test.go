@@ -71,11 +71,14 @@ type resumableFollowCheckpoint struct {
 	generation int
 }
 
-func (s *resumableFollowSource) Agent() model.AgentKind   { return model.AgentCodex }
-func (s *resumableFollowSource) Roots() []string          { return []string{s.root} }
+func (s *resumableFollowSource) Agent() model.AgentKind { return model.AgentCodex }
+func (s *resumableFollowSource) Roots() []string        { return []string{s.root} }
+func (*resumableFollowSource) FingerprintContext(context.Context, string) (string, error) {
+	return "", nil
+}
 func (s *resumableFollowSource) CacheFingerprint() string { return "resumable-follow-v1" }
-func (s *resumableFollowSource) Discover(context.Context) ([]string, error) {
-	return []string{s.path}, nil
+func (s *resumableFollowSource) Discover(context.Context) ([]model.Log, error) {
+	return []model.Log{{Path: s.path}}, nil
 }
 func (s *resumableFollowSource) ParseContext(context.Context, string) (*model.Session, error) {
 	s.mu.Lock()
@@ -111,10 +114,13 @@ func (s *resumableFollowSource) lastInput() (any, bool) {
 	return s.inputs[len(s.inputs)-1], true
 }
 
-func (s *indexedFollowSource) Agent() model.AgentKind   { return model.AgentCodex }
-func (s *indexedFollowSource) Roots() []string          { return []string{s.root} }
+func (s *indexedFollowSource) Agent() model.AgentKind { return model.AgentCodex }
+func (s *indexedFollowSource) Roots() []string        { return []string{s.root} }
+func (*indexedFollowSource) FingerprintContext(context.Context, string) (string, error) {
+	return "", nil
+}
 func (s *indexedFollowSource) CacheFingerprint() string { return "indexed-follow-v1" }
-func (s *indexedFollowSource) Discover(ctx context.Context) ([]string, error) {
+func (s *indexedFollowSource) Discover(ctx context.Context) ([]model.Log, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -125,11 +131,11 @@ func (s *indexedFollowSource) Discover(ctx context.Context) ([]string, error) {
 		s.sessions[s.discoverReplacement.Path] = s.discoverReplacement
 		s.discoverReplacement = nil
 	}
-	paths := make([]string, 0, len(s.sessions))
+	paths := make([]model.Log, 0, len(s.sessions))
 	for path := range s.sessions {
-		paths = append(paths, path)
+		paths = append(paths, model.Log{Path: path})
 	}
-	sort.Strings(paths)
+	sort.Slice(paths, func(i, j int) bool { return paths[i].Path < paths[j].Path })
 	return paths, nil
 }
 func (s *indexedFollowSource) ParseContext(ctx context.Context, path string) (*model.Session, error) {
@@ -169,21 +175,24 @@ func (s *indexedFollowSource) counts(path string) (int, int) {
 	return s.discovers, s.parses[path]
 }
 
-func (s *mirroredFollowSource) Agent() model.AgentKind   { return s.agent }
-func (s *mirroredFollowSource) Roots() []string          { return append([]string(nil), s.roots...) }
+func (s *mirroredFollowSource) Agent() model.AgentKind { return s.agent }
+func (s *mirroredFollowSource) Roots() []string        { return append([]string(nil), s.roots...) }
+func (*mirroredFollowSource) FingerprintContext(context.Context, string) (string, error) {
+	return "", nil
+}
 func (s *mirroredFollowSource) CacheFingerprint() string { return "mirrored-follow-v1" }
-func (s *mirroredFollowSource) Discover(ctx context.Context) ([]string, error) {
+func (s *mirroredFollowSource) Discover(ctx context.Context) ([]model.Log, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.discovers++
-	paths := make([]string, 0, len(s.sessions))
+	paths := make([]model.Log, 0, len(s.sessions))
 	for path := range s.sessions {
-		paths = append(paths, path)
+		paths = append(paths, model.Log{Path: path})
 	}
-	sort.Strings(paths)
+	sort.Slice(paths, func(i, j int) bool { return paths[i].Path < paths[j].Path })
 	return paths, nil
 }
 func (s *mirroredFollowSource) ParseContext(ctx context.Context, path string) (*model.Session, error) {
@@ -226,8 +235,8 @@ func (s *cancelableFingerprintSource) Roots() []string        { return []string{
 func (s *cancelableFingerprintSource) CacheFingerprint() string {
 	return "cancelable-fingerprint-v1"
 }
-func (s *cancelableFingerprintSource) Discover(context.Context) ([]string, error) {
-	return []string{s.path}, nil
+func (s *cancelableFingerprintSource) Discover(context.Context) ([]model.Log, error) {
+	return []model.Log{{Path: s.path}}, nil
 }
 func (s *cancelableFingerprintSource) Parse(string) (*model.Session, error) {
 	return &model.Session{Agent: model.AgentClaude, Path: s.path}, nil
@@ -257,11 +266,14 @@ type cancelableSnapshotSource struct {
 
 func (s *cancelableSnapshotSource) Agent() model.AgentKind { return model.AgentCodex }
 func (s *cancelableSnapshotSource) Roots() []string        { return []string{s.root} }
+func (*cancelableSnapshotSource) FingerprintContext(context.Context, string) (string, error) {
+	return "", nil
+}
 func (s *cancelableSnapshotSource) CacheFingerprint() string {
 	return "cancelable-snapshot-v1"
 }
-func (s *cancelableSnapshotSource) Discover(context.Context) ([]string, error) {
-	return []string{s.path}, nil
+func (s *cancelableSnapshotSource) Discover(context.Context) ([]model.Log, error) {
+	return []model.Log{{Path: s.path}}, nil
 }
 func (s *cancelableSnapshotSource) Parse(string) (*model.Session, error) {
 	s.startedOnce.Do(func() { close(s.started) })
@@ -284,11 +296,14 @@ func (s *cancelableSnapshotSource) Reprice(*model.Session) {}
 
 func (s *cancelableRefreshSource) Agent() model.AgentKind { return model.AgentClaude }
 func (s *cancelableRefreshSource) Roots() []string        { return []string{s.root} }
+func (*cancelableRefreshSource) FingerprintContext(context.Context, string) (string, error) {
+	return "", nil
+}
 func (s *cancelableRefreshSource) CacheFingerprint() string {
 	return "cancelable-refresh-v1"
 }
-func (s *cancelableRefreshSource) Discover(context.Context) ([]string, error) {
-	return []string{s.path}, nil
+func (s *cancelableRefreshSource) Discover(context.Context) ([]model.Log, error) {
+	return []model.Log{{Path: s.path}}, nil
 }
 func (s *cancelableRefreshSource) Parse(string) (*model.Session, error) {
 	s.startedOnce.Do(func() { close(s.started) })
@@ -349,41 +364,43 @@ func TestWatcherReportsNewGrownAndRemovedLogs(t *testing.T) {
 
 		write(path+".lock", "")
 		write(nested, "{}\n")
-		if change := nextChange(t, watcher); !reflect.DeepEqual(change, logChange{Paths: []string{nested}}) {
+		if change := nextChange(t, watcher); !reflect.DeepEqual(change, logChange{Paths: watched(nested)}) {
 			t.Fatalf("change = %+v, want only the new log", change)
 		}
 		write(path, "{}\n{}\n")
-		if change := nextChange(t, watcher); !reflect.DeepEqual(change, logChange{Paths: []string{path}}) {
+		if change := nextChange(t, watcher); !reflect.DeepEqual(change, logChange{Paths: watched(path)}) {
 			t.Fatalf("change = %+v, want the grown log", change)
 		}
 		if err := os.RemoveAll(filepath.Join(root, "session")); err != nil {
 			t.Fatal(err)
 		}
-		if change := nextChange(t, watcher); !reflect.DeepEqual(change, logChange{RemovedPaths: []string{nested}}) {
+		if change := nextChange(t, watcher); !reflect.DeepEqual(change, logChange{RemovedPaths: watched(nested)}) {
 			t.Fatalf("change = %+v, want the removed log", change)
 		}
 	})
 }
 
-func TestWatcherKeepsLogsThatAScanCannotRead(t *testing.T) {
-	kept := filepath.Join(t.TempDir(), "kept")
-	writeFileAt(t, kept, 1, time.Now())
-	scans := make(chan logVersions, 3)
-	scans <- logVersions{kept: {size: 1}, "deleted": {size: 1}, "grown": {size: 1}}
-	scans <- logVersions{"grown": {size: 2}}
-	watcher, err := newWatcher(t.Context(), func(ctx context.Context) (logVersions, error) {
-		select {
-		case versions := <-scans:
-			return versions, errors.New("a directory is unreadable")
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}, time.Millisecond)
-	if err != nil {
-		t.Fatal(err)
+type brokenWalk struct{ *countingSource }
+
+func (*brokenWalk) VisitLogs(context.Context, func(model.Log)) error { return os.ErrPermission }
+
+func watched(paths ...string) []logPath {
+	var logs []logPath
+	for _, path := range paths {
+		logs = append(logs, logPath{path: path})
 	}
-	t.Cleanup(watcher.Close)
-	if change := nextChange(t, watcher); !reflect.DeepEqual(change, logChange{Paths: []string{"grown"}, RemovedPaths: []string{"deleted"}}) {
+	return logs
+}
+
+func TestWatcherKeepsLogsThatAScanCannotRead(t *testing.T) {
+	root := t.TempDir()
+	kept, deleted := filepath.Join(root, "kept"), filepath.Join(root, "deleted")
+	writeFileAt(t, kept, 1, time.Now())
+	adapter := &brokenWalk{&countingSource{path: kept}}
+	registry := NewRegistry([]Source{adapter}, Options{})
+	known := logVersions{{path: kept}: {Size: 1}, {path: deleted}: {Size: 1}}
+	current, err := registry.scanLogs(t.Context(), known)
+	if change := known.changeTo(current); err == nil || !reflect.DeepEqual(change, logChange{RemovedPaths: watched(deleted)}) {
 		t.Fatalf("change = %+v, want only the removal of the deleted log", change)
 	}
 }
@@ -481,14 +498,14 @@ func TestFollowerListsTranscriptOnlyWhileItHasMessage(t *testing.T) {
 			}
 			defer follower.Close()
 
-			follower.watcher.events <- logChange{Paths: []string{neighbor, path}}
+			follower.watcher.events <- logChange{Paths: watched(neighbor, path)}
 			update := nextFollowerUpdate(t, follower)
 			if listed := sessionPathSet(update.Sessions); !listed[neighbor] || listed[path] || len(update.RemovedPaths) != 0 {
 				t.Fatalf("update without a message = %+v, want the neighbor only", update)
 			}
 
 			write("tide.jsonl", test.emptyLog, test.messageLog)
-			follower.watcher.events <- logChange{Paths: []string{path}}
+			follower.watcher.events <- logChange{Paths: watched(path)}
 			if update := nextFollowerUpdate(t, follower); !sessionPathSet(update.Sessions)[path] {
 				t.Fatalf("update with the first message = %+v, want the session", update)
 			}
@@ -498,7 +515,7 @@ func TestFollowerListsTranscriptOnlyWhileItHasMessage(t *testing.T) {
 			if _, err := registry.Discover(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			follower.watcher.events <- logChange{Paths: []string{path}}
+			follower.watcher.events <- logChange{Paths: watched(path)}
 			update = nextFollowerUpdate(t, follower)
 			if sessionPathSet(update.Sessions)[path] || !slices.Equal(update.RemovedPaths, []string{path}) {
 				t.Fatalf("update without the message = %+v, want the session removed", update)
@@ -541,7 +558,7 @@ func TestFollowerReconcilesChangedClaudeMirror(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = follower.Close() }()
-	follower.watcher.events <- logChange{Paths: []string{secondPath}}
+	follower.watcher.events <- logChange{Paths: watched(secondPath)}
 	initial, err := registry.Discover(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -609,7 +626,7 @@ func TestFollowerReconcilesClaudeMirrorAfterDivergenceCycle(t *testing.T) {
 		ID: "session-mirror", Agent: model.AgentClaude, Path: secondPath,
 		SourceSize: int64(len(initialContents) + len(newLine)), Cost: model.Cost{USD: 5},
 	})
-	follower.watcher.events <- logChange{Paths: []string{secondPath}}
+	follower.watcher.events <- logChange{Paths: watched(secondPath)}
 	diverged := nextFollowerUpdate(t, follower)
 	applyFollowUpdate(visible, diverged)
 	if len(visible) != 2 || visible[secondPath] == nil || followCost(visible) != 8 {
@@ -621,7 +638,7 @@ func TestFollowerReconcilesClaudeMirrorAfterDivergenceCycle(t *testing.T) {
 		ID: "session-mirror", Agent: model.AgentClaude, Path: firstPath,
 		SourceSize: int64(len(initialContents) + len(newLine)), Cost: model.Cost{USD: 5},
 	})
-	follower.watcher.events <- logChange{Paths: []string{firstPath}}
+	follower.watcher.events <- logChange{Paths: watched(firstPath)}
 	reconciled := nextFollowerUpdate(t, follower)
 	firstBytes, err := os.ReadFile(firstPath)
 	if err != nil {
@@ -648,7 +665,7 @@ func TestFollowerReconcilesClaudeMirrorAfterDivergenceCycle(t *testing.T) {
 		ID: "session-mirror", Agent: model.AgentClaude, Path: secondPath,
 		SourceSize: int64(len(initialContents) + len(newLine) + len(secondNewLine)), Cost: model.Cost{USD: 7},
 	})
-	follower.watcher.events <- logChange{Paths: []string{secondPath}}
+	follower.watcher.events <- logChange{Paths: watched(secondPath)}
 	rediverged := nextFollowerUpdate(t, follower)
 	applyFollowUpdate(visible, rediverged)
 	if len(visible) != 2 || visible[secondPath] == nil || followCost(visible) != 12 {
@@ -698,7 +715,7 @@ func TestFollowerPromotesSurvivingClaudeMirrorAfterWinnerRemoval(t *testing.T) {
 	if err := os.Remove(firstPath); err != nil {
 		t.Fatal(err)
 	}
-	follower.watcher.events <- logChange{RemovedPaths: []string{firstPath}}
+	follower.watcher.events <- logChange{RemovedPaths: watched(firstPath)}
 	close(initialDiscoveryDone)
 	update := nextFollowerUpdate(t, follower)
 	if !reflect.DeepEqual(update.RemovedPaths, []string{firstPath}) {
@@ -774,7 +791,7 @@ func TestFollowerPromotesMirroredCodexSidecarGraphAfterWinnerRemoval(t *testing.
 			t.Fatal(err)
 		}
 	}
-	follower.watcher.events <- logChange{RemovedPaths: []string{firstChild, firstParent}}
+	follower.watcher.events <- logChange{RemovedPaths: watched(firstChild, firstParent)}
 	close(initialDiscoveryDone)
 	update := nextFollowerUpdate(t, follower)
 	root := sessionWithID(update.Sessions, "parent")
@@ -817,7 +834,7 @@ func TestFollowerKeepsNonMirroredClaudeRefreshIncremental(t *testing.T) {
 	}
 	defer func() { _ = follower.Close() }()
 
-	follower.watcher.events <- logChange{Paths: []string{changedPath}}
+	follower.watcher.events <- logChange{Paths: watched(changedPath)}
 	update := nextFollowerUpdate(t, follower)
 	if len(update.Sessions) != 1 || update.Sessions[0].Path != changedPath {
 		t.Fatalf("incremental update = %#v, want changed session only", update.Sessions)
@@ -885,7 +902,7 @@ func TestFollowerKeepsLiveRowAfterStaleMirrorSnapshot(t *testing.T) {
 			if err := os.WriteFile(live, []byte(contents), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			follower.watcher.events <- logChange{Paths: []string{live}}
+			follower.watcher.events <- logChange{Paths: watched(live)}
 			if update := nextFollowerUpdate(t, follower); !sessionPathSet(update.Sessions)[live] {
 				t.Fatalf("follow did not deliver the new live row: %+v", update)
 			}
@@ -897,7 +914,7 @@ func TestFollowerKeepsLiveRowAfterStaleMirrorSnapshot(t *testing.T) {
 			if registry.followMirrors.current.Load().visiblePaths[live] {
 				t.Fatal("manual refresh unexpectedly included the live row")
 			}
-			follower.watcher.events <- logChange{Paths: []string{mirror}}
+			follower.watcher.events <- logChange{Paths: watched(mirror)}
 			update := nextFollowerUpdate(t, follower)
 			if len(update.Sessions) == 0 || slices.Contains(update.RemovedPaths, live) {
 				t.Fatalf("mirror rebuild = %+v, want an update without removing the live row", update)
@@ -946,7 +963,7 @@ func TestFollowerIndexIgnoresConsumerEditsToDeliveredSessions(t *testing.T) {
 	}
 	defer func() { _ = follower.Close() }()
 
-	follower.watcher.events <- logChange{Paths: []string{soloPath}}
+	follower.watcher.events <- logChange{Paths: watched(soloPath)}
 	incremental := nextFollowerUpdate(t, follower)
 	if len(incremental.Sessions) != 1 || incremental.Sessions[0].Path != soloPath {
 		t.Fatalf("incremental update = %#v, want the solo session only", incremental.Sessions)
@@ -954,7 +971,7 @@ func TestFollowerIndexIgnoresConsumerEditsToDeliveredSessions(t *testing.T) {
 	incremental.Sessions[0].Title = "consumer edit"
 	incremental.Sessions[0].Path = filepath.Join(firstRoot, "consumer.jsonl")
 
-	follower.watcher.events <- logChange{Paths: []string{secondMirror}}
+	follower.watcher.events <- logChange{Paths: watched(secondMirror)}
 	snapshot := nextFollowerUpdate(t, follower)
 	solo := sessionWithID(snapshot.Sessions, "solo")
 	if solo == nil || solo.Title != "parsed title" {
@@ -972,7 +989,7 @@ func TestRefreshMaintainsOpaqueResumableCheckpoints(t *testing.T) {
 	registry := NewRegistry([]Source{adapter}, Options{Workers: 1, CacheDir: t.TempDir()})
 	followed := make(followedLogs)
 
-	sessions, failed := registry.refresh(context.Background(), []string{path}, followed)
+	sessions, failed := registry.refresh(context.Background(), watched(path), followed)
 	if len(sessions) != 1 || len(failed) != 0 || len(adapter.inputs) != 1 || adapter.inputs[0] != nil || adapter.fullParses != 0 {
 		t.Fatalf("first refresh = sessions %#v, failed %v, inputs %#v, full parses %d", sessions, failed, adapter.inputs, adapter.fullParses)
 	}
@@ -988,34 +1005,34 @@ func TestRefreshMaintainsOpaqueResumableCheckpoints(t *testing.T) {
 		t.Fatalf("resumable cache write-through = session %#v, hit %t", cached, ok)
 	}
 
-	sessions, failed = registry.refresh(context.Background(), []string{path}, followed)
+	sessions, failed = registry.refresh(context.Background(), watched(path), followed)
 	if len(sessions) != 1 || len(failed) != 0 || adapter.inputs[1] != first {
 		t.Fatalf("second refresh = sessions %#v, failed %v, checkpoint input %#v", sessions, failed, adapter.inputs[1])
 	}
 
 	adapter.failNext = true
-	sessions, failed = registry.refresh(context.Background(), []string{path}, followed)
-	if len(sessions) != 0 || !reflect.DeepEqual(failed, []string{path}) {
+	sessions, failed = registry.refresh(context.Background(), watched(path), followed)
+	if len(sessions) != 0 || !reflect.DeepEqual(failed, watched(path)) {
 		t.Fatalf("failed refresh = sessions %#v, failed %v", sessions, failed)
 	}
 	if followed[path].checkpoint != nil {
 		t.Fatal("failed refresh retained its checkpoint")
 	}
 
-	sessions, failed = registry.refresh(context.Background(), []string{path}, followed)
+	sessions, failed = registry.refresh(context.Background(), watched(path), followed)
 	if len(sessions) != 1 || len(failed) != 0 || adapter.inputs[len(adapter.inputs)-1] != nil {
 		t.Fatalf("retry refresh = sessions %#v, failed %v, checkpoint input %#v", sessions, failed, adapter.inputs[len(adapter.inputs)-1])
 	}
 	seeded := followed[path].checkpoint
 	adapter.nilNext = true
-	sessions, failed = registry.refresh(context.Background(), []string{path}, followed)
+	sessions, failed = registry.refresh(context.Background(), watched(path), followed)
 	if len(sessions) != 1 || len(failed) != 0 || adapter.inputs[len(adapter.inputs)-1] != seeded {
 		t.Fatalf("checkpointless success = sessions %#v, failed %v, checkpoint input %#v", sessions, failed, adapter.inputs[len(adapter.inputs)-1])
 	}
 	if followed[path].checkpoint != nil {
 		t.Fatal("checkpointless success retained its previous checkpoint")
 	}
-	followed.drop([]string{path})
+	followed.drop(watched(path))
 	if _, exists := followed[path]; exists {
 		t.Fatal("removed path retained its checkpoint")
 	}
@@ -1096,7 +1113,7 @@ func (s *preparedRefreshSource) ParseContext(ctx context.Context, path string) (
 	return s.indexedFollowSource.ParseContext(ctx, path)
 }
 
-func (s *preparedRefreshSource) Discover(ctx context.Context) ([]string, error) {
+func (s *preparedRefreshSource) Discover(ctx context.Context) ([]model.Log, error) {
 	s.observe(ctx)
 	return s.indexedFollowSource.Discover(ctx)
 }
@@ -1124,7 +1141,7 @@ func TestFollowerSharesOnePreparedContextPerBatch(t *testing.T) {
 	}
 	defer follower.Close()
 
-	follower.watcher.events <- logChange{Paths: []string{parentPath}}
+	follower.watcher.events <- logChange{Paths: watched(parentPath)}
 	initial := nextFollowerUpdate(t, follower)
 	if paths := sessionPathSet(initial.Sessions); !paths[parentPath] || !paths[childPath] || !paths[removedPath] {
 		t.Fatalf("initial paths = %v, want parent and unclaimed child plus the row to remove", paths)
@@ -1138,7 +1155,7 @@ func TestFollowerSharesOnePreparedContextPerBatch(t *testing.T) {
 	adapter.set(&model.Session{Agent: model.AgentCodex, ID: parent.ID, Path: parentPath, Subagents: []*model.Session{&child}})
 	adapter.remove(removedPath)
 	adapter.targets = map[string]string{childPath: parentPath, copyPath: parentPath}
-	follower.watcher.events <- logChange{Paths: []string{parentPath, copyPath}, RemovedPaths: []string{removedPath}}
+	follower.watcher.events <- logChange{Paths: watched(parentPath, copyPath), RemovedPaths: watched(removedPath)}
 	update := nextFollowerUpdate(t, follower)
 	if !slices.Contains(update.RemovedPaths, childPath) || !slices.Contains(update.RemovedPaths, removedPath) {
 		t.Fatalf("batch removals = %v, want both claimed child and removed transcript", update.RemovedPaths)
@@ -1163,10 +1180,10 @@ func (s *claimingFollowSource) AffectedPathContext(_ context.Context, path strin
 	return path, nil
 }
 
-func (s *claimingFollowSource) Discover(ctx context.Context) ([]string, error) {
+func (s *claimingFollowSource) Discover(ctx context.Context) ([]model.Log, error) {
 	paths, err := s.indexedFollowSource.Discover(ctx)
 	if s.claimed.Load() {
-		paths = slices.DeleteFunc(paths, func(path string) bool { return path == s.child })
+		paths = slices.DeleteFunc(paths, func(log model.Log) bool { return log.Path == s.child })
 	}
 	return paths, err
 }
@@ -1392,7 +1409,6 @@ func TestFollowerRetriesFailedInitialIndexPaths(t *testing.T) {
 		t.Fatalf("initial partial snapshot = %#v, want root without failed child", first.Sessions)
 	}
 
-	appendFollowLog(t, parentPath)
 	second := nextFollowerUpdate(t, follower)
 	parent := sessionWithID(second.Sessions, "root")
 	if parent == nil || len(parent.Subagents) != 1 || parent.Subagents[0].ID != "child" {
@@ -1406,13 +1422,7 @@ func TestFollowerRetriesFailedInitialIndexPaths(t *testing.T) {
 func TestFollowerRetriesFailedRefreshBeforeInitialIndex(t *testing.T) {
 	codexRoot := t.TempDir()
 	codexPath := filepath.Join(codexRoot, "rollout.jsonl")
-	claudeRoot := t.TempDir()
-	claudePath := filepath.Join(claudeRoot, "session.jsonl")
-	for _, path := range []string{codexPath, claudePath} {
-		if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	writeFileAt(t, codexPath, 1, time.Now())
 	codex := &indexedFollowSource{
 		root: codexRoot,
 		sessions: map[string]*model.Session{
@@ -1421,16 +1431,14 @@ func TestFollowerRetriesFailedRefreshBeforeInitialIndex(t *testing.T) {
 		parses:     make(map[string]int),
 		failParses: map[string]int{codexPath: 1},
 	}
-	claude := &countingSource{path: claudePath}
-	registry := NewRegistry([]Source{codex, claude}, Options{Workers: 1})
+	registry := NewRegistry([]Source{codex}, Options{Workers: 1})
 	follower, err := registry.Follow(context.Background(), WatchOptions{Interval: 10 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = follower.Close() }()
 
-	follower.watcher.events <- logChange{Paths: []string{codexPath}}
-	follower.watcher.events <- logChange{Paths: []string{claudePath}}
+	follower.watcher.events <- logChange{Paths: watched(codexPath)}
 	update := nextFollowerUpdate(t, follower)
 	if sessionWithID(update.Sessions, "rollout") == nil {
 		t.Fatalf("retried snapshot = %#v, want recovered rollout", update.Sessions)
@@ -1468,7 +1476,7 @@ func TestFollowerInitialDiscoverySupersedesRefreshFailures(t *testing.T) {
 	}
 	defer func() { _ = follower.Close() }()
 
-	follower.watcher.events <- logChange{Paths: []string{failedPath, changedPath}}
+	follower.watcher.events <- logChange{Paths: watched(failedPath, changedPath)}
 	first := nextFollowerUpdate(t, follower)
 	if sessionWithID(first.Sessions, "failed") == nil {
 		t.Fatalf("initial snapshot = %#v, want failed refresh recovered by discovery", first.Sessions)
@@ -1477,7 +1485,7 @@ func TestFollowerInitialDiscoverySupersedesRefreshFailures(t *testing.T) {
 		t.Fatalf("initial failed path parses = %d, want failed refresh plus discovery", parses)
 	}
 
-	follower.watcher.events <- logChange{Paths: []string{claudePath}}
+	follower.watcher.events <- logChange{Paths: []logPath{{source: 1, path: claudePath}}}
 	second := nextFollowerUpdate(t, follower)
 	if sessionWithID(second.Sessions, "failed") == nil {
 		t.Fatalf("later snapshot = %#v, want discovered session retained", second.Sessions)
@@ -1650,4 +1658,167 @@ func TestFollowerDeliversRemovalOnlyUpdate(t *testing.T) {
 	case <-time.After(500 * time.Millisecond):
 		t.Fatal("timed out waiting for removal update")
 	}
+}
+
+func TestFollowerRetriesWhileIdle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		root := t.TempDir()
+		path := filepath.Join(root, "rollout.jsonl")
+		writeFileAt(t, path, 1, time.Now())
+		adapter := &indexedFollowSource{root: root, parses: make(map[string]int), failParses: map[string]int{path: 8},
+			sessions: map[string]*model.Session{path: {ID: "rollout", Agent: model.AgentCodex, Path: path}}}
+		registry := NewRegistry([]Source{adapter}, Options{})
+		done := make(chan struct{})
+		follower, err := registry.Follow(t.Context(), WatchOptions{InitialDiscoveryDone: done})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer follower.Close()
+		if _, err := registry.Discover(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		close(done)
+		for i, delay := range []int{1, 2, 4, 8, 16, 32, 60, 60} {
+			time.Sleep(time.Duration(delay)*time.Second - time.Millisecond)
+			synctest.Wait()
+			if _, n := adapter.counts(path); n != i+1 {
+				t.Fatalf("after %d failures, got %d attempts", i+1, n)
+			}
+			time.Sleep(time.Millisecond)
+		}
+		if update := nextFollowerUpdate(t, follower); sessionWithID(update.Sessions, "rollout") == nil {
+			t.Fatal("no recovered session")
+		}
+		_, attempts := adapter.counts(path)
+		time.Sleep(2 * time.Minute)
+		if _, n := adapter.counts(path); n != attempts {
+			t.Fatal("continued retry after recovery")
+		}
+	})
+}
+
+type revisionSource struct {
+	*countingSource
+	revision atomic.Int64
+	fail     atomic.Bool
+	gone     atomic.Bool
+}
+
+func (s *revisionSource) VisitLogs(ctx context.Context, visit func(model.Log)) error {
+	if s.fail.Load() {
+		return errors.New("unavailable")
+	}
+	visit(model.Log{Path: s.path, Revision: fmt.Sprint(s.revision.Load())})
+	return ctx.Err()
+}
+
+func TestPollComparesLogicalRevision(t *testing.T) {
+	adapter := &revisionSource{countingSource: &countingSource{path: "db/entry"}}
+	registry := NewRegistry([]Source{adapter}, Options{})
+	before, _ := registry.scanLogs(t.Context(), nil)
+	adapter.revision.Add(1)
+	after, _ := registry.scanLogs(t.Context(), nil)
+	if len(before.changeTo(after).Paths) != 1 || len(after.changeTo(after).Paths) != 0 {
+		t.Fatal("expected only the revision change to trigger a refresh")
+	}
+}
+
+func (s *revisionSource) LogRemoved(context.Context, string) bool { return s.gone.Load() }
+
+func TestFollowerKeepsLogicalLogsDuringPartialScan(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		adapter := &revisionSource{countingSource: &countingSource{path: filepath.Join(t.TempDir(), "db", "one")}}
+		registry := NewRegistry([]Source{adapter}, Options{})
+		f, err := registry.Follow(t.Context(), WatchOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		adapter.fail.Store(true)
+		time.Sleep(1500 * time.Millisecond)
+		select {
+		case update := <-f.Updates():
+			t.Fatalf("false removal %+v", update)
+		default:
+		}
+		adapter.gone.Store(true)
+		if got := nextFollowerUpdate(t, f).RemovedPaths; !slices.Equal(got, []string{adapter.path}) {
+			t.Fatalf("removals: %v", got)
+		}
+	})
+}
+
+func TestFollowerRoutesChangesByReportingAdapter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		root := t.TempDir()
+		other := &countingSource{path: filepath.Join(root, "other.jsonl")}
+		adapter := &revisionSource{countingSource: &countingSource{path: filepath.Join(root, "db", "one")}}
+		registry := NewRegistry([]Source{other, adapter}, Options{})
+		f, err := registry.Follow(t.Context(), WatchOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		adapter.revision.Add(1)
+		if got := nextFollowerUpdate(t, f); len(got.Sessions) != 1 || adapter.parses != 1 || other.parses != 0 {
+			t.Fatalf("parsed by owner: %d, neighbor: %d", adapter.parses, other.parses)
+		}
+	})
+}
+
+// A format that shares an extension with other files can decline a log
+// after inspecting its header.
+type skippedLogSource struct{ *countingSource }
+
+func (*skippedLogSource) ParseContext(context.Context, string) (*model.Session, error) {
+	return nil, nil
+}
+
+func TestRefreshOfNonSessionClearsPreviousRow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "entry.jsonl")
+	s := &skippedLogSource{&countingSource{path: path}}
+	r := NewRegistry([]Source{s}, Options{})
+	r.followMirrors.current.Store(&mirrorFollowSnapshot{visiblePaths: map[string]bool{path: true}})
+	f, err := r.Follow(t.Context(), WatchOptions{Interval: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	f.watcher.events <- logChange{Paths: watched(path)}
+	if got := nextFollowerUpdate(t, f); len(got.Sessions) != 0 || !slices.Equal(got.RemovedPaths, []string{path}) {
+		t.Fatalf("expected a removal, got %+v", got)
+	}
+}
+
+type mappedRetrySource struct {
+	*countingSource
+	attempts int
+}
+
+func (s *mappedRetrySource) AffectedPathContext(_ context.Context, path string) (string, error) {
+	s.attempts++
+	if s.attempts == 1 {
+		return "", os.ErrPermission
+	}
+	return s.path, nil
+}
+func TestRetryStopsWhenLogMapsToAnotherPath(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &mappedRetrySource{countingSource: &countingSource{path: filepath.Join(t.TempDir(), "parent")}}
+		r := NewRegistry([]Source{s}, Options{})
+		f, err := r.Follow(t.Context(), WatchOptions{Interval: time.Hour})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		f.watcher.events <- logChange{Paths: watched("sidecar")}
+		if got := nextFollowerUpdate(t, f); len(got.Sessions) != 1 || got.Sessions[0].Path != s.path {
+			t.Fatalf("missing parent: %v", got)
+		}
+		select {
+		case <-time.After(2 * time.Minute):
+		case <-f.Updates():
+			t.Error("sidecar retried after parent was read")
+		}
+	})
 }

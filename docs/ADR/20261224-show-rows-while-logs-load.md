@@ -24,7 +24,8 @@ The bottom border counts the logs, and every total says "so far" until discovery
 The consumer reads the changes of the follower only after the final snapshot. A change is therefore
 always newer than the list that it changes.
 
-The load of a timeline ends when the reader leaves the session. A change of the open log does not
+A timeline shows percentage progress only for a known summary byte count. Its load ends when
+the reader leaves the session. A change of the open log does not
 restart a running load, because an active session can change faster than a long log loads. It starts
 one more load afterwards.
 

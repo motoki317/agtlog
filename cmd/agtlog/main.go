@@ -75,16 +75,13 @@ func defaultRegistry(ctx context.Context, options cliOptions) (*source.Registry,
 		return nil, userPricingError{err}
 	}
 	cacheDir := xdgAppDir(home, os.Getenv("XDG_CACHE_HOME"), ".cache")
-	definitions := agents.All()
-	roots := make(map[model.AgentKind][]string, len(definitions))
-	// agtlog never writes to agent log or configuration directories, so the cache
-	// must not overlap a log root or the agent home above it.
+	var selected []agents.Locations
 	var cacheRoots []string
-	for _, definition := range definitions {
-		logRoots := definition.Roots(home, options.agentDirs.Resolve(definition))
-		roots[definition.Kind] = logRoots
-		for _, root := range logRoots {
-			cacheRoots = append(cacheRoots, root, filepath.Dir(root))
+	for _, definition := range agents.All() {
+		locations := definition.Roots(home, os.Getenv, options.agentDirs.Resolve(definition))
+		cacheRoots = append(cacheRoots, locations.Protected...)
+		if options.agent == "" || options.agent == string(definition.Kind) {
+			selected = append(selected, locations)
 		}
 	}
 	if resolved, ok := cachedir.Resolve(cacheDir, cacheRoots); ok {
@@ -107,10 +104,8 @@ func defaultRegistry(ctx context.Context, options cliOptions) (*source.Registry,
 	}
 	calculator := cost.NewCalculator(table)
 	var adapters []source.Source
-	for _, definition := range definitions {
-		if options.agent == "" || options.agent == string(definition.Kind) {
-			adapters = append(adapters, definition.NewSource(calculator, roots[definition.Kind]))
-		}
+	for _, locations := range selected {
+		adapters = append(adapters, locations.NewSource(calculator))
 	}
 	return source.NewRegistry(adapters, source.Options{CacheDir: cacheDir}), nil
 }
@@ -167,16 +162,22 @@ func executeTUI(ctx context.Context, options cliOptions, input io.Reader, output
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	progress := &discoveryProgress{}
-	watchingRoots := 0
+	folders := make(map[string]bool)
 	if !options.noWatch {
 		for _, root := range registry.Roots() {
-			if info, statErr := os.Stat(root); statErr == nil && info.IsDir() {
-				watchingRoots++
+			info, err := os.Stat(root)
+			if err != nil {
+				continue
+			}
+			if info.IsDir() {
+				folders[root] = true
+			} else if info.Mode().IsRegular() {
+				folders[filepath.Dir(root)] = true
 			}
 		}
 	}
 	initial := tui.NewModelWithContextAndTheme(runCtx, nil, registry, theme).
-		WithWatchingRoots(watchingRoots).
+		WithWatchingRoots(len(folders)).
 		WithDiscoveryProgress(progress.snapshot)
 	updates := make(chan source.SessionUpdate, 16)
 	backgroundDone := make(chan error, 1)

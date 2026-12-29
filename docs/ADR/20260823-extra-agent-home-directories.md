@@ -34,10 +34,11 @@ result. Validation checks the named home, not its derived `projects` or `session
 new home passes before it contains logs. Agent environment variables and built-in defaults stay
 best-effort, because they are implicit state that can legitimately have no logs.
 
-Discovery reconciles byte-identical session copies while it builds the source snapshot, before
-graph linking. The Codex sidecar case requires that order, and the rule applies to both agents.
-Candidates share an agent kind and session ID. agtlog also requires equivalent parsed state and
-equal SHA-256 digests for every source file in the parsed tree. It keeps the copy with the
+Discovery reconciles copies before graph linking, so duplicate sidecars cannot make a Codex
+child ambiguous. Candidates share an agent kind and session ID. agtlog also requires equivalent
+parsed state and equal SHA-256 digests for every log in the parsed tree. For files, it hashes the
+bytes. For database sessions, the adapter supplies a digest of the session content without paths
+or row IDs. The store's revision does not enter the comparison. agtlog keeps the copy with the
 lexicographically smallest cleaned path.
 
 An ID, a file size, or a parsed summary cannot prove equality. A digest mismatch or a read error
@@ -51,10 +52,9 @@ that names one. An archive copy that has diverged from its live session therefor
 copies from `list`. Discovery returns one logical copy to every caller, so the machine CLI does no
 mirror reconciliation of its own.
 
-When startup discovery finds mirrored copies, it keeps the unlinked parser output of every
-discovered session by physical path. It also records the mirrored agent and session IDs and the
-source paths of every copy. A follow change or removal that touches those IDs or paths updates the
-kept entries. The follower then runs the same snapshot builder before it emits a `SessionUpdate`.
+A second copy can arrive after startup. The follower keeps unlinked parser output by log path.
+When an old or new ID in an update has another copy, the follower runs the same snapshot builder
+before it emits a `SessionUpdate`.
 If the lexical winner is deleted, the update therefore lists its path in `RemovedPaths` and the next
 surviving copy in `Sessions`. If copies later fail the parsed-state or digest check, the follower
 emits them separately, because suppressing one would discard data.
@@ -69,8 +69,7 @@ path.
 The watcher starts before startup discovery to avoid an observation gap. The follower handles no
 change until that discovery finishes, so no update reaches the TUI before discovery registers the
 mirrored copies. The follower reads the mirror state that the latest `Registry.Discover` published,
-so a manual refresh can replace it. If startup found no mirrors and no Codex change is
-indexed yet, the follower stops reading mirror state after its first change.
+so a manual refresh can replace it.
 
 Partial mirrors still go through `AttributeOwnership`: their files differ, but their billed ledger
 entries can overlap. Codex `RequestUsage` entries have no `MessageID`, so a synthetic key combines
@@ -82,8 +81,9 @@ entries from the other copy's owned totals.
 # Impact
 
 Each additional root adds one discovery walk and, when watching is on, one recursive watch tree. If
-the cache directory contains an agent home or lies inside one, agtlog disables its summary and
-pricing caches and rejects an explicit price refresh.
+the cache overlaps an agent home or a log root, agtlog disables its summary and
+pricing caches and rejects an explicit price refresh. Each adapter declares both locations.
+The parent of a redirected log root can be the user’s home, not an agent home.
 
 Source hashing runs only after a collision on agent and session ID passes the file-size and
 parsed-state checks. Snapshot assembly memoizes digests by source path for one snapshot. Until its

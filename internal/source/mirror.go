@@ -26,32 +26,24 @@ type sourceDigest struct {
 // discovery hash a mirrored log once.
 type sourceDigests map[string]sourceDigest
 
-type mirrorCandidates struct {
-	identities map[mirrorIdentity]bool
-	paths      map[string]bool
-}
-
 type mirrorFollowSnapshot struct {
+	failed       []logPath
 	sessions     followSessionIndex
 	visiblePaths map[string]bool
-	candidates   mirrorCandidates
 }
 
 type mirrorFollowState struct {
 	current atomic.Pointer[mirrorFollowSnapshot]
 }
 
-// collapseMirroredSessionsWithCandidatesContext must run before graph linking,
+// collapseMirroredSessions must run before graph linking,
 // because duplicate copies of one child session make child lookup ambiguous.
-// The candidates tell the follower which changes need a snapshot rebuild. See
-// docs/ADR/20260823-extra-agent-home-directories.md.
-func collapseMirroredSessionsWithCandidatesContext(ctx context.Context, sessions []*model.Session, digests sourceDigests) ([]*model.Session, mirrorCandidates, error) {
+func collapseMirroredSessions(ctx context.Context, sessions []*model.Session, digests sourceDigests) ([]*model.Session, error) {
 	collapsed := make([]*model.Session, 0, len(sessions))
 	byIdentity := make(map[mirrorIdentity][]int)
-	mirroredIdentities := make(map[mirrorIdentity]bool)
 	for _, session := range sessions {
 		if err := ctx.Err(); err != nil {
-			return nil, mirrorCandidates{}, err
+			return nil, err
 		}
 		if session == nil || session.ID == "" {
 			collapsed = append(collapsed, session)
@@ -62,7 +54,7 @@ func collapseMirroredSessionsWithCandidatesContext(ctx context.Context, sessions
 		for _, index := range byIdentity[identity] {
 			equal, err := mirroredSessionsEqualContext(ctx, collapsed[index], session, digests)
 			if err != nil {
-				return nil, mirrorCandidates{}, err
+				return nil, err
 			}
 			if !equal {
 				continue
@@ -70,7 +62,6 @@ func collapseMirroredSessionsWithCandidatesContext(ctx context.Context, sessions
 			if filepath.Clean(session.Path) < filepath.Clean(collapsed[index].Path) {
 				collapsed[index] = session
 			}
-			mirroredIdentities[identity] = true
 			matched = true
 			break
 		}
@@ -80,53 +71,47 @@ func collapseMirroredSessionsWithCandidatesContext(ctx context.Context, sessions
 		byIdentity[identity] = append(byIdentity[identity], len(collapsed))
 		collapsed = append(collapsed, session)
 	}
-	candidates := mirrorCandidates{identities: mirroredIdentities}
-	if len(mirroredIdentities) > 0 {
-		candidates.paths = make(map[string]bool)
-		for _, session := range sessions {
-			if session == nil || !mirroredIdentities[mirrorIdentity{agent: session.Agent, id: session.ID}] {
-				continue
-			}
-			collectMirrorSourcePaths(session, candidates.paths)
+	return collapsed, nil
+}
+
+// A new path can introduce the first mirror. An ID change or deletion can
+// expose a previously hidden copy of the old ID.
+func (index followSessionIndex) touchesMirrors(changed []*model.Session, removed []string) bool {
+	paths := make(map[mirrorIdentity]string)
+	another := func(s *model.Session) bool {
+		if s == nil || s.ID == "" {
+			return false
 		}
+		key := mirrorIdentity{s.Agent, s.ID}
+		if path, ok := paths[key]; ok {
+			return path != s.Path
+		}
+		paths[key] = s.Path
+		return false
 	}
-	return collapsed, candidates, nil
-}
-
-func collectMirrorSourcePaths(session *model.Session, paths map[string]bool) {
-	if session == nil {
-		return
-	}
-	path := session.PhysicalPath()
-	if path != "" {
-		paths[filepath.Clean(path)] = true
-	}
-	for _, child := range session.Subagents {
-		collectMirrorSourcePaths(child, paths)
-	}
-}
-
-func (candidates mirrorCandidates) affects(sessions []*model.Session, removedPaths []string) bool {
-	for _, path := range removedPaths {
-		if candidates.paths[filepath.Clean(path)] {
+	for _, s := range changed {
+		if another(s) || another(index[s.Path]) {
 			return true
 		}
 	}
-	for _, session := range sessions {
-		if session != nil && candidates.identities[mirrorIdentity{agent: session.Agent, id: session.ID}] {
+	for _, path := range removed {
+		if another(index[path]) {
+			return true
+		}
+	}
+	for path, s := range index {
+		if other, ok := paths[mirrorIdentity{s.Agent, s.ID}]; ok && other != path {
 			return true
 		}
 	}
 	return false
 }
 
-func (state *mirrorFollowState) publish(parsedSessions, visibleSessions []*model.Session, candidates mirrorCandidates) {
+func (state *mirrorFollowState) publish(parsedSessions, visibleSessions []*model.Session, failed []logPath) {
 	snapshot := &mirrorFollowSnapshot{
+		failed:       failed,
 		visiblePaths: sessionPathSet(visibleSessions),
-		candidates:   candidates,
-	}
-	if len(candidates.identities) > 0 {
-		snapshot.sessions = indexFollowSessions(parsedSessions)
+		sessions:     indexFollowSessions(parsedSessions),
 	}
 	state.current.Store(snapshot)
 }
@@ -168,6 +153,9 @@ func digestSessionSourceContext(ctx context.Context, session *model.Session, dig
 	if err := ctx.Err(); err != nil {
 		return sourceDigest{}, err
 	}
+	if session.SourceDigest != ([32]byte{}) {
+		return sourceDigest{sum: session.SourceDigest, ok: true}, nil
+	}
 	path := session.PhysicalPath()
 	if path == "" {
 		return sourceDigest{}, nil
@@ -204,6 +192,7 @@ func digestSessionSourceContext(ctx context.Context, session *model.Session, dig
 func mirrorComparable(session *model.Session) *model.Session {
 	copy := *session
 	copy.Path = ""
+	copy.SourceVersion = ""
 	copy.DuplicatedUSD = 0
 	copy.DuplicatedUsage = model.Usage{}
 	copy.DuplicatedCount = 0

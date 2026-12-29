@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -65,7 +64,7 @@ func TestAgySubagentTree(t *testing.T) {
 		"gemini/gemini-4-hydrogen": {Input: 0.25, Output: 1},
 	}), []string{brain})
 	paths, err := adapter.Discover(t.Context())
-	if err != nil || !reflect.DeepEqual(paths, []string{orphanPath, rootPath}) {
+	if err != nil || len(paths) != 2 || paths[0].Path != orphanPath || paths[1].Path != rootPath {
 		t.Fatalf("discover = %v, %v, want survey and orphan", paths, err)
 	}
 	registry := source.NewRegistry([]source.Source{adapter}, source.Options{Workers: 4, CacheDir: t.TempDir()})

@@ -301,7 +301,7 @@ func TestItemRequestSectionShowsAuditableRateArithmetic(t *testing.T) {
 	}
 	item := newTestItem(model.Event{
 		Kind: model.EventAssistantText, Model: "model-a", Usage: &usage, Priced: true,
-		Cost: model.CostBreakdown{
+		Cost: model.CostBreakdown{RatedUSD: 0.0021,
 			Input:     model.CostBuckets{{RatePerToken: 0.000005, Tokens: 200}},
 			CacheRead: model.CostBuckets{{RatePerToken: 0.0000005, Tokens: 1_000}},
 			Output:    model.CostBuckets{{RatePerToken: 0.000030, Tokens: 20}},
@@ -362,7 +362,7 @@ func TestItemRequestSectionShowsUnavailablePriceAndRequiresUsage(t *testing.T) {
 
 func TestItemRequestNamesSubstitutionOnlyWhenApplied(t *testing.T) {
 	usage := model.Usage{Model: "agents-a1", InputTokens: 10}
-	breakdown := model.CostBreakdown{Input: model.CostBuckets{{RatePerToken: 0.000005, Tokens: 10}}}
+	breakdown := model.CostBreakdown{RatedUSD: 0.00005, Input: model.CostBuckets{{RatePerToken: 0.000005, Tokens: 10}}}
 	substituted := newTestItem(model.Event{
 		Kind: model.EventAssistantText, Model: "agents-a1", Usage: &usage,
 		Cost: breakdown, Priced: true, CostEstimated: true, PricingModel: "gpt-5",
@@ -392,7 +392,7 @@ func TestItemRequestWrapsWithinFortyColumns(t *testing.T) {
 	}
 	item := newTestItem(model.Event{
 		Kind: model.EventAssistantText, Model: "agents-a1", Usage: &usage,
-		Cost: model.CostBreakdown{
+		Cost: model.CostBreakdown{RatedUSD: 1.75,
 			Input: model.CostBuckets{
 				{RatePerToken: 0.000005, Tokens: 100_000},
 				{RatePerToken: 0.000010, Tokens: 50_000, AboveThreshold: true},
@@ -979,5 +979,30 @@ func BenchmarkItemRenderer16MiB(b *testing.B) {
 
 	for b.Loop() {
 		item.rebuild()
+	}
+}
+
+func TestItemReadsDatabaseRecord(t *testing.T) {
+	data := []byte(`{"id":"one"}`)
+	row := &model.RowRef{Table: "message", RowID: 1, Read: func(context.Context, string, string, int64) ([]byte, error) { return data, nil }}
+	i := itemView{ctx: t.Context(), event: model.Event{RecordRef: model.RecordRef{Path: "store.db", Row: row, Digest: sha256.Sum256(data)}}}
+	cmd := i.requestRaw()
+	if cmd == nil {
+		t.Fatal("no raw request for database event")
+	}
+	if got := cmd().(rawRecordLoadedMsg); got.err != nil || !strings.Contains(strings.Join(got.safeLines, ""), "one") {
+		t.Fatalf("raw=%+v", got)
+	}
+}
+
+func TestAggregateOmitsContextFromPromptTimelineAndItem(t *testing.T) {
+	e := model.Event{Kind: model.EventUsage, Usage: &model.Usage{Aggregate: true, InputTokens: 120, OutputTokens: 4}}
+	if ctx := nextRequestContext([]model.Event{{Kind: model.EventUser}, e}, 0); ctx != 0 {
+		t.Errorf("prompt context=%d", ctx)
+	}
+	for _, text := range []string{strings.Join(eventMetricParts(e), " "), strings.Join(timelineLineTexts(itemRequestLines(e)), " ")} {
+		if strings.Contains(text, "ctx") || !strings.Contains(text, "120") {
+			t.Errorf("aggregate metrics=%q", text)
+		}
 	}
 }

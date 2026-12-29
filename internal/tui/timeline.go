@@ -82,9 +82,7 @@ func eventMetricParts(event model.Event) []string {
 	if part, ok := costPart(event.Cost.Total(), event.Priced, event.CostEstimated); ok {
 		parts = append(parts, part)
 	}
-	// A request row reports its context after the output, so ctx includes the
-	// output tokens.
-	if part, ok := contextPart(usage.TotalTokens()); ok {
+	if part, ok := contextPart(usage.ContextTokens()); ok {
 		parts = append(parts, part)
 	}
 	return parts

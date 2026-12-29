@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -87,7 +88,7 @@ func (r *Registry) discoverSession(adapter Source, path string) (*model.Session,
 }
 
 func sourceFingerprint(adapter Source, path string) (string, error) {
-	return sourceFingerprintContext(context.Background(), adapter, path)
+	return adapter.FingerprintContext(context.Background(), path)
 }
 
 func (r *Registry) cachePath(adapter Source, path string) string {
@@ -141,15 +142,16 @@ type graphSource struct {
 	sessions map[string]*model.Session
 }
 
-func (s graphSource) Agent() model.AgentKind   { return model.AgentCodex }
-func (s graphSource) Roots() []string          { return []string{"/fictional"} }
-func (s graphSource) CacheFingerprint() string { return "test-graph-parser-v1" }
-func (s graphSource) Discover(context.Context) ([]string, error) {
-	paths := make([]string, 0, len(s.sessions))
+func (s graphSource) Agent() model.AgentKind                                   { return model.AgentCodex }
+func (s graphSource) Roots() []string                                          { return []string{"/fictional"} }
+func (graphSource) FingerprintContext(context.Context, string) (string, error) { return "", nil }
+func (s graphSource) CacheFingerprint() string                                 { return "test-graph-parser-v1" }
+func (s graphSource) Discover(context.Context) ([]model.Log, error) {
+	paths := make([]model.Log, 0, len(s.sessions))
 	for path := range s.sessions {
-		paths = append(paths, path)
+		paths = append(paths, model.Log{Path: path})
 	}
-	sort.Strings(paths)
+	sort.Slice(paths, func(i, j int) bool { return paths[i].Path < paths[j].Path })
 	return paths, nil
 }
 func (s graphSource) Parse(path string) (*model.Session, error) { return s.sessions[path], nil }
@@ -196,14 +198,14 @@ func (s *countingSource) CacheFingerprint() string {
 	return s.cacheFingerprint
 }
 func (s *countingSource) FingerprintContext(_ context.Context, path string) (string, error) {
-	fingerprint, err := fileFingerprint(path)
+	info, err := os.Stat(path)
 	if err != nil {
 		return "", err
 	}
-	return s.CacheFingerprint() + "\x00" + fingerprint, nil
+	return fmt.Sprintf("%s\x00%d:%d", s.CacheFingerprint(), info.ModTime().UnixNano(), info.Size()), nil
 }
-func (s *countingSource) Discover(context.Context) ([]string, error) {
-	return []string{s.path}, nil
+func (s *countingSource) Discover(context.Context) ([]model.Log, error) {
+	return []model.Log{{Path: s.path}}, nil
 }
 func (s *countingSource) Parse(path string) (*model.Session, error) {
 	s.parses++
@@ -623,7 +625,7 @@ func TestRegistryRejectsUnsafeCacheNamespace(t *testing.T) {
 				t.Fatal("loadCached() accepted an unsafe namespace")
 			}
 			registry.storeCached(adapter, path, fingerprint, &model.Session{ID: "replacement"}, nil)
-			registry.topLevelRemoved(context.Background(), []string{path})
+			registry.removals(context.Background(), watched(path))
 
 			got, err := os.ReadFile(protectedPath)
 			if err != nil || string(got) != string(protectedData) {
@@ -1186,11 +1188,40 @@ func TestRegistryDoesNotCacheFileChangedDuringResumableParse(t *testing.T) {
 	adapter := &changingResumableFingerprintSource{changingFingerprintSource: changingFingerprintSource{countingSource: countingSource{path: path, agent: model.AgentCodex}}}
 	registry := NewRegistry([]Source{adapter}, Options{Workers: 1, CacheDir: t.TempDir()})
 
-	sessions, failed := registry.refresh(context.Background(), []string{path}, make(followedLogs))
+	sessions, failed := registry.refresh(context.Background(), watched(path), make(followedLogs))
 	if len(sessions) != 1 || len(failed) != 0 {
 		t.Fatalf("refresh() = sessions %#v, failed %v", sessions, failed)
 	}
 	if _, _, loaded := registry.loadCached(adapter, path, "after"); loaded {
 		t.Fatal("resumable parse cached a result after its fingerprint changed")
+	}
+}
+
+type snapshotSource struct {
+	countingSource
+	prepared, actual string
+}
+
+func (s *snapshotSource) FingerprintContext(context.Context, string) (string, error) {
+	return s.prepared, nil
+}
+func (s *snapshotSource) ParseContext(ctx context.Context, path string) (*model.Session, error) {
+	node, err := s.countingSource.ParseContext(ctx, path)
+	node.SourceVersion = s.actual
+	return node, err
+}
+
+func TestCacheNeverLabelsOneSnapshotWithAnotherVersion(t *testing.T) {
+	s := &snapshotSource{countingSource: countingSource{path: filepath.Join(t.TempDir(), "db", "one")}, prepared: "first", actual: "second"}
+	r := NewRegistry([]Source{s}, Options{CacheDir: t.TempDir()})
+	for _, want := range []string{"second", "first", "first"} {
+		s.actual = want
+		sessions, err := r.Discover(t.Context())
+		if err != nil || len(sessions) != 1 || sessions[0].SourceVersion != want {
+			t.Fatalf("want %s, sessions=%+v err=%v", want, sessions, err)
+		}
+	}
+	if s.parses != 2 || s.reprices != 1 {
+		t.Fatalf("parses %d reprices %d", s.parses, s.reprices)
 	}
 }

@@ -13,13 +13,16 @@ type ownershipTestSource struct {
 	sessions map[string]*model.Session
 }
 
-func (s ownershipTestSource) Agent() model.AgentKind   { return model.AgentClaude }
+func (s ownershipTestSource) Agent() model.AgentKind { return model.AgentClaude }
+func (ownershipTestSource) FingerprintContext(context.Context, string) (string, error) {
+	return "", nil
+}
 func (s ownershipTestSource) CacheFingerprint() string { return "test-ownership-parser-v1" }
 func (s ownershipTestSource) Roots() []string          { return nil }
-func (s ownershipTestSource) Discover(context.Context) ([]string, error) {
-	paths := make([]string, 0, len(s.sessions))
+func (s ownershipTestSource) Discover(context.Context) ([]model.Log, error) {
+	paths := make([]model.Log, 0, len(s.sessions))
 	for path := range s.sessions {
-		paths = append(paths, path)
+		paths = append(paths, model.Log{Path: path})
 	}
 	return paths, nil
 }
@@ -390,20 +393,20 @@ func TestRegistryDiscoverAttributesTopLevelOwnership(t *testing.T) {
 	}
 }
 
-func TestRegistryDiscoverExcludesLinkedSubagentsFromOwnership(t *testing.T) {
+func TestRegistryDiscoverIncludesLinkedSubagentsInOwnership(t *testing.T) {
 	started := time.Date(2026, time.July, 24, 10, 0, 0, 0, time.UTC)
 	request := model.RequestUsage{MessageID: "message-shared", RequestID: "request-shared", USD: 0.25}
 	childPath := "/fictional/parent.jsonl#worker"
 	parent := &model.Session{
-		ID: "session-parent", Agent: model.AgentClaude, Path: "/fictional/parent.jsonl", StartedAt: started,
+		ID: "session-parent", Agent: model.AgentCodex, Path: "/fictional/parent.jsonl", StartedAt: started,
 		Subagents: []*model.Session{{ID: "session-child", Path: childPath}},
 	}
 	child := &model.Session{
-		ID: "session-child", ParentID: parent.ID, Agent: model.AgentClaude, Path: childPath,
+		ID: "session-child", ParentID: parent.ID, Agent: model.AgentCodex, Path: childPath,
 		StartedAt: started, Requests: []model.RequestUsage{request},
 	}
 	topLevel := &model.Session{
-		ID: "session-top", Agent: model.AgentClaude, Path: "/fictional/top.jsonl",
+		ID: "session-top", Agent: model.AgentCodex, Path: "/fictional/top.jsonl",
 		StartedAt: started.Add(time.Minute), Requests: []model.RequestUsage{request},
 	}
 	adapter := ownershipTestSource{sessions: map[string]*model.Session{
@@ -424,7 +427,7 @@ func TestRegistryDiscoverExcludesLinkedSubagentsFromOwnership(t *testing.T) {
 		t.Fatalf("discovered graph = %#v, want two roots with linked child", sessions)
 	}
 	discoveredChild := discoveredParent.Subagents[0]
-	if discoveredChild.DuplicatedCount != 0 || discoveredTopLevel.DuplicatedCount != 0 {
-		t.Fatalf("subagent leaked into top-level ownership: child %#v, top-level %#v", discoveredChild, discoveredTopLevel)
+	if discoveredChild.DuplicatedCount != 0 || discoveredTopLevel.DuplicatedCount != 1 {
+		t.Fatalf("earlier child should own shared request: child %#v, top-level %#v", discoveredChild, discoveredTopLevel)
 	}
 }

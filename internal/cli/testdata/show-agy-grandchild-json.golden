@@ -1,5 +1,5 @@
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "command": "show",
   "session": {
     "ref": "agy:relay-navigation#relay-wiring/relay-gauge",

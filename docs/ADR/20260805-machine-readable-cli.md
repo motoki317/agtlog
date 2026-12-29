@@ -51,7 +51,7 @@ Coding agents can use a bounded find-then-read loop: the canonical ref and event
 hit address `show` directly.
 
 List totals stay additive across top-level rows, because the earliest-started session owns a
-replayed request. The smaller root ID and then the smaller cleaned path break a tie. Subcommands use
+replayed request. The smaller session ID and then the smaller cleaned path break a tie. Subcommands use
 cached and embedded prices unless the caller passes `--refresh-prices`.
 
 # Impact

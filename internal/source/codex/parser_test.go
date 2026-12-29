@@ -1630,7 +1630,7 @@ func TestParseCalculatesEstimatedCodexCost(t *testing.T) {
 		t.Fatalf("Parse().Cost = %#v, want USD %v estimated", session.Cost, want)
 	}
 	wantBreakdowns := map[string]model.CostBreakdown{
-		"gpt-5.6-sol": {
+		"gpt-5.6-sol": {RatedUSD: 515,
 			Input: model.CostBuckets{{RatePerToken: 2, Tokens: 200}}, Output: model.CostBuckets{{RatePerToken: 3, Tokens: 30}},
 			CacheRead: model.CostBuckets{{RatePerToken: 0.5, Tokens: 50}},
 		},

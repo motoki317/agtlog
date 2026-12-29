@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/model"
@@ -26,19 +25,6 @@ func NewSource(calculator cost.Calculator, defaultPricingModel string, roots []s
 
 const DefaultHome = ".codex"
 
-func Roots(home, codexHome string, extra []string) []string {
-	var roots []string
-	if codexHome != "" {
-		roots = append(roots, filepath.Join(codexHome, "sessions"))
-	} else {
-		roots = append(roots, filepath.Join(home, DefaultHome, "sessions"))
-	}
-	for _, dir := range extra {
-		roots = append(roots, filepath.Join(dir, "sessions"))
-	}
-	return sourceinternal.NormalizeRoots(roots, nil)
-}
-
 func (s Source) Agent() model.AgentKind {
 	return model.AgentCodex
 }
@@ -51,8 +37,8 @@ func (s Source) CacheFingerprint() string {
 	return "codex-parser-v33"
 }
 
-func (s Source) Discover(ctx context.Context) ([]string, error) {
-	return sourceinternal.JSONLPaths(ctx, s.roots, nil, nil)
+func (s Source) Discover(ctx context.Context) ([]model.Log, error) {
+	return sourceinternal.JSONLLogs(ctx, s.roots, nil, nil)
 }
 
 func (s Source) ParseResumableContext(ctx context.Context, path string, checkpoint any) (*model.Session, any, error) {

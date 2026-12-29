@@ -44,15 +44,6 @@ func TestCalculateFlagsMissingPricing(t *testing.T) {
 	}
 }
 
-func TestCalculatePrefersRecordedCost(t *testing.T) {
-	recorded := 1.23
-	got, _, _ := NewCalculator(nil).PriceRequest(model.Usage{Model: "unknown-model", InputTokens: 10, CostUSD: &recorded})
-
-	if got.USD != recorded || len(got.MissingPricingModels) != 0 {
-		t.Fatalf("PriceRequest() = %#v, want recorded USD %v", got, recorded)
-	}
-}
-
 func TestCalculatePreservesLegacyFloatingPointOrder(t *testing.T) {
 	// The base card keeps these bits independent of context-length tiers.
 	pricing := Pricing{Input: 5e-6, Output: 3e-5}
@@ -79,23 +70,22 @@ func TestCalculatePreservesLegacyFloatingPointOrder(t *testing.T) {
 			if math.Float64bits(got.USD) != test.wantBits {
 				t.Fatalf("PriceRequest() USD = %.17g (%#x), want legacy bits %#x", got.USD, math.Float64bits(got.USD), test.wantBits)
 			}
-			if total := breakdown.Total(); math.Abs(total-got.USD) > 1e-9 {
-				t.Fatalf("breakdown total = %.17g, want displayed-cost equivalent to %.17g", total, got.USD)
+			if total := breakdown.Total(); total != got.USD {
+				t.Fatalf("breakdown total = %.17g, want same cost as %.17g", total, got.USD)
 			}
 		})
 	}
 }
 
-func TestCalculatorReportsRateAvailabilitySeparatelyFromRecordedCost(t *testing.T) {
-	recorded := 1.23
-	usage := model.Usage{Model: "unknown-model", InputTokens: 10, CostUSD: &recorded}
-	calculator := NewCalculator(nil)
-
-	if _, _, priced := calculator.PriceRequest(usage); priced {
-		t.Fatal("PriceRequest() priced = true for unknown recorded-cost model")
-	}
-	if _, _, priced := calculator.PriceCodexRequest(usage, "unknown-default"); priced {
-		t.Fatal("PriceCodexRequest() priced = true for unknown Codex pricing model")
+func TestLoggedCostReplacesRates(t *testing.T) {
+	for _, amount := range []float64{0, 1.23} {
+		for _, table := range []Table{nil, {"named": {Input: 1}}} {
+			usage := model.Usage{Model: "named", InputTokens: 10, CostUSD: &amount}
+			got, breakdown, priced := NewCalculator(table).PriceRequest(usage)
+			if !priced || got.USD != amount || breakdown.Total() != amount || len(breakdown.Input) != 0 || len(got.MissingPricingModels) != 0 {
+				t.Errorf("price=%+v breakdown=%+v priced=%v, want logged %g", got, breakdown, priced, amount)
+			}
+		}
 	}
 }
 
@@ -217,6 +207,7 @@ func TestApplySessionCodexPricesAggregatesAtBaseCard(t *testing.T) {
 			if session.Cost.USD != test.wantUSD || session.Requests[0].USD != test.wantUSD {
 				t.Fatalf("ApplySessionCodex() cost = %#v, requests %#v, want USD %v", session.Cost, session.Requests, test.wantUSD)
 			}
+			test.want.RatedUSD = test.wantUSD
 			if got := session.ModelCostBreakdowns["gpt-5.6"]; !reflect.DeepEqual(got, test.want) {
 				t.Fatalf("ApplySessionCodex() breakdown = %#v, want %#v", got, test.want)
 			}
@@ -460,6 +451,7 @@ func TestPricingAppliesOneCardToTheWholeRequest(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			test.want.RatedUSD = test.want.Input.Cost() + test.want.Output.Cost() + test.want.CacheRead.Cost() + test.want.CacheWrite.Cost()
 			calculated, got, _ := calculator.PriceRequest(test.usage)
 			if !reflect.DeepEqual(got, test.want) {
 				t.Fatalf("PriceRequest() breakdown = %#v, want %#v", got, test.want)
@@ -479,5 +471,16 @@ func TestPricingAppliesOneCardToTheWholeRequest(t *testing.T) {
 				t.Fatalf("PriceCodexRequest() USD = %v, want PriceRequest() USD %v", codex.USD, calculated.USD)
 			}
 		})
+	}
+}
+
+func TestAggregateUsesBaseRatesAtAPhysicalRecord(t *testing.T) {
+	c := NewCalculator(Table{"atlas": {Input: 1, Output: 2, Tiers: []PriceTier{{Threshold: 100, Input: 3}}}})
+	u := model.Usage{Model: "atlas", InputTokens: 120, OutputTokens: 4, Aggregate: true}
+	s := &model.Session{Requests: []model.RequestUsage{{Offset: 25, Usage: u}}}
+	c.ApplySession(s)
+	_, event, priced := c.PriceRequest(u)
+	if !priced || event.Total() != 128 || s.Cost.USD != 128 || s.OwnedUsage().TotalTokens() != 124 {
+		t.Fatalf("session=%v event=%v", s.Cost, event)
 	}
 }

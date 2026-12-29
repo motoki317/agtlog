@@ -1,6 +1,8 @@
 package model
 
 import (
+	"context"
+	"iter"
 	"math"
 	"slices"
 	"strings"
@@ -16,7 +18,18 @@ const (
 	AgentFreeHand AgentKind = "freehand"
 )
 
+// Log identifies one independently refreshable input. Revision distinguishes
+// versions that share a modification time and size, such as database commits.
+type Log struct {
+	Path     string
+	Modified time.Time
+	Size     int64
+	Revision string
+}
+
 type Usage struct {
+	// Aggregate covers several API calls with no single context size.
+	Aggregate             bool `json:",omitempty"`
 	Model                 string
 	InputTokens           int64
 	OutputTokens          int64
@@ -82,6 +95,9 @@ func (u Usage) TotalTokens() int64 {
 // request re-sends the whole conversation, and the prompt size equals the
 // context window in use at that request.
 func (u Usage) PromptTokens() int64 {
+	if u.Aggregate {
+		return 0
+	}
 	prompt := u.InputTokens
 	if !u.InputIncludesCacheRead {
 		prompt = saturatingAdd(prompt, u.CacheReadTokens)
@@ -89,6 +105,14 @@ func (u Usage) PromptTokens() int64 {
 	prompt = saturatingAdd(prompt, u.CacheCreation5mTokens)
 	prompt = saturatingAdd(prompt, u.CacheCreation1hTokens)
 	return prompt
+}
+
+// ContextTokens includes the output, unlike the prompt that selects a rate.
+func (u Usage) ContextTokens() int64 {
+	if u.Aggregate {
+		return 0
+	}
+	return u.TotalTokens()
 }
 
 // FlowTokens counts the tokens that one request adds: uncached input, cache
@@ -185,6 +209,9 @@ func (c CostBuckets) TotalTokens() int64 {
 }
 
 type CostBreakdown struct {
+	// Summing grouped rate buckets would round differently from the ledger.
+	RatedUSD   float64
+	LoggedUSD  *float64
 	Input      CostBuckets
 	Output     CostBuckets
 	CacheWrite CostBuckets
@@ -192,7 +219,15 @@ type CostBreakdown struct {
 }
 
 func (c CostBreakdown) Add(other CostBreakdown) CostBreakdown {
+	logged := c.LoggedUSD
+	if logged == nil {
+		logged = other.LoggedUSD
+	} else if other.LoggedUSD != nil {
+		logged = new(*logged + *other.LoggedUSD)
+	}
 	return CostBreakdown{
+		RatedUSD:   c.RatedUSD + other.RatedUSD,
+		LoggedUSD:  logged,
 		Input:      c.Input.Add(other.Input),
 		Output:     c.Output.Add(other.Output),
 		CacheWrite: c.CacheWrite.Add(other.CacheWrite),
@@ -202,6 +237,8 @@ func (c CostBreakdown) Add(other CostBreakdown) CostBreakdown {
 
 func (c CostBreakdown) Clone() CostBreakdown {
 	return CostBreakdown{
+		RatedUSD:   c.RatedUSD,
+		LoggedUSD:  c.LoggedUSD,
 		Input:      append(CostBuckets(nil), c.Input...),
 		Output:     append(CostBuckets(nil), c.Output...),
 		CacheWrite: append(CostBuckets(nil), c.CacheWrite...),
@@ -210,7 +247,11 @@ func (c CostBreakdown) Clone() CostBreakdown {
 }
 
 func (c CostBreakdown) Total() float64 {
-	return c.Input.Cost() + c.Output.Cost() + c.CacheWrite.Cost() + c.CacheRead.Cost()
+	usd := c.RatedUSD
+	if c.LoggedUSD != nil {
+		usd += *c.LoggedUSD
+	}
+	return usd
 }
 
 type EventKind string
@@ -234,8 +275,16 @@ type ToolDetail struct {
 	Output string
 }
 
-// RecordRef locates the physical JSONL line that produced an event.
+// A row reader belongs to its adapter. It must read the whole allowed row,
+// including its logical key, in the same encoding used for the digest.
+type RowRef struct {
+	Table string
+	RowID int64
+	Read  func(ctx context.Context, path, table string, rowID int64) ([]byte, error)
+}
+
 type RecordRef struct {
+	Row    *RowRef
 	Path   string
 	Offset int64
 	Length int64
@@ -291,15 +340,19 @@ type Session struct {
 	// SourceSize is the byte length that summary parsing read. Detail loading
 	// reads no further. Zero means that the bound is unknown.
 	SourceSize int64
-	CWD        string
-	Project    string
-	Title      string
-	Models     []string
-	StartedAt  time.Time
-	UpdatedAt  time.Time
-	GitBranch  string
-	AgentPath  string
-	ParentID   string
+	// SourceVersion is the fingerprint observed inside the parsed snapshot.
+	SourceVersion string `json:",omitempty"`
+	// Non-file logs supply a content digest independent of the store and row IDs.
+	SourceDigest [32]byte `json:",omitzero"`
+	CWD          string
+	Project      string
+	Title        string
+	Models       []string
+	StartedAt    time.Time
+	UpdatedAt    time.Time
+	GitBranch    string
+	AgentPath    string
+	ParentID     string
 	// SpawnCallID is the ID of the parent's tool call that started this
 	// subagent. Empty means that it is unknown.
 	SpawnCallID string
@@ -369,6 +422,27 @@ func (s *Session) ObserveTimestamp(stamp time.Time) {
 
 func (s Session) Steps() int {
 	return s.Messages + s.ToolCalls
+}
+
+func (s *Session) Tree() iter.Seq[*Session] {
+	return func(yield func(*Session) bool) {
+		var visit func(*Session) bool
+		visit = func(node *Session) bool {
+			if node == nil {
+				return true
+			}
+			if !yield(node) {
+				return false
+			}
+			for _, child := range node.Subagents {
+				if !visit(child) {
+					return false
+				}
+			}
+			return true
+		}
+		visit(s)
+	}
 }
 
 func (s Session) TotalSteps() int {

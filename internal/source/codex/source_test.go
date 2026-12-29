@@ -5,10 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/motoki317/agtlog/internal/cost"
+	"github.com/motoki317/agtlog/internal/model"
 )
 
 // tempRoot returns t.TempDir with symlinks resolved. NewSource stores canonical
@@ -64,62 +65,8 @@ func TestSourceDiscoverReturnsRolloutFiles(t *testing.T) {
 		filepath.Join(root, "2026", "01", "02", "rollout-deltas-only.jsonl"),
 		filepath.Join(root, "2026", "01", "02", "rollout-session-main.jsonl"),
 	}
-	if !reflect.DeepEqual(got, want) {
+	if !slices.EqualFunc(got, want, func(log model.Log, path string) bool { return log.Path == path }) {
 		t.Fatalf("Discover() = %v, want %v", got, want)
-	}
-}
-
-func TestRootsAppendsAndDeduplicatesCodexHomes(t *testing.T) {
-	got := Roots("unused", "codex-home", []string{"archive-home", "codex-home"})
-	want := []string{filepath.Join("codex-home", "sessions"), filepath.Join("archive-home", "sessions")}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("Roots() = %v, want %v", got, want)
-	}
-}
-
-func TestRootsDeduplicatesAbsoluteAndRelativeCodexHomes(t *testing.T) {
-	home := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(home, "sessions"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	workingDirectory, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	relative, err := filepath.Rel(workingDirectory, home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	canonicalHome, err := filepath.EvalSymlinks(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := Roots("unused", home, []string{relative})
-	want := []string{filepath.Join(canonicalHome, "sessions")}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("Roots() = %v, want %v", got, want)
-	}
-}
-
-func TestRootsUsesDefaultCodexHome(t *testing.T) {
-	home := filepath.Join("fictional", "home")
-	got := Roots(home, "", nil)
-	want := []string{filepath.Join(home, ".codex", "sessions")}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("Roots() = %v, want %v", got, want)
-	}
-}
-
-func TestRootsAppendsExtraAfterDefaultCodexHome(t *testing.T) {
-	home := filepath.Join("fictional", "home")
-	extra := filepath.Join("fictional", "archive")
-	got := Roots(home, "", []string{extra})
-	want := []string{
-		filepath.Join(home, ".codex", "sessions"),
-		filepath.Join(extra, "sessions"),
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("Roots() = %v, want %v", got, want)
 	}
 }
 
@@ -138,7 +85,7 @@ func TestSourceDiscoverIgnoresSymlinkedRolloutFiles(t *testing.T) {
 		t.Fatalf("Discover() error = %v", err)
 	}
 	want := []string{target}
-	if !reflect.DeepEqual(got, want) {
+	if !slices.EqualFunc(got, want, func(log model.Log, path string) bool { return log.Path == path }) {
 		t.Fatalf("Discover() = %v, want %v", got, want)
 	}
 }

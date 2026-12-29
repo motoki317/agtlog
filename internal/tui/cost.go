@@ -250,15 +250,24 @@ func (d *detailState) costLines() []detailLine {
 
 func attributionLines(session *model.Session) []detailLine {
 	var lines []detailLine
-	if session.DuplicatedCount > 0 {
+	var count int
+	var usd float64
+	var owners []model.DuplicateOwner
+	for node := range session.Tree() {
+		count += node.DuplicatedCount
+		usd += node.DuplicatedUSD
+		owners = append(owners, node.DuplicatedOwners...)
+	}
+	if count > 0 {
+		gross := session.TotalCost()
 		lines = append(lines,
 			attributionLine("owned", infoCostLine("owned", session.OwnedCost()), detailRow),
-			attributionLine("gross", infoCostLine("gross", session.TotalCost()), detailRow),
-			attributionLine("replayed", fmt.Sprintf("replayed total: %s, %s", formatReplayedCost(session.DuplicatedUSD, session.Cost.Estimated), plural(session.DuplicatedCount, "request")), detailRow),
+			attributionLine("gross", infoCostLine("gross", gross), detailRow),
+			attributionLine("replayed", fmt.Sprintf("replayed total: %s, %s", formatReplayedCost(usd, gross.Estimated), plural(count, "request")), detailRow),
 		)
-		for _, owner := range session.DuplicatedOwners {
+		for _, owner := range owners {
 			lines = append(lines, attributionLine("owner:"+owner.SessionID, fmt.Sprintf("  replayed %s, %s, from %s",
-				formatReplayedCost(owner.USD, session.Cost.Estimated), plural(owner.Count, "request"), duplicateOwnerLabel(owner)), detailRow))
+				formatReplayedCost(owner.USD, gross.Estimated), plural(owner.Count, "request"), duplicateOwnerLabel(owner)), detailRow))
 		}
 		lines = append(lines, attributionLine("tokens", "gross tokens: "+formatTokenFlow(sessionFlowUsage(session)), detailRow))
 	}
@@ -266,7 +275,7 @@ func attributionLines(session *model.Session) []detailLine {
 	unattributedUsage := make(map[string]model.Usage)
 	unattributedUSD := make(map[string]float64)
 	for _, request := range session.Requests {
-		if request.Offset >= 0 {
+		if session.Agent != model.AgentCodex || request.Offset >= 0 {
 			continue
 		}
 		name := request.Usage.Model
@@ -340,11 +349,7 @@ func sessionFlowUsage(session *model.Session) model.Usage {
 }
 
 func rateLines(g model.CostGroup, rates model.ModelRates) []detailLine {
-	usage, modelUSD := g.Usage, g.Cost.USD
-	if r := rates.Replayed; r != nil {
-		usage = usage.Add(r.Usage)
-		modelUSD += r.USD
-	}
+	usage := rates.RateUsage
 	breakdown := rates.Breakdown
 	priced := len(g.Cost.MissingPricingModels) == 0 && validCostBreakdown(breakdown)
 	modelEstimated := g.Cost.Estimated
@@ -380,12 +385,8 @@ func rateLines(g model.CostGroup, rates model.ModelRates) []detailLine {
 		groupCost := model.Cost{USD: group.buckets.Cost(), Estimated: modelEstimated}
 		add(fmt.Sprintf("  %-12s %s", group.label, group.terms), formatCost(groupCost))
 	}
-	if priced && math.Abs(modelUSD-breakdown.Total()) > 1e-9 {
-		label := "model cost"
-		if rates.Logged {
-			label = "logged cost"
-		}
-		add("  "+label, formatCost(model.Cost{USD: modelUSD, Estimated: modelEstimated}))
+	if breakdown.LoggedUSD != nil {
+		add("  logged cost", formatCost(model.Cost{USD: *breakdown.LoggedUSD}))
 	}
 	if r := rates.Replayed; r != nil {
 		add(fmt.Sprintf("  %-12s %s", "replayed", formatTokenFlow(r.Usage)), formatReplayedCost(r.USD, modelEstimated))

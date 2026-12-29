@@ -26,22 +26,6 @@ func NewSource(parser Parser, roots []string) Source {
 
 const DefaultHome = ".claude"
 
-func Roots(home, configDir string, extra []string) []string {
-	var roots []string
-	if configDir != "" {
-		roots = append(roots, filepath.Join(configDir, "projects"))
-	} else {
-		roots = []string{
-			filepath.Join(home, ".config", "claude", "projects"),
-			filepath.Join(home, DefaultHome, "projects"),
-		}
-	}
-	for _, dir := range extra {
-		roots = append(roots, filepath.Join(dir, "projects"))
-	}
-	return sourceinternal.NormalizeRoots(roots, nil)
-}
-
 func (s Source) Agent() model.AgentKind {
 	return model.AgentClaude
 }
@@ -54,8 +38,8 @@ func (s Source) CacheFingerprint() string {
 	return "claude-parser-v25"
 }
 
-func (s Source) Discover(ctx context.Context) ([]string, error) {
-	return sourceinternal.JSONLPaths(ctx, s.roots,
+func (s Source) Discover(ctx context.Context) ([]model.Log, error) {
+	return sourceinternal.JSONLLogs(ctx, s.roots,
 		func(directory string) bool { return directory == "subagents" },
 		func(path string) bool { return !isLegacyAgentFile(path) })
 }

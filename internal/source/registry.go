@@ -26,35 +26,54 @@ var (
 	ErrRecordRead    = errors.New("record read failed")
 )
 
+func ValidRecordRef(ref model.RecordRef) bool {
+	if ref.Path == "" {
+		return false
+	}
+	if row := ref.Row; row != nil {
+		return ref.Offset == 0 && ref.Length == 0 && row.Table != "" && row.Read != nil
+	}
+	return ref.Offset >= 0 && ref.Length > 0 && ref.Length <= jsonl.MaxLineBytes
+}
+
 func ReadRecord(ctx context.Context, ref model.RecordRef) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if ref.Path == "" || ref.Offset < 0 || ref.Length <= 0 || ref.Length > jsonl.MaxLineBytes {
+	if !ValidRecordRef(ref) {
 		return nil, fmt.Errorf("%w: invalid record reference", ErrRecordRead)
 	}
-	file, _, err := logfile.OpenRegularPathEntry(ref.Path)
-	if errors.Is(err, logfile.ErrIdentityChanged) {
+	var record []byte
+	var err error
+	if row := ref.Row; row != nil {
+		record, err = row.Read(ctx, ref.Path, row.Table, row.RowID)
+	} else {
+		record, err = readRange(ref)
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if errors.Is(err, logfile.ErrIdentityChanged) || errors.Is(err, io.EOF) || ref.Row != nil && errors.Is(err, os.ErrNotExist) {
 		return nil, ErrRecordChanged
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRecordRead, err)
-	}
-	defer func() { _ = file.Close() }()
-	record := make([]byte, int(ref.Length))
-	if _, err := file.ReadAt(record, ref.Offset); err != nil {
-		if errors.Is(err, io.EOF) {
-			return nil, ErrRecordChanged
-		}
-		return nil, fmt.Errorf("%w: %v", ErrRecordRead, err)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrRecordRead, err)
 	}
 	if sha256.Sum256(record) != ref.Digest {
 		return nil, ErrRecordChanged
 	}
 	return record, nil
+}
+
+func readRange(ref model.RecordRef) ([]byte, error) {
+	file, _, err := logfile.OpenRegularPathEntry(ref.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	record := make([]byte, int(ref.Length))
+	_, err = file.ReadAt(record, ref.Offset)
+	return record, err
 }
 
 func (r *Registry) LoadNodeDetail(ctx context.Context, session *model.Session) error {
@@ -158,15 +177,15 @@ func (r *Registry) Discover(ctx context.Context) ([]*model.Session, error) {
 
 func (r *Registry) DiscoverWithDiagnostics(ctx context.Context) ([]*model.Session, []DiscoveryDiagnostic, error) {
 	digests := make(sourceDigests)
-	allSessions, diagnostics, _, err := r.discoverSessionsWithDiagnostics(ctx, digests)
+	allSessions, diagnostics, failed, err := r.discoverSessionsWithDiagnostics(ctx, digests)
 	if err != nil {
 		return nil, nil, err
 	}
-	sessions, mirrors, err := buildSessionSnapshotWithCandidatesContext(ctx, allSessions, digests)
+	sessions, err := buildSessionSnapshot(ctx, allSessions, digests)
 	if err != nil {
 		return nil, nil, err
 	}
-	r.followMirrors.publish(allSessions, sessions, mirrors)
+	r.followMirrors.publish(allSessions, sessions, failed)
 	return sessions, diagnostics, nil
 }
 
@@ -183,16 +202,16 @@ func (r *Registry) prepareDiscoveryContext(ctx context.Context) (context.Context
 	return ctx, nil
 }
 
-func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context, digests sourceDigests) ([]*model.Session, []DiscoveryDiagnostic, []string, error) {
+func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context, digests sourceDigests) ([]*model.Session, []DiscoveryDiagnostic, []logPath, error) {
 	type job struct {
-		source   Source
+		source   int
 		path     string
 		modified time.Time
 	}
 	type result struct {
 		session     *model.Session
 		diagnostics []DiscoveryDiagnostic
-		failedPath  string
+		failedPath  logPath
 	}
 	ctx, err := r.prepareDiscoveryContext(ctx)
 	if err != nil {
@@ -201,7 +220,7 @@ func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context, digests 
 	diagnostics := make([]DiscoveryDiagnostic, 0)
 	var pending []job
 	var failures []error
-	for _, adapter := range r.sources {
+	for i, adapter := range r.sources {
 		paths, err := adapter.Discover(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -210,12 +229,8 @@ func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context, digests 
 			failures = append(failures, err)
 			diagnostics = append(diagnostics, listingDiagnostics(adapter.Agent(), err)...)
 		}
-		for _, path := range paths {
-			item := job{source: adapter, path: path}
-			if info, err := os.Lstat(path); err == nil {
-				item.modified = info.ModTime()
-			}
-			pending = append(pending, item)
+		for _, log := range paths {
+			pending = append(pending, job{source: i, path: log.Path, modified: log.Modified})
 		}
 	}
 	if len(pending) == 0 && len(failures) > 0 {
@@ -251,10 +266,10 @@ func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context, digests 
 				if ctx.Err() != nil {
 					return
 				}
-				session, diagnostics, err := r.discoverSessionWithCacheContext(ctx, cacheRoot, item.source, item.path)
+				session, diagnostics, err := r.discoverSessionWithCacheContext(ctx, cacheRoot, r.sources[item.source], item.path)
 				if err != nil {
-					diagnostics = append(diagnostics, DiscoveryDiagnostic{Agent: item.source.Agent(), Path: item.path, Err: err})
-					results <- result{diagnostics: diagnostics, failedPath: item.path}
+					diagnostics = append(diagnostics, DiscoveryDiagnostic{Agent: r.sources[item.source].Agent(), Path: item.path, Err: err})
+					results <- result{diagnostics: diagnostics, failedPath: logPath{item.source, item.path}}
 					continue
 				}
 				results <- result{session: session, diagnostics: diagnostics}
@@ -267,7 +282,7 @@ func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context, digests 
 	}()
 
 	allSessions := make([]*model.Session, 0, len(pending))
-	failedPaths := make([]string, 0)
+	var failedPaths []logPath
 	shown := 0
 	var partialDue <-chan time.Time
 	if r.options.Partial != nil {
@@ -285,7 +300,7 @@ func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context, digests 
 				r.options.Progress(completed, len(pending))
 			}
 			diagnostics = append(diagnostics, item.diagnostics...)
-			if item.failedPath != "" {
+			if item.failedPath.path != "" {
 				failedPaths = append(failedPaths, item.failedPath)
 			}
 			if item.session != nil {
@@ -295,7 +310,7 @@ func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context, digests 
 			started := time.Now()
 			if len(allSessions) > shown {
 				shown = len(allSessions)
-				partial, _, err := buildSessionSnapshotWithCandidatesContext(ctx, allSessions, digests)
+				partial, err := buildSessionSnapshot(ctx, allSessions, digests)
 				if err != nil {
 					return nil, nil, nil, err
 				}
@@ -313,7 +328,7 @@ func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context, digests 
 		}
 		return diagnostics[i].Path < diagnostics[j].Path
 	})
-	sort.Strings(failedPaths)
+	slices.SortFunc(failedPaths, compareLogs)
 	return allSessions, diagnostics, failedPaths, nil
 }
 
@@ -334,35 +349,34 @@ func listingDiagnostics(agent model.AgentKind, err error) []DiscoveryDiagnostic 
 }
 
 func buildSessionSnapshotContext(ctx context.Context, parsedSessions []*model.Session) ([]*model.Session, error) {
-	sessions, _, err := buildSessionSnapshotWithCandidatesContext(ctx, parsedSessions, make(sourceDigests))
-	return sessions, err
+	return buildSessionSnapshot(ctx, parsedSessions, make(sourceDigests))
 }
 
-func buildSessionSnapshotWithCandidatesContext(ctx context.Context, parsedSessions []*model.Session, digests sourceDigests) ([]*model.Session, mirrorCandidates, error) {
+func buildSessionSnapshot(ctx context.Context, parsedSessions []*model.Session, digests sourceDigests) ([]*model.Session, error) {
 	// The first of two parents gets a contested child, so the order must not
 	// depend on which log was read first.
 	parsedSessions = slices.Clone(parsedSessions)
 	slices.SortStableFunc(parsedSessions, func(a, b *model.Session) int { return strings.Compare(a.Path, b.Path) })
-	parsedSessions, mirrors, err := collapseMirroredSessionsWithCandidatesContext(ctx, parsedSessions, digests)
+	parsedSessions, err := collapseMirroredSessions(ctx, parsedSessions, digests)
 	if err != nil {
-		return nil, mirrorCandidates{}, err
+		return nil, err
 	}
 	allSessions := make([]*model.Session, 0, len(parsedSessions))
 	for _, session := range parsedSessions {
 		copied, err := copySessionTreeContext(ctx, session)
 		if err != nil {
-			return nil, mirrorCandidates{}, err
+			return nil, err
 		}
 		allSessions = append(allSessions, copied)
 	}
 	linkedChildren, err := linkSessionGraphsContext(ctx, allSessions)
 	if err != nil {
-		return nil, mirrorCandidates{}, err
+		return nil, err
 	}
 	sessions := make([]*model.Session, 0, len(allSessions))
 	for _, session := range allSessions {
 		if err := ctx.Err(); err != nil {
-			return nil, mirrorCandidates{}, err
+			return nil, err
 		}
 		if linkedChildren[session] || isEmptySession(session) {
 			continue
@@ -372,9 +386,9 @@ func buildSessionSnapshotWithCandidatesContext(ctx context.Context, parsedSessio
 	// The workers finish in any order.
 	slices.SortFunc(sessions, func(a, b *model.Session) int { return strings.Compare(a.Identity(), b.Identity()) })
 	if err := attributeOwnershipContext(ctx, sessions); err != nil {
-		return nil, mirrorCandidates{}, err
+		return nil, err
 	}
-	return sessions, mirrors, nil
+	return sessions, nil
 }
 
 // isEmptySession reports a transcript that holds only settings or a title, such
@@ -407,29 +421,27 @@ func copySessionTreeContext(ctx context.Context, session *model.Session) (*model
 	return &copy, nil
 }
 
-// linkSessionGraphsContext rewrites the sessions that it receives, so callers
-// pass copies. Some Codex subagent files carry a ParentID that the parent
-// transcript does not announce, so any child with a ParentID also links through
-// it alone.
+// Only Codex needs cross-log links: a sidecar can name a parent that never
+// announced it. Other adapters build whole trees with store-local IDs.
 func linkSessionGraphsContext(ctx context.Context, sessions []*model.Session) (map[*model.Session]bool, error) {
-	byParentAndID := make(map[string]*model.Session, len(sessions))
-	ambiguousParentAndID := make(map[string]bool)
-	byAgentAndID := make(map[string][]*model.Session, len(sessions))
+	type sidecar struct{ parent, id string }
+	byParentAndID := make(map[sidecar]*model.Session)
+	ambiguousParentAndID := make(map[sidecar]bool)
+	byID := make(map[string][]*model.Session)
 	parsed := make(map[*model.Session]bool, len(sessions))
 	for _, session := range sessions {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if session == nil {
+		if session == nil || session.Agent != model.AgentCodex {
 			continue
 		}
 		parsed[session] = true
 		if session.ID != "" {
-			key := string(session.Agent) + "\x00" + session.ID
-			byAgentAndID[key] = append(byAgentAndID[key], session)
+			byID[session.ID] = append(byID[session.ID], session)
 		}
 		if session.ParentID != "" && session.ID != "" {
-			key := string(session.Agent) + "\x00" + session.ParentID + "\x00" + session.ID
+			key := sidecar{session.ParentID, session.ID}
 			if !ambiguousParentAndID[key] {
 				if existing := byParentAndID[key]; existing != nil && existing != session {
 					delete(byParentAndID, key)
@@ -475,21 +487,23 @@ func linkSessionGraphsContext(ctx context.Context, sessions []*model.Session) (m
 		defer delete(visiting, session)
 		for index := 0; index < len(session.Subagents); {
 			child := session.Subagents[index]
-			key := string(session.Agent) + "\x00" + session.ID + "\x00" + child.ID
-			if actual := byParentAndID[key]; actual != nil && actual != session {
-				if canLink(session, actual) {
-					session.Subagents[index] = actual
-					child = actual
-				}
-			} else if child.Path != "" && child.InlineName() == "" {
-				info, err := os.Lstat(child.Path)
-				if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-					name := strings.TrimPrefix(child.AgentPath, "/root/")
-					if name == "" {
-						name = child.ID
+			if session.Agent == model.AgentCodex {
+				key := sidecar{session.ID, child.ID}
+				if actual := byParentAndID[key]; actual != nil && actual != session {
+					if canLink(session, actual) {
+						session.Subagents[index] = actual
+						child = actual
 					}
-					if name != "" {
-						child.SetSourcePath(session.PhysicalPath(), name)
+				} else if child.Path != "" && child.InlineName() == "" {
+					info, err := os.Lstat(child.Path)
+					if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+						name := strings.TrimPrefix(child.AgentPath, "/root/")
+						if name == "" {
+							name = child.ID
+						}
+						if name != "" {
+							child.SetSourcePath(session.PhysicalPath(), name)
+						}
 					}
 				}
 			}
@@ -527,11 +541,7 @@ func linkSessionGraphsContext(ctx context.Context, sessions []*model.Session) (m
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		key := ""
-		if child != nil && child.ParentID != "" && child.ID != "" {
-			key = string(child.Agent) + "\x00" + child.ParentID + "\x00" + child.ID
-		}
-		if key != "" && !ambiguousParentAndID[key] {
+		if parsed[child] && child.ParentID != "" && child.ID != "" && !ambiguousParentAndID[sidecar{child.ParentID, child.ID}] {
 			childDriven = append(childDriven, child)
 		}
 	}
@@ -545,7 +555,7 @@ func linkSessionGraphsContext(ctx context.Context, sessions []*model.Session) (m
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		parents := byAgentAndID[string(child.Agent)+"\x00"+child.ParentID]
+		parents := byID[child.ParentID]
 		if len(parents) != 1 || parentOf[child] != nil {
 			continue
 		}

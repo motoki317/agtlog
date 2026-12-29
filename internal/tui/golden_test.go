@@ -92,7 +92,7 @@ func TestGoldenDetail(t *testing.T) {
 			{Timestamp: goldenNow.Add(-14 * time.Minute), Kind: model.EventUser, Text: "Delegate the survey"},
 			{Timestamp: goldenNow.Add(-13 * time.Minute), Kind: model.EventThinking, Text: "Select a safe path"},
 			{Timestamp: goldenNow.Add(-12 * time.Minute), Kind: model.EventToolCall, ToolName: "Read", ToolInput: "/workspace/starship/map.go", ResultSummary: "map ready", Duration: 400 * time.Millisecond, Detail: &model.ToolDetail{Input: "/workspace/starship/map.go", Output: "map ready"}},
-			{Timestamp: goldenNow.Add(-11 * time.Minute), Kind: model.EventUsage, Model: "gpt-5.6-sol", Text: "unattributed usage", Usage: &unattributedUsage, Cost: model.CostBreakdown{Input: model.CostBuckets{{RatePerToken: 0.000007, Tokens: 120_000}}}, Priced: true},
+			{Timestamp: goldenNow.Add(-11 * time.Minute), Kind: model.EventUsage, Model: "gpt-5.6-sol", Text: "unattributed usage", Usage: &unattributedUsage, Cost: model.CostBreakdown{RatedUSD: 0.84, Input: model.CostBuckets{{RatePerToken: 0.000007, Tokens: 120_000}}}, Priced: true},
 			{Timestamp: goldenNow.Add(-11 * time.Minute), Kind: model.EventAssistantText, Text: "Survey delegated"},
 			{Timestamp: goldenNow.Add(-10 * time.Minute), Kind: model.EventSubagent, ToolName: "Agent", Subagent: child},
 		},
@@ -127,7 +127,7 @@ func TestGoldenItem(t *testing.T) {
 		Events: []model.Event{
 			{Kind: model.EventUser, Text: "Adjust the lunar route"},
 			{Timestamp: goldenNow.Add(-5 * time.Minute), Kind: model.EventToolCall, Model: "claude-opus-4-8", ToolName: "Edit", ToolInput: "/workspace/starship/route.go", CallID: "call-route", AgentID: "agent-builder", ResultSummary: "route updated", Duration: 750 * time.Millisecond,
-				Usage: &toolUsage, Priced: true, Cost: model.CostBreakdown{
+				Usage: &toolUsage, Priced: true, Cost: model.CostBreakdown{RatedUSD: 0.276,
 					Input: model.CostBuckets{{RatePerToken: 0.000005, Tokens: 32_000}}, CacheRead: model.CostBuckets{{RatePerToken: 0.0000005, Tokens: 32_000}},
 					Output: model.CostBuckets{{RatePerToken: 0.000025, Tokens: 4_000}},
 				},

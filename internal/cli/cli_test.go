@@ -253,7 +253,7 @@ func TestListSortsRecursiveStepsAndPreservesMessages(t *testing.T) {
 		if err := json.Unmarshal(output.Bytes(), &response); err != nil {
 			t.Fatal(err)
 		}
-		if response.SchemaVersion != 3 || len(response.Sessions) != 2 || response.Sessions[0].Ref != "claude:"+test.first {
+		if response.SchemaVersion != 4 || len(response.Sessions) != 2 || response.Sessions[0].Ref != "claude:"+test.first {
 			t.Fatalf("%s %s: %#v", test.sort, test.order, response)
 		}
 		for _, session := range response.Sessions {

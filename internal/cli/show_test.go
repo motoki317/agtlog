@@ -772,3 +772,40 @@ func TestDocumentedRawRecordLength(t *testing.T) {
 	}
 	t.Fatal("docs/cli.md has no show --raw example")
 }
+
+func TestDatabaseRecordAddressesAndChangedRows(t *testing.T) {
+	const original = `{"id":"one","data":"same"}`
+	current := original
+	row := &model.RowRef{Table: "message", RowID: 0, Read: func(ctx context.Context, path, table string, id int64) ([]byte, error) {
+		if path != "store.db" || table != "message" || id != 0 {
+			t.Fatal("wrong row")
+		}
+		return []byte(current), nil
+	}}
+	e := model.Event{Kind: model.EventUser, RecordRef: model.RecordRef{Path: "store.db", Row: row, Digest: sha256.Sum256([]byte(original))}}
+	s := &model.Session{Events: []model.Event{e}}
+	got, err := json.Marshal(eventDTO(0, e, nil, 10).Record)
+	if err != nil || string(got) != `{"path":"store.db","table":"message","rowid":0}` {
+		t.Errorf("record=%s err=%v", got, err)
+	}
+	raw, err := rawResponse(t.Context(), s, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = json.Marshal(raw.RawRecord)
+	if err != nil || string(got) != `{"index":0,"path":"store.db","table":"message","rowid":0,"raw_json":"{\"id\":\"one\",\"data\":\"same\"}"}` {
+		t.Errorf("raw=%s err=%v", got, err)
+	}
+	current = `{"id":"two","data":"same"}`
+	if _, err := source.ReadRecord(t.Context(), e.RecordRef); !errors.Is(err, source.ErrRecordChanged) {
+		t.Errorf("reused rowid: %v", err)
+	}
+}
+
+func TestAggregateHasFlowButNoContext(t *testing.T) {
+	u := &model.Usage{InputTokens: 120, CacheReadTokens: 10, OutputTokens: 2, Aggregate: true}
+	got := eventDTO(0, model.Event{Kind: model.EventUsage, Usage: u}, nil, 10).Usage
+	if got.Context != 0 || got.Flow != 122 || got.CacheRead != 10 {
+		t.Fatalf("aggregate usage=%+v", got)
+	}
+}

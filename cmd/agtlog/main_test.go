@@ -593,11 +593,14 @@ type blockingParseSource struct {
 	parseDone    chan struct{}
 }
 
-func (s blockingParseSource) Agent() model.AgentKind   { return model.AgentClaude }
+func (s blockingParseSource) Agent() model.AgentKind { return model.AgentClaude }
+func (blockingParseSource) FingerprintContext(context.Context, string) (string, error) {
+	return "", nil
+}
 func (s blockingParseSource) CacheFingerprint() string { return "test-blocking-parser-v1" }
 func (s blockingParseSource) Roots() []string          { return nil }
-func (s blockingParseSource) Discover(context.Context) ([]string, error) {
-	return []string{"session.jsonl"}, nil
+func (s blockingParseSource) Discover(context.Context) ([]model.Log, error) {
+	return []model.Log{{Path: "session.jsonl"}}, nil
 }
 func (s blockingParseSource) Parse(path string) (*model.Session, error) {
 	close(s.parseStarted)
@@ -617,10 +620,11 @@ type reconcilingSource struct {
 	releaseDiscovery chan struct{}
 }
 
-func (s *reconcilingSource) Agent() model.AgentKind   { return model.AgentClaude }
-func (s *reconcilingSource) CacheFingerprint() string { return "test-reconciling-parser-v1" }
-func (s *reconcilingSource) Roots() []string          { return []string{s.root} }
-func (s *reconcilingSource) Discover(ctx context.Context) ([]string, error) {
+func (s *reconcilingSource) Agent() model.AgentKind                                   { return model.AgentClaude }
+func (*reconcilingSource) FingerprintContext(context.Context, string) (string, error) { return "", nil }
+func (s *reconcilingSource) CacheFingerprint() string                                 { return "test-reconciling-parser-v1" }
+func (s *reconcilingSource) Roots() []string                                          { return []string{s.root} }
+func (s *reconcilingSource) Discover(ctx context.Context) ([]model.Log, error) {
 	s.discovers++
 	close(s.discoveryStarted)
 	select {
@@ -628,7 +632,7 @@ func (s *reconcilingSource) Discover(ctx context.Context) ([]string, error) {
 		return nil, ctx.Err()
 	case <-s.releaseDiscovery:
 	}
-	return []string{filepath.Join(s.root, "session.jsonl")}, nil
+	return []model.Log{{Path: filepath.Join(s.root, "session.jsonl")}}, nil
 }
 func (s *reconcilingSource) Parse(path string) (*model.Session, error) {
 	id, title := "session-a", "Initial"
@@ -642,16 +646,17 @@ func (s *reconcilingSource) ParseContext(_ context.Context, path string) (*model
 }
 func (s *reconcilingSource) Reprice(*model.Session) {}
 
-func (s staticSource) Agent() model.AgentKind   { return s.session.Agent }
-func (s staticSource) CacheFingerprint() string { return "test-static-parser-v1" }
+func (s staticSource) Agent() model.AgentKind                                   { return s.session.Agent }
+func (staticSource) FingerprintContext(context.Context, string) (string, error) { return "", nil }
+func (s staticSource) CacheFingerprint() string                                 { return "test-static-parser-v1" }
 func (s staticSource) Roots() []string {
 	if s.rootsCalls != nil {
 		*s.rootsCalls++
 	}
 	return append([]string(nil), s.roots...)
 }
-func (s staticSource) Discover(context.Context) ([]string, error) {
-	return []string{"session.jsonl"}, nil
+func (s staticSource) Discover(context.Context) ([]model.Log, error) {
+	return []model.Log{{Path: "session.jsonl"}}, nil
 }
 func (s staticSource) Parse(path string) (*model.Session, error) {
 	session := *s.session
@@ -1076,6 +1081,10 @@ func TestExecuteTUIDiscoversAfterStartingWithoutWatch(t *testing.T) {
 }
 
 func TestExecuteTUIWatchedRootCountUsesFilteredRegistryRoots(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "store.db")
+	if err := os.WriteFile(db, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
 	claudeRoot := filepath.Join(t.TempDir(), "claude-projects")
 	codexRoot := filepath.Join(t.TempDir(), "codex-sessions")
 	for _, root := range []string{claudeRoot, codexRoot} {
@@ -1088,6 +1097,11 @@ func TestExecuteTUIWatchedRootCountUsesFilteredRegistryRoots(t *testing.T) {
 		sources []source.Source
 		want    string
 	}{
+		{
+			name:    "database file root",
+			sources: []source.Source{staticSource{session: &model.Session{ID: "one", Agent: "database"}, roots: []string{db}}},
+			want:    "on, watching 1 folder",
+		},
 		{
 			name: "all configured roots",
 			sources: []source.Source{
@@ -1374,5 +1388,36 @@ func TestExecuteRejectsOfflineRefreshOnlyOnDiagnostics(t *testing.T) {
 	}
 	if output.Len() != 0 || !strings.Contains(diagnostics.String(), "Usage: agtlog") {
 		t.Fatalf("stdout = %q, diagnostics = %q", output.String(), diagnostics.String())
+	}
+}
+
+func TestLogSymlinkDoesNotMakeUserHomeAnAgentHome(t *testing.T) {
+	home := t.TempDir()
+	setRegistryEnvironment(t, home)
+	config, logs := filepath.Join(home, "agent"), filepath.Join(home, "rollouts")
+	for _, dir := range []string{config, logs} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(logs, filepath.Join(config, "sessions")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_HOME", config)
+	for _, tc := range []struct {
+		where string
+		want  bool
+	}{{home, true}, {config, false}, {logs, false}} {
+		t.Setenv("XDG_CACHE_HOME", tc.where)
+		r, err := defaultRegistry(t.Context(), cliOptions{agent: "codex", offline: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Discover(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(tc.where, "agtlog")); (err == nil) != tc.want {
+			t.Errorf("cache under %s: stat err %v, want created=%t", tc.where, err, tc.want)
+		}
 	}
 }

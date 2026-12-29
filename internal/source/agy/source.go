@@ -3,7 +3,6 @@ package agy
 import (
 	"context"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -41,14 +40,6 @@ func NewSource(calculator cost.Calculator, roots []string) Source {
 	return s
 }
 
-func Roots(home, _ string, extra []string) []string {
-	roots := []string{filepath.Join(home, DefaultHome, "brain")}
-	for _, dir := range extra {
-		roots = append(roots, filepath.Join(dir, "brain"))
-	}
-	return roots
-}
-
 func (s Source) Agent() model.AgentKind { return model.AgentAgy }
 
 func (s Source) Roots() []string { return slices.Clone(s.roots) }
@@ -56,7 +47,7 @@ func (s Source) Roots() []string { return slices.Clone(s.roots) }
 // VisitLogs goes straight to the transcripts, because a conversation has many
 // other files. The short transcript counts too, because the title and the
 // sidecars can change after the last write to the full one.
-func (s Source) VisitLogs(ctx context.Context, visit func(string, fs.FileInfo)) error {
+func (s Source) VisitLogs(ctx context.Context, visit func(model.Log)) error {
 	return sourceinternal.VisitSessionLogs(ctx, []string{transcriptName, shortTranscriptName}, s.roots, visit)
 }
 
