@@ -193,8 +193,9 @@ while session totals count only owned requests. A Codex aggregate that cannot be
 individual requests contributes only to the totals.
 
 For Pi, agtlog uses a positive `usage.cost.total` or any total marked `totalFromProvider`,
-even zero. Otherwise it applies token rates. Compaction usage can combine calls, so it has no
-single context size. agtlog counts the messages of inline children, not the extension's subtotal.
+even zero. Otherwise it applies token rates. Compactions, tool results, and all `usage` entries
+except `cache_warm` are aggregates: `usage.context` is zero and no context price tier applies.
+agtlog counts the messages of inline children, not the extension's subtotal.
 Pi's own session statistics exclude these children.
 
 Cost totals have these required fields:

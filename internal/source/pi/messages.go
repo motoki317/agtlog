@@ -163,7 +163,7 @@ func (p *parser) message(m message, position int64) {
 		if p.detail {
 			p.result(m)
 		}
-		p.bill(m.Usage, m.Model, "", false, len(p.Events), m.ToolName+" usage")
+		p.bill(m.Usage, m.Model, "", true, len(p.Events), m.ToolName+" usage")
 		if m.ToolName == "subagent" {
 			p.children(m, position)
 		}

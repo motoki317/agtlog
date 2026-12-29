@@ -36,8 +36,8 @@ branches were billed. A system row marks each entry whose `parentId` points to a
 explicitly to `null`. A missing `parentId` is not a rewind.
 
 Billable requests come from assistant messages and from the usage carried by tool results,
-compactions, branch summaries, and `usage` entries. A compaction can combine two calls, so agtlog
-marks its usage as aggregate: it has no context size and selects no
+compactions, branch summaries, and `usage` entries. Compactions, tool results, and all `usage` entries
+except `cache_warm` can combine calls. Their usage has no single context size and selects no
 [price tier](./20261008-context-length-price-tiers.md). A core `compaction` or `branch_summary`
 entry (where `fromHook` is false) falls back to the last selected model when it has no model name.
 Tool-result, `usage`, and `fromHook` summary entries without a model name stay unnamed.

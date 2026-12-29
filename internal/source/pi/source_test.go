@@ -209,3 +209,23 @@ func TestBadUsageDoesNotHideContent(t *testing.T) {
 		t.Fatalf("session: %+v", s)
 	}
 }
+
+func TestCombinedUsageDoesNotSelectAPriceTier(t *testing.T) {
+	s := parse(t, `{"type":"session","id":"billing"}
+{"type":"message","message":{"role":"toolResult","model":"blue","usage":{"input":40}}}
+{"type":"usage","kind":"subagent","model":"blue","usage":{"input":40}}
+{"type":"usage","kind":"extension","model":"blue","usage":{"input":40}}
+{"type":"usage","kind":"cache_warm","model":"blue","usage":{"input":40}}`)
+	if len(s.Requests) != 4 || s.Cost.USD != 240 {
+		t.Errorf("ledger: %d entries, $%g, want 4 and $240", len(s.Requests), s.Cost.USD)
+	}
+	var contexts []int64
+	for _, event := range s.Events {
+		if event.Usage != nil {
+			contexts = append(contexts, event.Usage.PromptTokens())
+		}
+	}
+	if !slices.Equal(contexts, []int64{0, 0, 0, 40}) {
+		t.Errorf("prompt sizes = %v, want [0 0 0 40]", contexts)
+	}
+}

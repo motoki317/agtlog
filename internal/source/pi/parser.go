@@ -119,7 +119,7 @@ func (p *parser) entry(line []byte, offset int64) {
 		}
 	case "usage":
 		label := strings.TrimSpace(cmp.Or(e.Kind, "Usage") + " " + e.Note)
-		p.bill(e.Usage, e.Model, "", false, len(p.Events), label)
+		p.bill(e.Usage, e.Model, "", e.Kind != "cache_warm", len(p.Events), label)
 	case "compaction", "branch_summary":
 		name := e.Model
 		if !e.FromHook {
