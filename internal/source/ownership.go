@@ -28,10 +28,15 @@ func AttributeOwnership(sessions []*model.Session) {
 	_ = attributeOwnershipContext(context.Background(), sessions)
 }
 
-func attributeOwnershipContext(ctx context.Context, sessions []*model.Session) error {
+func attributeOwnershipContext(ctx context.Context, roots []*model.Session) error {
+	sessions := make([]*model.Session, 0, len(roots))
 	requests := 0
-	for _, session := range sessions {
-		if session != nil {
+	for _, root := range roots {
+		for session := range root.Tree() {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			sessions = append(sessions, session)
 			requests += len(session.Requests)
 		}
 	}
@@ -39,9 +44,6 @@ func attributeOwnershipContext(ctx context.Context, sessions []*model.Session) e
 	for _, session := range sessions {
 		if err := ctx.Err(); err != nil {
 			return err
-		}
-		if session == nil {
-			continue
 		}
 		session.DuplicatedUSD = 0
 		session.DuplicatedUsage = model.Usage{}
@@ -65,9 +67,6 @@ func attributeOwnershipContext(ctx context.Context, sessions []*model.Session) e
 	for _, session := range sessions {
 		if err := ctx.Err(); err != nil {
 			return err
-		}
-		if session == nil {
-			continue
 		}
 		ownerIndexes := make(map[*model.Session]int)
 		for index, request := range session.Requests {

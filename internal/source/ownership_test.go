@@ -390,7 +390,7 @@ func TestRegistryDiscoverAttributesTopLevelOwnership(t *testing.T) {
 	}
 }
 
-func TestRegistryDiscoverExcludesLinkedSubagentsFromOwnership(t *testing.T) {
+func TestRegistryDiscoverIncludesLinkedSubagentsInOwnership(t *testing.T) {
 	started := time.Date(2026, time.July, 24, 10, 0, 0, 0, time.UTC)
 	request := model.RequestUsage{MessageID: "message-shared", RequestID: "request-shared", USD: 0.25}
 	childPath := "/fictional/parent.jsonl#worker"
@@ -424,7 +424,7 @@ func TestRegistryDiscoverExcludesLinkedSubagentsFromOwnership(t *testing.T) {
 		t.Fatalf("discovered graph = %#v, want two roots with linked child", sessions)
 	}
 	discoveredChild := discoveredParent.Subagents[0]
-	if discoveredChild.DuplicatedCount != 0 || discoveredTopLevel.DuplicatedCount != 0 {
-		t.Fatalf("subagent leaked into top-level ownership: child %#v, top-level %#v", discoveredChild, discoveredTopLevel)
+	if discoveredChild.DuplicatedCount != 0 || discoveredTopLevel.DuplicatedCount != 1 {
+		t.Fatalf("earlier child should own shared request: child %#v, top-level %#v", discoveredChild, discoveredTopLevel)
 	}
 }

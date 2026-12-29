@@ -1266,3 +1266,30 @@ func TestCostAgentLabelUsesAgentColor(t *testing.T) {
 		t.Fatal(m.View().Content)
 	}
 }
+
+func TestLiveOwnershipReconcilesDescendantsAndOpenCopies(t *testing.T) {
+	request := model.RequestUsage{MessageID: "shared", Usage: model.Usage{InputTokens: 2}, USD: 0.25}
+	child := &model.Session{ID: "child", Path: "/workspace/child", StartedAt: goldenNow, Requests: []model.RequestUsage{request}, Cost: model.Cost{USD: 0.25}}
+	parent := &model.Session{ID: "parent", Path: "/workspace/parent", Subagents: []*model.Session{{ID: "group", Group: true, Subagents: []*model.Session{child}}}}
+	origin := &model.Session{ID: "origin", Path: "/workspace/earlier", StartedAt: goldenNow.Add(-time.Minute), Requests: child.Requests, Cost: child.Cost}
+	m := NewModel([]*model.Session{parent}, nil)
+	root := newDetailState(cloneSession(parent), 100, 30, m.styles)
+	root.tab = tabCost
+	root.rebuild()
+	m.detailStack = []detailScreen{root}
+	m.detail = newDetailState(cloneSession(child), 100, 30, m.styles)
+	m, cmd := m.update(source.SessionUpdate{Sessions: []*model.Session{origin}})
+	result := cmd()
+	if child.DuplicatedCount != 0 {
+		t.Fatal("background attribution mutated the visible child")
+	}
+	m = send(m, result)
+	for _, s := range []*model.Session{parent, m.detailRoot().session, detailStateFromScreen(t, m.detail).session} {
+		if s.OwnedUsage().TotalTokens() != 0 || s.OwnedCost().USD != 0 || s.TotalCost().USD != 0.25 {
+			t.Errorf("%s: owned tokens %d, USD %g, gross %g", s.ID, s.OwnedUsage().TotalTokens(), s.OwnedCost().USD, s.TotalCost().USD)
+		}
+	}
+	if view := ansi.Strip(m.detailRoot().frame().render(nil)); !strings.Contains(view, "replayed total: −$0.25") {
+		t.Errorf("Cost did not explain the difference:\n%s", view)
+	}
+}

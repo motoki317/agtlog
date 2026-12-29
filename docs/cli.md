@@ -158,7 +158,7 @@ parent's journal, so two byte-identical `model_call` lines are the same request,
 [FreeHand adapter](ADR/20261203-freehand-adapter.md) records. For agy and Codex, [copies of one session](ADR/20261229-partial-mirrors.md)
 share a request when its record offset and usage match.
 
-agtlog assigns owners across all discovered sessions before the `list` filters run. A filtered list
+agtlog assigns owners across roots and descendants before the `list` filters run. A filtered list
 therefore leaves out each request whose owner is outside the filter. The rows of an unfiltered
 `list --all` without warnings sum to a corpus total that counts no request twice. With a warning,
 the sum can miss requests, because a session that `unaddressable_session` leaves out can still own

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"iter"
 	"math"
 	"slices"
 	"strings"
@@ -369,6 +370,27 @@ func (s *Session) ObserveTimestamp(stamp time.Time) {
 
 func (s Session) Steps() int {
 	return s.Messages + s.ToolCalls
+}
+
+func (s *Session) Tree() iter.Seq[*Session] {
+	return func(yield func(*Session) bool) {
+		var visit func(*Session) bool
+		visit = func(node *Session) bool {
+			if node == nil {
+				return true
+			}
+			if !yield(node) {
+				return false
+			}
+			for _, child := range node.Subagents {
+				if !visit(child) {
+					return false
+				}
+			}
+			return true
+		}
+		visit(s)
+	}
 }
 
 func (s Session) TotalSteps() int {

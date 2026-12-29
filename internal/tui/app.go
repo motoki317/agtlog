@@ -244,7 +244,7 @@ func (m *Model) applyRefresh(refreshed refreshedMsg) tea.Cmd {
 		m.status = "refresh: " + model.TerminalLine(refreshed.err.Error(), 160)
 		return nil
 	}
-	open, isOpen := m.snapshotOpenDetail()
+	open, isOpen := m.openPath()
 	m.sessions = refreshed.sessions
 	m.discoveryErr = nil
 	m.status = "refreshed"
@@ -278,7 +278,7 @@ func (m *Model) applyDetailLoaded(loaded detailLoadedMsg) tea.Cmd {
 		// Live updates can reattribute ownership while the load runs, so
 		// the list's current attribution replaces the loaded copy's.
 		if current != nil {
-			copyOwnershipAttribution(loaded.session, current)
+			copyTreeOwnership(loaded.session, indexSessions(current))
 		}
 		var next tea.Cmd
 		if stale && current != nil {
@@ -291,11 +291,11 @@ func (m *Model) applyDetailLoaded(loaded detailLoadedMsg) tea.Cmd {
 }
 
 func (m *Model) handleSessionUpdate(update source.SessionUpdate) tea.Cmd {
-	open, isOpen := m.snapshotOpenDetail()
+	open, isOpen := m.openPath()
 	changed := false
 	var attribute tea.Cmd
 	if update.DiscoveryPartial || update.DiscoveryComplete {
-		changed = m.applyDiscovery(update, open.path)
+		changed = m.applyDiscovery(update, open)
 	} else {
 		// The update can be newer than the snapshot that an in-flight manual
 		// refresh reads, so it supersedes that refresh.
@@ -303,8 +303,8 @@ func (m *Model) handleSessionUpdate(update source.SessionUpdate) tea.Cmd {
 		if m.status == refreshingStatus {
 			m.status = ""
 		}
-		changed = slices.Contains(update.RemovedPaths, open.path) ||
-			slices.ContainsFunc(update.Sessions, func(s *model.Session) bool { return s.Path == open.path })
+		changed = slices.Contains(update.RemovedPaths, open) ||
+			slices.ContainsFunc(update.Sessions, func(s *model.Session) bool { return s.Path == open })
 		m.applySessionUpdate(update)
 		attribute = m.attributeOwnership()
 	}
@@ -571,15 +571,7 @@ func (m Model) detailRoot() *detailState {
 
 func (m *Model) replaceDetailTree(root *model.Session, reloadChildren bool) tea.Cmd {
 	screens := append(append([]detailScreen(nil), m.detailStack...), m.detail)
-	sessions := make(map[string]*model.Session)
-	var indexSessions func(*model.Session)
-	indexSessions = func(session *model.Session) {
-		sessions[session.Identity()] = session
-		for _, child := range session.Subagents {
-			indexSessions(child)
-		}
-	}
-	indexSessions(root)
+	sessions := indexSessions(root)
 	openRoot := m.detailRoot()
 	replacements := make([]detailScreen, 0, len(screens))
 	var cmds []tea.Cmd
@@ -733,7 +725,7 @@ func (m *Model) applySessionUpdate(update source.SessionUpdate) {
 	for _, session := range update.Sessions {
 		if index, exists := indices[session.Path]; exists {
 			// Nearly always still right. Without it, totals jump until the new one arrives.
-			copyOwnershipAttribution(session, m.sessions[index])
+			copyTreeOwnership(session, indexSessions(m.sessions[index]))
 			m.sessions[index] = session
 		} else {
 			indices[session.Path] = len(m.sessions)
@@ -752,10 +744,14 @@ type ownershipMsg struct {
 // every request of every session.
 func (m *Model) attributeOwnership() tea.Cmd {
 	m.ownershipGeneration++
-	result := ownershipMsg{generation: m.ownershipGeneration, sessions: slices.Clone(m.sessions)}
-	for _, session := range m.sessions {
-		copy := *session
-		result.attributed = append(result.attributed, &copy)
+	result := ownershipMsg{generation: m.ownershipGeneration}
+	for _, root := range m.sessions {
+		for session := range root.Tree() {
+			copy := *session
+			copy.Subagents = nil
+			result.sessions = append(result.sessions, session)
+			result.attributed = append(result.attributed, &copy)
+		}
 	}
 	return func() tea.Msg {
 		source.AttributeOwnership(result.attributed)
@@ -767,11 +763,10 @@ func (m *Model) applyOwnership(result ownershipMsg) {
 	if result.generation != m.ownershipGeneration {
 		return
 	}
-	open, isOpen := m.snapshotOpenDetail()
+	open, isOpen := m.openPath()
 	changed := false
 	for index, session := range result.sessions {
-		if attributed := result.attributed[index]; !snapshotOwnershipAttribution(session).equalSession(attributed) {
-			copyOwnershipAttribution(session, attributed)
+		if copyOwnershipAttribution(session, result.attributed[index]) {
 			changed = true
 		}
 	}
@@ -780,55 +775,25 @@ func (m *Model) applyOwnership(result ownershipMsg) {
 	}
 	m.rebuildList()
 	if isOpen {
-		m.refreshOpenOwnership(open.path, open.ownership)
+		m.refreshOpenOwnership(open)
 	}
 }
 
-type ownershipAttribution struct {
-	usd      float64
-	usage    model.Usage
-	count    int
-	requests []bool
-	owners   []model.DuplicateOwner
-}
-
-func snapshotOwnershipAttribution(session *model.Session) ownershipAttribution {
-	return ownershipAttribution{
-		usd:      session.DuplicatedUSD,
-		usage:    session.DuplicatedUsage,
-		count:    session.DuplicatedCount,
-		requests: session.DuplicatedRequests,
-		owners:   session.DuplicatedOwners,
+func (m Model) openPath() (string, bool) {
+	if root := m.detailRoot(); root != nil {
+		return root.session.Path, true
 	}
-
-}
-
-func (a ownershipAttribution) equalSession(session *model.Session) bool {
-	return a.usd == session.DuplicatedUSD && a.usage == session.DuplicatedUsage && a.count == session.DuplicatedCount &&
-		slices.Equal(a.requests, session.DuplicatedRequests) && slices.Equal(a.owners, session.DuplicatedOwners)
-}
-
-type openDetailSnapshot struct {
-	path      string
-	ownership ownershipAttribution
-}
-
-func (m Model) snapshotOpenDetail() (openDetailSnapshot, bool) {
-	root := m.detailRoot()
-	if root == nil {
-		return openDetailSnapshot{}, false
-	}
-	return openDetailSnapshot{path: root.session.Path, ownership: snapshotOwnershipAttribution(root.session)}, true
+	return "", false
 }
 
 // Match by path because the open session’s ID can change.
-func (m *Model) reconcileOpenDetail(open openDetailSnapshot, changed bool) tea.Cmd {
+func (m *Model) reconcileOpenDetail(open string, changed bool) tea.Cmd {
 	if !changed {
-		m.refreshOpenOwnership(open.path, open.ownership)
+		m.refreshOpenOwnership(open)
 		return nil
 	}
 	for _, session := range m.sessions {
-		if session.Path != open.path {
+		if session.Path != open {
 			continue
 		}
 		if m.registry != nil {
@@ -846,52 +811,59 @@ func (m *Model) reconcileOpenDetail(open openDetailSnapshot, changed bool) tea.C
 	return nil
 }
 
-// An update to another session can change the open session’s share.
-func (m *Model) refreshOpenOwnership(path string, previous ownershipAttribution) {
-	var summary *model.Session
-	for _, session := range m.sessions {
-		if session.Path == path {
-			summary = session
-			break
+func indexSessions(root *model.Session) map[string]*model.Session {
+	sessions := make(map[string]*model.Session)
+	for node := range root.Tree() {
+		sessions[node.Identity()] = node
+	}
+	return sessions
+}
+
+// A child loaded separately need not share nodes with its parent's detail.
+func (m *Model) refreshOpenOwnership(path string) {
+	root := sessionAt(m.sessions, path)
+	if root == nil {
+		return
+	}
+	summaries := indexSessions(root)
+	refresh := func(screen detailScreen) detailScreen {
+		state, ok := screen.(*detailState)
+		if !ok {
+			return screen
 		}
-	}
-	if summary == nil {
-		return
-	}
-	if previous.equalSession(summary) {
-		return
-	}
-	var root *detailState
-	if len(m.detailStack) == 0 {
-		root, _ = m.detail.(*detailState)
-	} else {
-		for index, screen := range m.detailStack {
-			if _, ok := screen.(*detailState); !ok {
-				continue
-			}
-			m.detailStack[index] = screen.clone()
-			root, _ = m.detailStack[index].(*detailState)
-			break
+		copyTreeOwnership(state.session, summaries)
+		if state.tab == tabCost || state.tab == tabOverview {
+			state = state.copy()
+			state.rebuild()
 		}
+		return state
 	}
-	if root == nil || root.session.Path != path {
-		return
+	for i, screen := range m.detailStack {
+		m.detailStack[i] = refresh(screen)
 	}
-	copyOwnershipAttribution(root.session, summary)
-	if root.tab == tabOverview || root.tab == tabCost {
-		root.rebuild()
+	m.detail = refresh(m.detail)
+}
+
+func copyTreeOwnership(target *model.Session, summaries map[string]*model.Session) {
+	for node := range target.Tree() {
+		if summary := summaries[node.Identity()]; summary != nil {
+			copyOwnershipAttribution(node, summary)
+		}
 	}
 }
 
-func copyOwnershipAttribution(target, source *model.Session) {
-	if target == source {
-		return
+func copyOwnershipAttribution(target, source *model.Session) bool {
+	if target == source || target.DuplicatedUSD == source.DuplicatedUSD && target.DuplicatedUsage == source.DuplicatedUsage &&
+		target.DuplicatedCount == source.DuplicatedCount && slices.Equal(target.DuplicatedRequests, source.DuplicatedRequests) &&
+		slices.Equal(target.DuplicatedOwners, source.DuplicatedOwners) {
+		return false
 	}
 	target.DuplicatedUSD = source.DuplicatedUSD
 	target.DuplicatedUsage = source.DuplicatedUsage
 	target.DuplicatedCount = source.DuplicatedCount
 	target.DuplicatedRequests = source.DuplicatedRequests
 	target.DuplicatedOwners = source.DuplicatedOwners
+	return true
 }
 
 type detailLoadedMsg struct {
@@ -926,6 +898,9 @@ func (m *Model) applyChildDetailLoaded(loaded childDetailLoadedMsg) tea.Cmd {
 		pos := previous.position()
 		if previous.loadRestore != nil && previous.tab == tabTimeline {
 			pos = *previous.loadRestore
+		}
+		if root := m.detailRoot(); root != nil {
+			copyTreeOwnership(loaded.session, indexSessions(root.session))
 		}
 		return previous.withSession(loaded.session, previous.crumbs, m.now(), pos), true
 	}

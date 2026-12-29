@@ -250,15 +250,24 @@ func (d *detailState) costLines() []detailLine {
 
 func attributionLines(session *model.Session) []detailLine {
 	var lines []detailLine
-	if session.DuplicatedCount > 0 {
+	var count int
+	var usd float64
+	var owners []model.DuplicateOwner
+	for node := range session.Tree() {
+		count += node.DuplicatedCount
+		usd += node.DuplicatedUSD
+		owners = append(owners, node.DuplicatedOwners...)
+	}
+	if count > 0 {
+		gross := session.TotalCost()
 		lines = append(lines,
 			attributionLine("owned", infoCostLine("owned", session.OwnedCost()), detailRow),
-			attributionLine("gross", infoCostLine("gross", session.TotalCost()), detailRow),
-			attributionLine("replayed", fmt.Sprintf("replayed total: %s, %s", formatReplayedCost(session.DuplicatedUSD, session.Cost.Estimated), plural(session.DuplicatedCount, "request")), detailRow),
+			attributionLine("gross", infoCostLine("gross", gross), detailRow),
+			attributionLine("replayed", fmt.Sprintf("replayed total: %s, %s", formatReplayedCost(usd, gross.Estimated), plural(count, "request")), detailRow),
 		)
-		for _, owner := range session.DuplicatedOwners {
+		for _, owner := range owners {
 			lines = append(lines, attributionLine("owner:"+owner.SessionID, fmt.Sprintf("  replayed %s, %s, from %s",
-				formatReplayedCost(owner.USD, session.Cost.Estimated), plural(owner.Count, "request"), duplicateOwnerLabel(owner)), detailRow))
+				formatReplayedCost(owner.USD, gross.Estimated), plural(owner.Count, "request"), duplicateOwnerLabel(owner)), detailRow))
 		}
 		lines = append(lines, attributionLine("tokens", "gross tokens: "+formatTokenFlow(sessionFlowUsage(session)), detailRow))
 	}
