@@ -12,6 +12,7 @@ import (
 	"github.com/motoki317/agtlog/internal/source/claude"
 	"github.com/motoki317/agtlog/internal/source/codex"
 	"github.com/motoki317/agtlog/internal/source/freehand"
+	"github.com/motoki317/agtlog/internal/source/pi"
 )
 
 type RootResolver func(home string, getenv func(string) string, extra []string) Locations
@@ -51,6 +52,9 @@ var table = [...]Definition{
 		Kind: model.AgentFreeHand, Label: "FreeHand", DefaultHome: freehand.DefaultHome,
 		Roots: homeLogs("FREEHAND_HOME", "sessions", freehand.NewSource, freehand.DefaultHome),
 	},
+	{
+		Kind: model.AgentPi, Label: "Pi", DefaultHome: pi.DefaultHome, Roots: piLogs,
+	},
 }
 
 func homeLogs[S source.Source](env, subdir string, build func(cost.Calculator, []string) S, defaults ...string) RootResolver {
@@ -71,6 +75,35 @@ func homeLogs[S source.Source](env, subdir string, build func(cost.Calculator, [
 			Protected: append(homes, logs...),
 			NewSource: func(c cost.Calculator) source.Source { return build(c, logs) },
 		}
+	}
+}
+
+func piLogs(home string, getenv func(string) string, extra []string) Locations {
+	resolve := func(key string) string {
+		path := getenv(key)
+		if path == "~" || strings.HasPrefix(path, "~/") {
+			return filepath.Join(home, path[1:])
+		}
+		return path
+	}
+	dir := resolve("PI_CODING_AGENT_DIR")
+	if dir == "" {
+		dir = filepath.Join(home, pi.DefaultHome)
+	}
+	flat := resolve("PI_CODING_AGENT_SESSION_DIR")
+	protected := []string{dir}
+	var logs []string
+	if flat == "" {
+		logs = append(logs, filepath.Join(dir, "sessions"))
+	} else {
+		protected = append(protected, flat)
+	}
+	for _, home := range extra {
+		logs = append(logs, filepath.Join(home, "sessions"))
+	}
+	return Locations{
+		Protected: slices.Concat(protected, extra, logs),
+		NewSource: func(c cost.Calculator) source.Source { return pi.NewSource(c, logs, flat) },
 	}
 }
 

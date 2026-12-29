@@ -12,9 +12,9 @@
   the user's fallback price file, overlays the XDG pricing cache, refreshes stale data for the next
   launch, and calculates per-record cost.
 - `internal/source` discovers sessions, caches their summaries, and follows filesystem changes.
-- `internal/source/claude`, `codex`, `agy`, and `freehand` are the adapters that parse each
-  agent's logs. If a change alters what an adapter stores in a session summary, bump the adapter's
-  `CacheFingerprint` so that agtlog parses cached sessions again.
+- Each agent's adapter in `internal/source/<agent>` parses its logs. If a change alters what the
+  adapter stores in a session summary, bump its `CacheFingerprint` so that agtlog parses cached
+  sessions again.
 - `internal/source/jsonl` reads size-bounded JSONL lines with their byte offsets and decodes
   records.
 - `internal/source/internal` holds shared adapter root normalization.

@@ -3,7 +3,7 @@
 To try the commands, start with [Search your logs from the shell](search.md). This page defines what a
 script can rely on.
 
-agtlog exposes local Claude Code, Codex, Antigravity CLI (`agy`), and FreeHand sessions through `list`,
+agtlog exposes local Claude Code, Codex, Antigravity CLI (`agy`), FreeHand, and Pi sessions through `list`,
 `show`, and `search`. Without one of these verbs, `agtlog` starts the terminal UI. A log is not a
 session if it and its subagents have no message, tool call, or request. No verb returns it.
 
@@ -81,14 +81,19 @@ A canonical ref identifies one node in a session graph:
 <agent>:<root-id>#<subagent-path>
 ```
 
-`<root-id>` is the session ID of the top-level session. An agy session ID is the conversation ID,
-the name of its directory below `brain`. A FreeHand session ID is the name of its directory below
-`sessions`. `<subagent-path>` has one or more segments separated by `/`:
+`<root-id>` is the session ID of the top-level session. For Pi, it comes from the `session` header.
+An agy session ID is the conversation ID, the name of its directory below `brain`. A FreeHand
+session ID is the name of its directory below `sessions`.
+`<subagent-path>` has one or more segments separated by `/`:
 
 - A Codex descendant uses its logged agent path without the leading `/root/`.
 - A Claude subagent uses its logged `agentId`, after the path of its parent subagent, if any.
 - An agy subagent uses its conversation ID, after the path of its parent subagent, if any, as in
   `agy:<root-id>#<child-id>/<grandchild-id>`. FreeHand sessions have no subagents.
+- Pi's example subagent extension stores children inside a tool result. Select each child by its
+  canonical ref. In `pi:watch#652.0/2.0`, the first child is result 0 at byte offset 652. Its child
+  is result 0 of message 2. Indexes start at zero. A rewrite can change these refs.
+  agtlog reads up to 32 levels of inline children.
 - A Claude Code Workflow run becomes a **group node** at `<run-id>`, the logged `runId`. The agents
   of the run are its children at `<run-id>/<agent-id>`.
 
@@ -102,7 +107,7 @@ when the parent log announces another spawn on that path. This contract promises
 Claude descendant ref. An agy descendant ref changes when a sidecar moves the child to another
 parent, or when the parent's transcript disappears and the child becomes top-level.
 
-The root ID and each path segment are opaque strings from the source log. agtlog percent-encodes
+The root ID and each path segment are opaque strings. agtlog percent-encodes
 each one as a URL path segment. A `#`, `/`, or control character from a log therefore cannot change
 the structure of a ref. The session objects carry these IDs only inside `ref`.
 
@@ -128,7 +133,7 @@ canonical-ref order, each with `ref`, `agent`, `project`, `title`, and `updated_
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `ref` | string | Canonical ref. |
-| `agent` | `claude`, `codex`, `agy`, or `freehand` | Source agent. |
+| `agent` | `claude`, `codex`, `agy`, `freehand`, or `pi` | Source agent. |
 | `project` | string | Basename of the working directory. |
 | `cwd` | string | Working directory from the log. |
 | `title` | string | Session title. |
@@ -139,7 +144,7 @@ canonical-ref order, each with `ref`, `agent`, `project`, `title`, and `updated_
 | `messages` | integer | Messages of this node, without descendants. |
 | `steps` | integer | User messages, agent messages, and tool calls of this node and all descendants, including Workflow children. |
 | `subagents` | integer | Recursive count of agent transcripts. Workflow group nodes do not count. |
-| `has_error` | boolean | `true` when this node logged an API error: a Claude assistant record with an API error, an agy `ERROR_MESSAGE` step, or a FreeHand error (see below). Codex logs never set it. |
+| `has_error` | boolean | `true` when this node logged an API error: a Claude assistant record with an API error, an agy `ERROR_MESSAGE` step, a FreeHand error (see below), or a Pi assistant response with `stopReason: "error"`. Codex logs never set it. |
 | `tokens` | token totals | Recursive owned token totals. |
 | `cost` | cost totals | Recursive owned API-equivalent cost. |
 | `path` | string | Log locator for this node. A file uses its path, a database session uses `<database>/<session id>`, and a node stored in its parent's log uses `<parent log>#<suffix>`. The last form is not a selector. |
@@ -150,6 +155,10 @@ last three after it recovers from a rejected request, so a session that finished
 have `has_error`. An agy tool step with status `ERROR` is a failed tool call, not an API error, and
 does not set `has_error`.
 
+Pi counts each user message, `!` or `!!` command, and nonempty assistant text block as one message.
+Tool calls add steps, not messages. These counts include copied history and all branches, but not
+system or custom messages, thinking, tool results, or summaries.
+
 Owned totals leave out each request that another session owns. When several sessions log the same
 request, the session with the earliest `started_at` owns it. Equal start times go to the lexically
 smallest session ID. [Cross-session cost deduplication](ADR/20260724-cross-session-cost-dedup.md)
@@ -157,6 +166,10 @@ defines when two log entries are the same request. A FreeHand fork starts with a
 parent's journal, so two byte-identical `model_call` lines are the same request, as the
 [FreeHand adapter](ADR/20261203-freehand-adapter.md) records. For agy and Codex, [copies of one session](ADR/20261229-partial-mirrors.md)
 share a request when its record offset and usage match.
+
+A Pi fork or clone keeps each entry's ID and timestamp. agtlog matches requests by these fields and
+`responseId` when present. Inline children add the result and message indexes at each level. Without
+an entry ID or timestamp, agtlog cannot match a replay across different session IDs.
 
 agtlog assigns owners across roots and descendants before the `list` filters run. A filtered list
 therefore leaves out each request whose owner is outside the filter. The rows of an unfiltered
@@ -178,6 +191,11 @@ A logged charge takes precedence over token rates, even when agtlog has no price
 A request in `show` carries the same cost as its entry in the ledger. Events include replays,
 while session totals count only owned requests. A Codex aggregate that cannot be attributed to
 individual requests contributes only to the totals.
+
+For Pi, agtlog uses a positive `usage.cost.total` or any total marked `totalFromProvider`,
+even zero. Otherwise it applies token rates. Compaction usage can combine calls, so it has no
+single context size. agtlog counts the messages of inline children, not the extension's subtotal.
+Pi's own session statistics exclude these children.
 
 Cost totals have these required fields:
 
@@ -255,12 +273,17 @@ Every event contains integer `index`, timestamp `timestamp`, string `kind`, stri
 and `local-command-caveat` blocks. `truncated` names each bounded field: `text`, `tool.summary`,
 `tool.input`, `tool.diff`, or `tool.output`.
 
-Codex turn aborts and canceled agy planner responses appear as `system` events. They do not
+Codex turn aborts, canceled agy planner responses, and Pi aborts appear as `system` events. They do not
 count as API errors.
 
 A Claude slash command that the user typed appears as one `user` event without `harness`. Its
 `text` is the command and its arguments, such as `/goal tidy the docs`, or the command alone, such
 as `/compact`.
+
+For Pi, agtlog shows all branches in file order. A `system` event marks a branch switch.
+A skill expansion appears as the typed command, such as `/skill:check harbor`. System and custom
+messages and `!` or `!!` command transcripts appear as `user` events with `harness`. An inline event's
+`record` points to the enclosing tool result.
 
 An event can also contain these fields:
 
@@ -286,6 +309,7 @@ A nested event object that is present has all the fields of its form:
 
 On a tool call, `duration_ms` measures the time from the call to its result, or zero if either
 timestamp is missing or the result predates the call. FreeHand reports the duration directly.
+For Pi, a logged `durationMs` takes precedence over the timestamp difference.
 
 `usage.context` is the prompt size of the request, or zero for usage aggregated across calls. `usage.flow` is the uncached input, cache
 writes, and output that the request added. Event usage is diagnostic. For totals, use the session
@@ -494,6 +518,7 @@ Exit 0 means success, including an empty result.
 
 Version 4 changed these fields from version 3:
 
+- `agent` gained `pi`. `has_error` also covers Pi API errors.
 - `record` and `raw_record` require either `offset` and `length` or `table` and `rowid`, not both.
   `raw_json` can represent a database row. The session `path` can be a database locator.
 - `usage.context` is zero when a record sums multiple requests. Such records count toward tokens

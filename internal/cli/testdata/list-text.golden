@@ -3,5 +3,6 @@ freehand:relay-fork    freehand  project-forge  Check the relay (branch)      47
 agy:relay-navigation   agy       project-forge  Inspect the navigation relay  47m      6      2     121     ~0.24
 freehand:relay-origin  freehand  project-forge  Check the relay               47m      3      -     52      0.09
 claude:session-claude  claude    forge          Repair relay                  2h       4      1     40      0.03!
+pi:watch               pi        harbor         /skill:check harbor           2h       3      1     135     0.05
 codex:session-codex    codex     forge          Add JSON output               5h       2      -     105     ~0.15
-PAGE	returned=5	total=5	has_more=false	next_offset=5
+PAGE	returned=6	total=6	has_more=false	next_offset=6

@@ -507,18 +507,40 @@
       ],
       "snippet": "relay beacon found",
       "matches": 1
+    },
+    {
+      "session": {
+        "ref": "pi:watch#652.0",
+        "agent": "pi",
+        "project": "harbor",
+        "title": "lens: Check prism",
+        "updated_at": "2026-08-05T00:01:03Z"
+      },
+      "event": {
+        "index": 0,
+        "timestamp": "2026-08-05T00:01:03Z",
+        "kind": "assistant-text",
+        "tool": ""
+      },
+      "field": "text",
+      "range": [
+        0,
+        5
+      ],
+      "snippet": "Relay works",
+      "matches": 1
     }
   ],
   "page": {
     "offset": 0,
     "limit": 0,
-    "returned": 23,
+    "returned": 24,
     "has_more": false,
-    "next_offset": 23,
+    "next_offset": 24,
     "complete": true,
-    "total": 23,
-    "sessions_scanned": 8,
-    "sessions_matched": 7
+    "total": 24,
+    "sessions_scanned": 10,
+    "sessions_matched": 8
   },
   "warnings": []
 }
