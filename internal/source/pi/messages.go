@@ -172,7 +172,6 @@ func (p *parser) message(m message, position int64) {
 			}
 		}
 		p.bill(m.Usage, m.Model, "", true, len(p.Events), m.ToolName+" usage")
-
 	}
 }
 

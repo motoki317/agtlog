@@ -82,6 +82,8 @@ A canonical ref identifies one node in a session graph:
 ```
 
 `<root-id>` is the session ID of the top-level session. For Pi, it comes from the `session` header.
+agtlog skips malformed lines before that header. For unsupported Pi session versions, `list`
+returns an `unreadable_session` warning.
 An agy session ID is the conversation ID, the name of its directory below `brain`. A FreeHand
 session ID is the name of its directory below `sessions`.
 `<subagent-path>` has one or more segments separated by `/`:

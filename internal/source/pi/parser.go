@@ -30,17 +30,22 @@ type parser struct {
 	key   string
 }
 
-func (p *parser) header(line []byte) {
+func (p *parser) header(line []byte) error {
 	var h struct {
-		Type      string `json:"type"`
-		Version   int    `json:"version"`
-		ID        string `json:"id"`
-		CWD       string `json:"cwd"`
-		Timestamp string `json:"timestamp"`
+		Type      string          `json:"type"`
+		Version   json.RawMessage `json:"version"`
+		ID        string          `json:"id"`
+		CWD       string          `json:"cwd"`
+		Timestamp string          `json:"timestamp"`
 	}
-	h.Version = 1
-	if jsonl.Unmarshal(line, &h) != nil || h.Type != "session" || h.Version < 1 || h.Version > 3 {
-		return
+	if json.Unmarshal(line, &h) != nil || h.Type != "session" || h.ID == "" {
+		return nil
+	}
+	var version int
+	if len(h.Version) == 0 {
+		version = 1
+	} else if json.Unmarshal(h.Version, &version) != nil || version < 1 || version > 3 {
+		return fmt.Errorf("unsupported Pi session version %.64s", h.Version)
 	}
 	p.ID, p.CWD = h.ID, h.CWD
 	if h.CWD != "" {
@@ -48,9 +53,10 @@ func (p *parser) header(line []byte) {
 	}
 	stamp, _ := time.Parse(time.RFC3339Nano, h.Timestamp)
 	p.ObserveTimestamp(stamp)
-	if p.detail && h.Version >= 2 {
+	if p.detail && version >= 2 {
 		p.seen = make(map[string]bool)
 	}
+	return nil
 }
 
 type entry struct {

@@ -64,3 +64,34 @@ func TestListPiHomes(t *testing.T) {
 		}
 	}
 }
+
+func TestListPiSkipsMalformedLinesButWarnsOnUnknownVersion(t *testing.T) {
+	home := t.TempDir()
+	setRegistryEnvironment(t, home)
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", home)
+	const session = `{"type":"session","id":"old"}
+{"type":"message","message":{"role":"user","content":"Recover"}}`
+	for name, data := range map[string]string{
+		"recover": "broken\n\n" + session,
+		"foreign": "{\"type\":\"trace\"}\n" + session,
+		"new":     `{"type":"session","id":"future","version":4}`,
+	} {
+		if err := os.WriteFile(filepath.Join(home, name+".jsonl"), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out, diag bytes.Buffer
+	if err := executeWithDiagnostics(t.Context(), []string{"list", "--agent", "pi", "--all"}, &out, &diag, defaultRegistry); err != nil {
+		t.Fatalf("%v: %s", err, &diag)
+	}
+	var response machinecli.ListResponse
+	if err := json.Unmarshal(out.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Sessions) != 1 || response.Sessions[0].Ref != "pi:old" {
+		t.Errorf("sessions = %v, want pi:old", response.Sessions)
+	}
+	if len(response.Warnings) != 1 || response.Warnings[0].Code != "unreadable_session" || !bytes.Contains(out.Bytes(), []byte("unsupported Pi session version 4")) {
+		t.Errorf("warnings = %v, want one version warning", response.Warnings)
+	}
+}

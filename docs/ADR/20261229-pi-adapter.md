@@ -6,7 +6,7 @@ status: "accepted"
 
 # Context
 
-[Pi](https://github.com/earendil-works/pi) writes each session to one JSONL file. The first line is a
+[Pi](https://github.com/earendil-works/pi) writes each session to one JSONL file. The first record is a
 `session` header with an ID and a working directory. In format 2 and 3, every later line is an entry
 with an `id`, a `parentId`, and a `timestamp`. The `parentId` links form a tree: when a user returns
 to an earlier point, Pi appends new entries to the same file and keeps the abandoned branch.
@@ -25,8 +25,9 @@ We checked this behavior with Pi 1.12.0 against a local mock model server on Lin
 
 # Decision
 
-We read Pi with an adapter in `internal/source/pi`. A file is a session if its first line is a
-`session` header with an ID and a missing version (treated as 1) or version 1, 2, or 3. agtlog reads
+We read Pi with an adapter in `internal/source/pi`. We skip malformed lines and require a
+`session` header with an ID as the first valid JSON record. We read versions 1–3 (missing means
+1) and report a parse error for other versions so `list` warns. agtlog reads
 `sessions/*.jsonl` and `sessions/*/*.jsonl` below the agent directory. Deeper files belong to
 extensions, and Pi can already have added their usage to the parent session. When
 `PI_CODING_AGENT_SESSION_DIR` is set, agtlog reads only `*.jsonl` directly inside that directory.

@@ -3,6 +3,7 @@ package pi
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -38,7 +39,7 @@ func NewSource(calculator cost.Calculator, roots []string, flat string) Source {
 
 func (s Source) Agent() model.AgentKind         { return model.AgentPi }
 func (s Source) Roots() []string                { return slices.Clone(s.roots) }
-func (s Source) CacheFingerprint() string       { return "pi-3" }
+func (s Source) CacheFingerprint() string       { return "pi-1" }
 func (s Source) Reprice(session *model.Session) { s.calculator.ApplySession(session) }
 
 func (s Source) FingerprintContext(ctx context.Context, path string) (string, error) {
@@ -122,10 +123,14 @@ func (s Source) read(ctx context.Context, path string, snapshot *model.Session) 
 	reader := io.TeeReader(io.LimitReader(file, size), hash)
 	p := parser{Session: &model.Session{Agent: s.Agent(), Path: path}, calculator: s.calculator, detail: snapshot != nil}
 	first := true
+	var headerErr error
 	err = jsonl.ForEachContextWithOffset(ctx, reader, func(line []byte, offset, _ int64) {
 		if first {
+			if !json.Valid(line) {
+				return
+			}
 			first = false
-			p.header(line)
+			headerErr = p.header(line)
 		} else if p.ID != "" {
 			p.entry(line, offset)
 		}
@@ -140,7 +145,7 @@ func (s Source) read(ctx context.Context, path string, snapshot *model.Session) 
 		}
 	} else {
 		if p.ID == "" {
-			return nil, nil
+			return nil, headerErr
 		}
 		for n := range p.Tree() {
 			n.SourceSize, n.SourceDigest = size, digest
