@@ -126,12 +126,9 @@ func (s Source) ParseContext(ctx context.Context, path string) (*model.Session, 
 			session.ToolCalls++
 		case "model_call":
 			usage := rec.usage()
-			session.Requests = append(session.Requests, model.RequestUsage{
+			session.AppendRequest(model.RequestUsage{
 				MessageID: modelCallID(line), Offset: offset, Usage: usage, Unix: unix,
 			})
-			if usage.Model != "" && !slices.Contains(session.Models, usage.Model) {
-				session.Models = append(session.Models, usage.Model)
-			}
 		}
 	})
 	if err != nil {

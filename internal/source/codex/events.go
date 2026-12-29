@@ -16,6 +16,7 @@ import (
 
 	"github.com/motoki317/agtlog/internal/logfile"
 	"github.com/motoki317/agtlog/internal/model"
+	sourceinternal "github.com/motoki317/agtlog/internal/source/internal"
 	"github.com/motoki317/agtlog/internal/source/jsonl"
 )
 
@@ -363,7 +364,7 @@ type codexMessage struct {
 }
 
 func appendCodexMessage(session *model.Session, event model.Event, preferred bool, dedupText string, unpaired map[int]codexMessage) {
-	event.Text = model.ElideEncrypted(model.CleanTimelineText(event.Text))
+	event.Text = model.CleanMessageText(event.Text)
 	key := sha256.Sum256([]byte(model.CleanTimelineText(dedupText)))
 	if event.Text == "" {
 		return
@@ -561,7 +562,7 @@ func codexToolDetail(name, input string) *model.ToolDetail {
 			detail.Input = model.ElideEncrypted(input)
 		}
 	default:
-		detail.Input = model.ElideEncrypted(codexPrettyInput(input))
+		detail.Input = model.ElideEncrypted(sourceinternal.PrettyToolInput(input))
 	}
 	return detail
 }
@@ -576,7 +577,7 @@ func codexToolPresentation(name, input string) (string, *model.ToolDetail) {
 func codexExecToolPresentation(input string) (string, *model.ToolDetail) {
 	calls := codexExecTools(input)
 	if len(calls) > 1 {
-		return "", &model.ToolDetail{Input: model.ElideEncrypted(codexPrettyInput(input))}
+		return "", &model.ToolDetail{Input: model.ElideEncrypted(sourceinternal.PrettyToolInput(input))}
 	}
 	name, _, wrapped := codexExecTool(input)
 	if wrapped && name == "apply_patch" {
@@ -585,11 +586,11 @@ func codexExecToolPresentation(input string) (string, *model.ToolDetail) {
 		}
 	}
 	if wrapped && name != "exec_command" {
-		return "", &model.ToolDetail{Input: model.ElideEncrypted(codexPrettyInput(input))}
+		return "", &model.ToolDetail{Input: model.ElideEncrypted(sourceinternal.PrettyToolInput(input))}
 	}
 	command, ok := codexExecCommand(input)
 	if !ok {
-		return strings.Join(strings.Fields(input), " "), &model.ToolDetail{Input: model.ElideEncrypted(codexPrettyInput(input))}
+		return strings.Join(strings.Fields(input), " "), &model.ToolDetail{Input: model.ElideEncrypted(sourceinternal.PrettyToolInput(input))}
 	}
 	return strings.SplitN(command, "\n", 2)[0], &model.ToolDetail{Input: model.ElideEncrypted(command)}
 }
@@ -995,61 +996,6 @@ func codexJSIdentifierBefore(input string, index int) bool {
 	char, _ := utf8.DecodeLastRuneInString(input[:index])
 	return char < utf8.RuneSelf && codexJSIdentifierPart(byte(char)) ||
 		char >= utf8.RuneSelf && (unicode.IsLetter(char) || unicode.IsDigit(char) || unicode.IsMark(char) || char == '\u200c' || char == '\u200d')
-}
-
-func codexPrettyInput(input string) string {
-	if bounded := model.BoundedDetailText(input); bounded != input {
-		return input
-	}
-	raw := bytes.TrimSpace([]byte(input))
-	if !codexJSONNestingWithin(raw, 32) {
-		return input
-	}
-	var formatted bytes.Buffer
-	if json.Indent(&formatted, raw, "", "  ") == nil {
-		return formatted.String()
-	}
-	return input
-}
-
-func codexJSONNestingWithin(input []byte, limit int) bool {
-	var state codexJSONNesting
-	for _, char := range input {
-		state.advance(char)
-		if state.depth > limit {
-			return false
-		}
-	}
-	return true
-}
-
-type codexJSONNesting struct {
-	depth    int
-	inString bool
-	escaped  bool
-}
-
-func (state *codexJSONNesting) advance(char byte) {
-	if state.inString {
-		if state.escaped {
-			state.escaped = false
-			return
-		}
-		if char == '\\' {
-			state.escaped = true
-		} else if char == '"' {
-			state.inString = false
-		}
-		return
-	}
-	switch char {
-	case '"':
-		state.inString = true
-	case '{', '[':
-		state.depth++
-	case '}', ']':
-		state.depth--
-	}
 }
 
 func codexNormalizeExecOutput(output string) (string, string) {

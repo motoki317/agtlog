@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,6 +19,7 @@ import (
 	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/logfile"
 	"github.com/motoki317/agtlog/internal/model"
+	sourceinternal "github.com/motoki317/agtlog/internal/source/internal"
 	"github.com/motoki317/agtlog/internal/source/jsonl"
 )
 
@@ -81,7 +81,7 @@ func claudeAdvisorUsages(tokens claudeUsageJSON) []model.Usage {
 			continue
 		}
 		usage := claudeUsage(iteration.Model, iteration.claudeUsageJSON)
-		if validUsage(usage) && usage.TotalTokens() > 0 {
+		if usage.Valid() && usage.TotalTokens() > 0 {
 			advisor = append(advisor, usage)
 		}
 	}
@@ -112,7 +112,7 @@ func claudeRequestUsage(modelName string, tokens claudeUsageJSON) (model.Usage, 
 		return model.Usage{}, false
 	}
 	usage := claudeUsage(modelName, tokens)
-	if !validUsage(usage) || usage.TotalTokens() == 0 {
+	if !usage.Valid() || usage.TotalTokens() == 0 {
 		return model.Usage{}, false
 	}
 	return usage, true
@@ -334,7 +334,7 @@ func (p Parser) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 				if record.Type != "assistant" {
 					continue
 				}
-				event.Kind, event.Text = model.EventAssistantText, model.CleanTimelineText(block.Text)
+				event.Kind, event.Text = model.EventAssistantText, model.CleanMessageText(block.Text)
 				if event.Text == "" {
 					continue
 				}
@@ -413,7 +413,9 @@ func (p Parser) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 			default:
 				continue
 			}
-			event.Text = model.ElideEncrypted(event.Text)
+			if event.Kind != model.EventAssistantText {
+				event.Text = model.ElideEncrypted(event.Text)
+			}
 			if event.Text != "" || event.Kind == model.EventToolCall || event.Kind == model.EventToolResult || event.Kind == model.EventSubagent || event.Kind == model.EventAdvisor {
 				event.RecordRef = recordRef
 				session.Events = append(session.Events, event)
@@ -669,7 +671,7 @@ func claudeToolDetail(name string, input json.RawMessage) *model.ToolDetail {
 			detail.Input = model.ElideEncrypted(string(input))
 			return detail
 		}
-		detail.Diff = model.ElideEncrypted(claudeReplaceBlock(fields.Old, fields.New))
+		detail.Diff = model.ElideEncrypted(sourceinternal.ReplacementDiff(fields.Old, fields.New))
 	case "MultiEdit":
 		var fields struct {
 			Edits json.RawMessage `json:"edits"`
@@ -692,7 +694,7 @@ func claudeToolDetail(name string, input json.RawMessage) *model.ToolDetail {
 			detail.Input = model.ElideEncrypted(string(input))
 			return detail
 		}
-		detail.Diff = model.ElideEncrypted(claudeReplaceBlock("", fields.Content))
+		detail.Diff = model.ElideEncrypted(sourceinternal.ReplacementDiff("", fields.Content))
 	case "Bash":
 		var fields struct {
 			Command string `json:"command"`
@@ -721,63 +723,9 @@ func claudeToolDetail(name string, input json.RawMessage) *model.ToolDetail {
 		}
 		detail.Input = model.ElideEncrypted(strings.Join(parts, " · "))
 	default:
-		detail.Input = model.ElideEncrypted(claudePrettyInput(input))
+		detail.Input = model.ElideEncrypted(sourceinternal.PrettyToolInput(string(input)))
 	}
 	return detail
-}
-
-func claudePrettyInput(input json.RawMessage) string {
-	raw := string(input)
-	if bounded := model.BoundedDetailText(raw); bounded != raw {
-		return raw
-	}
-	input = bytes.TrimSpace(input)
-	if !claudeJSONNestingWithin(input, 32) {
-		return raw
-	}
-	var formatted bytes.Buffer
-	if json.Indent(&formatted, input, "", "  ") == nil {
-		return formatted.String()
-	}
-	return raw
-}
-
-func claudeJSONNestingWithin(input []byte, limit int) bool {
-	depth := 0
-	inString := false
-	escaped := false
-	for _, char := range input {
-		if inString {
-			if escaped {
-				escaped = false
-				continue
-			}
-			if char == '\\' {
-				escaped = true
-			} else if char == '"' {
-				inString = false
-			}
-			continue
-		}
-		switch char {
-		case '"':
-			inString = true
-		case '{', '[':
-			depth++
-			if depth > limit {
-				return false
-			}
-		case '}', ']':
-			depth--
-		}
-	}
-	return true
-}
-
-func claudeReplaceBlock(oldText, newText string) string {
-	var output strings.Builder
-	writeReplaceBlock(&output, oldText, newText)
-	return output.String()
 }
 
 func claudeMultiEditDiff(edits json.RawMessage) (string, bool) {
@@ -802,36 +750,13 @@ func claudeMultiEditDiff(edits json.RawMessage) (string, bool) {
 		if index > 0 {
 			output.WriteString("\n\n")
 		}
-		writeReplaceBlock(&output, edit.Old, edit.New)
+		output.WriteString(sourceinternal.ReplacementDiff(edit.Old, edit.New))
 		index++
 	}
 	if _, err := decoder.Token(); err != nil {
 		return "", false
 	}
 	return output.String(), true
-}
-
-func writeReplaceBlock(output *strings.Builder, oldText, newText string) {
-	// The diff replaces whole blocks rather than minimizing changed lines.
-	if oldText != "" {
-		writePrefixedLines(output, '-', oldText)
-	}
-	if newText != "" {
-		if oldText != "" {
-			output.WriteByte('\n')
-		}
-		writePrefixedLines(output, '+', newText)
-	}
-}
-
-func writePrefixedLines(output *strings.Builder, prefix rune, text string) {
-	output.WriteRune(prefix)
-	for _, char := range text {
-		output.WriteRune(char)
-		if char == '\n' {
-			output.WriteRune(prefix)
-		}
-	}
 }
 
 func textLineCount(text string) int {
@@ -1418,7 +1343,7 @@ func (a *fileAccumulator) ingest(line []byte) {
 	if record.Type == "assistant" && hasUsage && record.Message.Model != "" && record.Message.Model != "<synthetic>" {
 		usage := claudeUsage(record.Message.Model, record.Message.Usage)
 		usage.CostUSD = record.CostUSD
-		if !validUsage(usage) {
+		if !usage.Valid() {
 			return
 		}
 		a.UsageRecords = append(a.UsageRecords, usageRecord{
@@ -1462,7 +1387,6 @@ func (a *fileAccumulator) finish(ctx context.Context) (*model.Session, map[strin
 	session := a.Session
 	session.Requests = nil
 	session.Models = nil
-	seenModels := make(map[string]bool)
 	deduplicated, err := deduplicateContext(ctx, a.UsageRecords)
 	if err != nil {
 		return nil, nil, "", err
@@ -1471,16 +1395,12 @@ func (a *fileAccumulator) finish(ctx context.Context) (*model.Session, map[strin
 		if err := ctx.Err(); err != nil {
 			return nil, nil, "", err
 		}
-		session.Requests = append(session.Requests, model.RequestUsage{
+		session.AppendRequest(model.RequestUsage{
 			MessageID: record.MessageID,
 			RequestID: record.RequestID,
 			Usage:     record.Usage,
 			Unix:      record.Unix,
 		})
-		if !seenModels[record.Usage.Model] {
-			session.Models = append(session.Models, record.Usage.Model)
-			seenModels[record.Usage.Model] = true
-		}
 	}
 	return &session, maps.Clone(a.WorkflowNames), a.TitlePrompt, nil
 }
@@ -1527,14 +1447,6 @@ func meaningfulJSON(value json.RawMessage) bool {
 	default:
 		return true
 	}
-}
-
-func validUsage(usage model.Usage) bool {
-	if usage.InputTokens < 0 || usage.OutputTokens < 0 || usage.CacheCreation5mTokens < 0 ||
-		usage.CacheCreation1hTokens < 0 || usage.CacheReadTokens < 0 {
-		return false
-	}
-	return usage.CostUSD == nil || (*usage.CostUSD >= 0 && !math.IsInf(*usage.CostUSD, 0) && !math.IsNaN(*usage.CostUSD))
 }
 
 func userText(content json.RawMessage) string {

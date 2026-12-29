@@ -2301,22 +2301,6 @@ func TestClaudeToolDetailPrettyPrintsOtherInputs(t *testing.T) {
 	}
 }
 
-func TestClaudeToolDetailLeavesDeepJSONRaw(t *testing.T) {
-	input := `{"query":` + strings.Repeat("[", 100) + "0" + strings.Repeat("]", 100) + "}"
-	detail := claudeToolDetail("Grep", json.RawMessage(input))
-	if detail == nil || detail.Input != input {
-		t.Fatalf("claudeToolDetail() expanded deeply nested input to %d bytes", len(detail.Input))
-	}
-}
-
-func TestClaudePrettyInputReturnsUnboundedRawWhenGuardTrips(t *testing.T) {
-	input := json.RawMessage(`{"payload":"` + strings.Repeat("x", 5_000) + `"}`)
-
-	if got := claudePrettyInput(input); got != string(input) {
-		t.Fatalf("claudePrettyInput() returned %d bytes, want unbounded %d-byte input", len(got), len(input))
-	}
-}
-
 func TestClaudeToolDetailOmitsSubagentTools(t *testing.T) {
 	for _, name := range []string{"Agent", "Task"} {
 		if detail := claudeToolDetail(name, json.RawMessage(`{"description":"Survey the ridge"}`)); detail != nil {

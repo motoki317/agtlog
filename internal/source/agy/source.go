@@ -140,10 +140,7 @@ func (s Source) parseNode(ctx context.Context, conversation conversationPath, cl
 			}
 			session.ToolCalls += len(step.ToolCalls)
 			usage := step.usage()
-			session.Requests = append(session.Requests, model.RequestUsage{Offset: offset, Usage: usage, Unix: unix})
-			if usage.Model != "" && !slices.Contains(session.Models, usage.Model) {
-				session.Models = append(session.Models, usage.Model)
-			}
+			session.AppendRequest(model.RequestUsage{Offset: offset, Usage: usage, Unix: unix})
 		case genericResult:
 			if answered != nil && answered.name == invokeSubagent {
 				if spawnCalls == nil {

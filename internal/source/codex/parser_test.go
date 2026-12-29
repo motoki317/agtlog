@@ -3080,22 +3080,6 @@ func TestCodexToolDetailPrettyPrintsOtherInputs(t *testing.T) {
 	}
 }
 
-func TestCodexToolDetailLeavesDeepJSONRaw(t *testing.T) {
-	input := `{"query":` + strings.Repeat("[", 100) + "0" + strings.Repeat("]", 100) + "}"
-	detail := codexToolDetail("custom_tool", input)
-	if detail == nil || detail.Input != input {
-		t.Fatalf("codexToolDetail() expanded deeply nested input to %d bytes", len(detail.Input))
-	}
-}
-
-func TestCodexPrettyInputReturnsUnboundedRawWhenGuardTrips(t *testing.T) {
-	input := `{"payload":"` + strings.Repeat("x", 5_000) + `"}`
-
-	if got := codexPrettyInput(input); got != input {
-		t.Fatalf("codexPrettyInput() returned %d bytes, want unbounded %d-byte input", len(got), len(input))
-	}
-}
-
 func TestCodexToolDetailPreservesRawInputWhitespace(t *testing.T) {
 	input := "  custom call\n    indented body\n"
 	detail := codexToolDetail("custom_tool", input)
