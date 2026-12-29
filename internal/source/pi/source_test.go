@@ -229,3 +229,19 @@ func TestCombinedUsageDoesNotSelectAPriceTier(t *testing.T) {
 		t.Errorf("prompt sizes = %v, want [0 0 0 40]", contexts)
 	}
 }
+
+func TestNestedToolsAppearInOuterOutputOnly(t *testing.T) {
+	token := "gAAAA" + strings.Repeat("a", 70)
+	s := parse(t, `{"type":"session","id":"code"}
+{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","name":"codemode","id":"run"}]}}
+{"type":"message","message":{"role":"toolResult","toolName":"codemode","toolCallId":"run","content":"Outer output","nestedCalls":{"complete":false,"calls":[{"name":"mcp_watch","arguments":{"station":"pier"},"status":"ok"},{"name":"mcp_bell","status":"error","error":"No signal `+token+`"},{"name":"slow","argumentsBytes":9000,"status":"unfinished"}]}}}`)
+	if s.Steps() != 1 || len(s.Events) != 2 {
+		t.Fatalf("steps %d, events %d", s.Steps(), len(s.Events))
+	}
+	out := s.Events[0].Detail.Output
+	for _, want := range []string{"Outer output", "mcp_watch", "station", "pier", "ok", "mcp_bell", "error", "No signal", "<encrypted", "slow", "unfinished", "9000"} {
+		if !strings.Contains(out, want) || strings.Contains(out, token) {
+			t.Fatalf("missing %q or unelided text in %q", want, out)
+		}
+	}
+}

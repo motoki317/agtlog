@@ -284,7 +284,8 @@ as `/compact`.
 For Pi, agtlog shows all branches in file order. A `system` event marks a branch switch.
 A skill expansion appears as the typed command, such as `/skill:check harbor`. System and custom
 messages and `!` or `!!` command transcripts appear as `user` events with `harness`. An inline event's
-`record` points to the enclosing tool result.
+`record` points to the enclosing tool result. Search nested tool calls in the outer call's
+`tool.output`. They add no events or steps.
 
 An event can also contain these fields:
 

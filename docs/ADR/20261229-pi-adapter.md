@@ -52,6 +52,8 @@ present. An inline child request extends the SHA-256 hash of its enclosing entry
 result and message indices. [Cross-session deduplication](./20260724-cross-session-cost-dedup.md)
 then assigns a copied request to the earliest session.
 
+Nested tool calls appear in the outer tool's output, not as extra steps or events.
+
 We read the subagents of the example extension that Pi ships. It stores child messages inside
 `toolResult.details.results[].messages`, to any depth, and agtlog reads up to 32 levels. agtlog
 ignores each result's aggregate `usage`. Pi's own statistics leave these child requests out, so

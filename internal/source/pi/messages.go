@@ -27,11 +27,12 @@ type message struct {
 	StopReason    string          `json:"stopReason"`
 	ErrorMessage  string          `json:"errorMessage"`
 
-	ToolName   string          `json:"toolName"`
-	ToolCallID string          `json:"toolCallId"`
-	Details    json.RawMessage `json:"details"`
-	IsError    bool            `json:"isError"`
-	DurationMS *int64          `json:"durationMs"`
+	ToolName    string          `json:"toolName"`
+	ToolCallID  string          `json:"toolCallId"`
+	Details     json.RawMessage `json:"details"`
+	NestedCalls json.RawMessage `json:"nestedCalls"`
+	IsError     bool            `json:"isError"`
+	DurationMS  *int64          `json:"durationMs"`
 
 	Command   string `json:"command"`
 	Output    string `json:"output"`
@@ -260,6 +261,7 @@ func (m message) resultSummary(output string) string {
 func (p *parser) result(m message) {
 	output := model.ElideEncrypted(text(m.Content))
 	e := model.Event{Kind: model.EventToolResult, ToolName: m.ToolName, CallID: m.ToolCallID, Text: m.resultSummary(output)}
+	output = m.withNestedCalls(output)
 	if i, ok := p.pending[m.ToolCallID]; ok && p.Events[i].ToolName == m.ToolName {
 		delete(p.pending, m.ToolCallID)
 		call := &p.Events[i]
@@ -281,4 +283,35 @@ func (p *parser) result(m message) {
 		e.Detail = &model.ToolDetail{Output: output}
 	}
 	p.emit(e)
+}
+
+func (m message) withNestedCalls(output string) string {
+	var nested struct {
+		Calls []struct {
+			Name           string          `json:"name"`
+			Arguments      json.RawMessage `json:"arguments"`
+			ArgumentsBytes int64           `json:"argumentsBytes"`
+			Status         string          `json:"status"`
+			Error          string          `json:"error"`
+		} `json:"calls"`
+	}
+	if len(m.NestedCalls) == 0 || jsonl.Unmarshal(m.NestedCalls, &nested) != nil {
+		return output
+	}
+	var calls strings.Builder
+	for _, c := range nested.Calls {
+		if output != "" || calls.Len() > 0 {
+			calls.WriteString("\n\n")
+		}
+		fmt.Fprintf(&calls, "%s (%s)", c.Name, c.Status)
+		if len(c.Arguments) > 0 {
+			calls.WriteString("\n" + sourceinternal.PrettyToolInput(string(c.Arguments)))
+		} else if c.ArgumentsBytes > 0 {
+			fmt.Fprintf(&calls, "\nArguments omitted (%d bytes)", c.ArgumentsBytes)
+		}
+		if c.Error != "" {
+			calls.WriteString("\n" + c.Error)
+		}
+	}
+	return output + model.ElideEncrypted(calls.String())
 }
