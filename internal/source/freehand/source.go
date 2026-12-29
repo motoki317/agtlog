@@ -152,7 +152,7 @@ func (s Source) FingerprintContext(ctx context.Context, path string) (string, er
 	}
 	defer root.Close()
 
-	journal, err := logfile.StatRegular(root, journalName)
+	journal, err := logfile.StatRegularEntry(root, journalName)
 	if err != nil {
 		return "", err
 	}
@@ -189,7 +189,7 @@ func openSession(path string) (*os.Root, error) {
 }
 
 func readJournal(ctx context.Context, root *os.Root, size int64, visit func(journalRecord, []byte, int64)) (int64, error) {
-	file, info, err := logfile.OpenRegular(root, journalName)
+	file, info, err := logfile.OpenRegularEntry(root, journalName)
 	if err != nil {
 		return 0, err
 	}

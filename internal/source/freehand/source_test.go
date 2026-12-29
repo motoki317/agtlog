@@ -462,3 +462,25 @@ func TestInvalidModelCallCounters(t *testing.T) {
 		t.Fatalf("requests=%d cost=%v events=%d", len(session.Requests), session.Cost.USD, len(session.Events))
 	}
 }
+
+func TestJournalSymlinkCannotBackRawRecords(t *testing.T) {
+	root := t.TempDir()
+	path := writeJournal(t, root, "relay", `{"kind":"assistant","text":"ready"}`)
+	adapter := fixtureSource(root)
+	session, err := adapter.ParseContext(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Base(path)+".old", path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adapter.FingerprintContext(t.Context(), path); err == nil {
+		t.Error("fingerprinted symlink")
+	}
+	if err := adapter.LoadNodeEvents(t.Context(), session); err == nil {
+		t.Error("loaded symlink")
+	}
+}
