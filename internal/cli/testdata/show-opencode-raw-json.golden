@@ -1,0 +1,12 @@
+{
+  "schema_version": 4,
+  "command": "show",
+  "raw_record": {
+    "index": 0,
+    "path": "testdata/corpus/opencode.db",
+    "table": "session_message",
+    "rowid": 3,
+    "raw_json": "{\"id\":\"result\",\"session_id\":\"ses-lamp\",\"type\":\"assistant\",\"seq\":1,\"time_created\":1785894002000,\"time_updated\":1785894003000,\"data\":\"{\\\"model\\\":{\\\"id\\\":\\\"beacon\\\",\\\"providerID\\\":\\\"port\\\"},\\\"tokens\\\":{\\\"input\\\":5,\\\"output\\\":1},\\\"cost\\\":0.01,\\\"content\\\":[{\\\"type\\\":\\\"text\\\",\\\"text\\\":\\\"Relay working\\\"}]}\"}"
+  },
+  "warnings": []
+}

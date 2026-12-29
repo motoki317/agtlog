@@ -4,6 +4,50 @@
   "hits": [
     {
       "session": {
+        "ref": "opencode:ses-dock",
+        "agent": "opencode",
+        "project": "harbor",
+        "title": "Light the pier",
+        "updated_at": "2026-08-05T01:40:04Z"
+      },
+      "event": {
+        "index": 0,
+        "timestamp": "2026-08-05T01:40:00Z",
+        "kind": "user",
+        "tool": ""
+      },
+      "field": "text",
+      "range": [
+        14,
+        19
+      ],
+      "snippet": "Test the pier relay",
+      "matches": 1
+    },
+    {
+      "session": {
+        "ref": "opencode:ses-dock#ses-lamp",
+        "agent": "opencode",
+        "project": "harbor",
+        "title": "North lamp",
+        "updated_at": "2026-08-05T01:40:03Z"
+      },
+      "event": {
+        "index": 0,
+        "timestamp": "2026-08-05T01:40:02Z",
+        "kind": "assistant-text",
+        "tool": ""
+      },
+      "field": "text",
+      "range": [
+        0,
+        5
+      ],
+      "snippet": "Relay working",
+      "matches": 1
+    },
+    {
+      "session": {
         "ref": "freehand:relay-fork",
         "agent": "freehand",
         "project": "project-forge",
@@ -534,13 +578,13 @@
   "page": {
     "offset": 0,
     "limit": 0,
-    "returned": 24,
+    "returned": 26,
     "has_more": false,
-    "next_offset": 24,
+    "next_offset": 26,
     "complete": true,
-    "total": 24,
-    "sessions_scanned": 10,
-    "sessions_matched": 8
+    "total": 26,
+    "sessions_scanned": 12,
+    "sessions_matched": 10
   },
   "warnings": []
 }

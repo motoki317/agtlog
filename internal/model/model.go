@@ -17,6 +17,7 @@ const (
 	AgentAgy      AgentKind = "agy"
 	AgentFreeHand AgentKind = "freehand"
 	AgentPi       AgentKind = "pi"
+	AgentOpenCode AgentKind = "opencode"
 )
 
 // Log identifies one independently refreshable input. Revision distinguishes

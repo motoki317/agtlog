@@ -1,0 +1,184 @@
+{
+  "schema_version": 4,
+  "command": "show",
+  "session": {
+    "ref": "opencode:ses-dock",
+    "agent": "opencode",
+    "project": "harbor",
+    "cwd": "/work/harbor",
+    "title": "Light the pier",
+    "git_branch": "",
+    "models": [
+      "beacon"
+    ],
+    "started_at": "2026-08-05T01:40:00Z",
+    "updated_at": "2026-08-05T01:40:04Z",
+    "messages": 1,
+    "steps": 3,
+    "subagents": 1,
+    "has_error": false,
+    "tokens": {
+      "uncached_input": 15,
+      "output": 4,
+      "cache_write": 2,
+      "cache_read": 4,
+      "total": 25
+    },
+    "cost": {
+      "usd": 0.03,
+      "complete": true,
+      "estimated": false,
+      "missing_pricing": []
+    },
+    "path": "testdata/corpus/opencode.db/ses-dock"
+  },
+  "subagent_refs": [
+    "opencode:ses-dock#ses-lamp"
+  ],
+  "totals": {
+    "steps": {
+      "self": 2,
+      "descendants": 1,
+      "total": 3
+    },
+    "tokens": {
+      "self": {
+        "uncached_input": 10,
+        "output": 3,
+        "cache_write": 2,
+        "cache_read": 4,
+        "total": 19
+      },
+      "descendants": {
+        "uncached_input": 5,
+        "output": 1,
+        "cache_write": 0,
+        "cache_read": 0,
+        "total": 6
+      },
+      "total": {
+        "uncached_input": 15,
+        "output": 4,
+        "cache_write": 2,
+        "cache_read": 4,
+        "total": 25
+      }
+    },
+    "cost": {
+      "self": {
+        "usd": 0.02,
+        "complete": true,
+        "estimated": false,
+        "missing_pricing": []
+      },
+      "descendants": {
+        "usd": 0.01,
+        "complete": true,
+        "estimated": false,
+        "missing_pricing": []
+      },
+      "total": {
+        "usd": 0.03,
+        "complete": true,
+        "estimated": false,
+        "missing_pricing": []
+      }
+    }
+  },
+  "events": [
+    {
+      "index": 0,
+      "timestamp": "2026-08-05T01:40:00Z",
+      "kind": "user",
+      "text": "Test the pier relay",
+      "model": "",
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/opencode.db",
+        "table": "session_message",
+        "rowid": 1
+      }
+    },
+    {
+      "index": 1,
+      "timestamp": "2026-08-05T01:40:01.6Z",
+      "kind": "subagent",
+      "text": "subagent({\"prompt\":\"Test the lamp\"})",
+      "model": "beacon",
+      "tool": {
+        "name": "subagent",
+        "call_id": "spawn",
+        "summary": "Completed",
+        "input": "{\n  \"prompt\": \"Test the lamp\"\n}",
+        "diff": "",
+        "output": "",
+        "duration_ms": 2400
+      },
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/opencode.db",
+        "table": "session_part",
+        "rowid": 1
+      },
+      "subagent_ref": "opencode:ses-dock#ses-lamp"
+    },
+    {
+      "index": 2,
+      "timestamp": "2026-08-05T01:40:04Z",
+      "kind": "tool-result",
+      "text": "Completed",
+      "model": "",
+      "tool": {
+        "name": "subagent",
+        "call_id": "spawn",
+        "summary": "",
+        "input": "",
+        "diff": "",
+        "output": "",
+        "duration_ms": 2400
+      },
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/opencode.db",
+        "table": "session_part",
+        "rowid": 1
+      }
+    },
+    {
+      "index": 3,
+      "timestamp": "2026-08-05T01:40:01Z",
+      "kind": "usage",
+      "text": "Model call",
+      "model": "beacon",
+      "usage": {
+        "uncached_input": 10,
+        "output": 3,
+        "cache_write": 2,
+        "cache_read": 4,
+        "flow": 15,
+        "context": 16
+      },
+      "cost": {
+        "usd": 0.02,
+        "complete": true,
+        "estimated": false
+      },
+      "truncated": [],
+      "record": {
+        "path": "testdata/corpus/opencode.db",
+        "table": "session_message",
+        "rowid": 2
+      }
+    }
+  ],
+  "page": {
+    "offset": 0,
+    "limit": 0,
+    "returned": 4,
+    "total": 4,
+    "has_more": false,
+    "next_offset": 4,
+    "complete": true
+  },
+  "warnings": []
+}

@@ -163,6 +163,8 @@ func setRegistryEnvironment(t *testing.T, home string) {
 	t.Setenv("FREEHAND_HOME", "")
 	t.Setenv("PI_CODING_AGENT_DIR", "")
 	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("OPENCODE_DB", "")
 	for _, definition := range agents.All() {
 		t.Setenv(definition.DirsEnv(), "")
 	}
@@ -270,6 +272,7 @@ func TestDefaultRegistryResolvesFlagsBeforeEnvironmentPerAgent(t *testing.T) {
 		filepath.Join(home, ".gemini", "antigravity-cli", "brain"),
 		filepath.Join(home, ".freehand", "sessions"),
 		filepath.Join(home, ".pi", "agent", "sessions"),
+		filepath.Join(home, ".local", "share", "opencode", "opencode.db"),
 	}
 	if got := registry.Roots(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("registry roots = %v, want %v", got, want)

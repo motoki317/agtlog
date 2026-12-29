@@ -3,7 +3,7 @@
 To try the commands, start with [Search your logs from the shell](search.md). This page defines what a
 script can rely on.
 
-agtlog exposes local Claude Code, Codex, Antigravity CLI (`agy`), FreeHand, and Pi sessions through `list`,
+agtlog exposes local Claude Code, Codex, Antigravity CLI (`agy`), FreeHand, Pi, and OpenCode sessions through `list`,
 `show`, and `search`. Without one of these verbs, `agtlog` starts the terminal UI. A log is not a
 session if it and its subagents have no message, tool call, or request. No verb returns it.
 
@@ -25,8 +25,8 @@ list this document gives is closed.
 
 Every field that this document does not mark `optional` is present, also when its value is zero,
 `false`, an empty string, or an empty array. Timestamps use RFC 3339 with an explicit offset and
-keep the offset from the source log. A missing source timestamp is `0001-01-01T00:00:00Z`. A
-FreeHand journal logs Unix times, which have no offset, so every FreeHand timestamp is in UTC.
+keep the offset from the source log. A missing source timestamp is `0001-01-01T00:00:00Z`.
+FreeHand and OpenCode log Unix times without an offset. agtlog reports them in UTC.
 
 ## Common syntax
 
@@ -96,6 +96,8 @@ session ID is the name of its directory below `sessions`.
   canonical ref. In `pi:watch#652.0/2.0`, the first child is result 0 at byte offset 652. Its child
   is result 0 of message 2. Indexes start at zero. A rewrite can change these refs.
   agtlog reads up to 32 levels of inline children.
+- An OpenCode subagent uses its session ID, as in `opencode:<root-id>#<child-id>/<grandchild-id>`.
+  A session whose parent is absent from the same database becomes a root.
 - A Claude Code Workflow run becomes a **group node** at `<run-id>`, the logged `runId`. The agents
   of the run are its children at `<run-id>/<agent-id>`.
 
@@ -116,9 +118,9 @@ the structure of a ref. The session objects carry these IDs only inside `ref`.
 A selector can be one of these:
 
 - a canonical ref
-- the absolute path of a log file
+- the absolute path of a log file or an OpenCode session locator (`<database>/<session id>`)
 - an ID: a top-level session ID, a Claude `agentId`, a Workflow `runId`, a Codex thread ID, or the
-  conversation ID of an agy subagent
+  conversation ID of an agy subagent or session ID of an OpenCode subagent
 - a unique prefix of such an ID with at least six characters
 
 An exact match wins over a prefix match. A selector shorter than six characters that matches
@@ -135,7 +137,7 @@ canonical-ref order, each with `ref`, `agent`, `project`, `title`, and `updated_
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `ref` | string | Canonical ref. |
-| `agent` | `claude`, `codex`, `agy`, `freehand`, or `pi` | Source agent. |
+| `agent` | `claude`, `codex`, `agy`, `freehand`, `pi`, or `opencode` | Source agent. |
 | `project` | string | Basename of the working directory. |
 | `cwd` | string | Working directory from the log. |
 | `title` | string | Session title. |
@@ -146,7 +148,7 @@ canonical-ref order, each with `ref`, `agent`, `project`, `title`, and `updated_
 | `messages` | integer | Messages of this node, without descendants. |
 | `steps` | integer | User messages, agent messages, and tool calls of this node and all descendants, including Workflow children. |
 | `subagents` | integer | Recursive count of agent transcripts. Workflow group nodes do not count. |
-| `has_error` | boolean | `true` when this node logged an API error: a Claude assistant record with an API error, an agy `ERROR_MESSAGE` step, a FreeHand error (see below), or a Pi assistant response with `stopReason: "error"`. Codex logs never set it. |
+| `has_error` | boolean | `true` when this node logged an API error: a Claude assistant record with an API error, an agy `ERROR_MESSAGE` step, a Pi assistant response with `stopReason: "error"`, or a FreeHand or OpenCode error (see below). Codex logs never set it. |
 | `tokens` | token totals | Recursive owned token totals. |
 | `cost` | cost totals | Recursive owned API-equivalent cost. |
 | `path` | string | Log locator for this node. A file uses its path, a database session uses `<database>/<session id>`, and a node stored in its parent's log uses `<parent log>#<suffix>`. The last form is not a selector. |
@@ -161,6 +163,12 @@ Pi counts each user message, `!` or `!!` command, and nonempty assistant text bl
 Tool calls add steps, not messages. These counts include copied history and all branches, but not
 system or custom messages, thinking, tool results, or summaries.
 
+OpenCode sets `has_error` for a failed assistant response or compaction. It does not set it for an
+interruption, a rejected tool call, or a nonzero shell exit. `messages` counts user input and
+assistant text, and counts a skill or a shell command that the person starts as one message each. It
+excludes other harness messages and reasoning. Each tool call adds one step, even without a reply.
+Forks retain the steps of their copied history.
+
 Owned totals leave out each request that another session owns. When several sessions log the same
 request, the session with the earliest `started_at` owns it. Equal start times go to the lexically
 smallest session ID. [Cross-session cost deduplication](ADR/20260724-cross-session-cost-dedup.md)
@@ -172,6 +180,18 @@ share a request when its record offset and usage match.
 A Pi fork or clone keeps each entry's ID and timestamp. agtlog matches requests by these fields and
 `responseId` when present. Inline children add the result and message indexes at each level. Without
 an entry ID or timestamp, agtlog cannot match a replay across different session IDs.
+
+OpenCode forks and upgrades can change request IDs. agtlog matches requests across sessions by
+creation millisecond, provider, model, and all five raw token counts (input, output, reasoning,
+cache read, and cache write). Unrelated requests that match on every field count only once. `output`
+includes reasoning once, also for logs before 1.3.16. A positive logged cost overrides token rates.
+A zero cost does not distinguish a free request from a missing price, so agtlog tries the model's
+rates.
+
+OpenCode totals cover assistant and compaction usage still in the database, not session header
+counters. They omit title generation, text that a tool such as Code Mode generates outside the
+conversation, and messages removed by a committed revert. A staged revert leaves the messages in
+place. During an upgrade to OpenCode 2, only sessions already in `session_v2` appear.
 
 agtlog assigns owners across roots and descendants before the `list` filters run. A filtered list
 therefore leaves out each request whose owner is outside the filter. The rows of an unfiltered
@@ -276,7 +296,7 @@ Every event contains integer `index`, timestamp `timestamp`, string `kind`, stri
 and `local-command-caveat` blocks. `truncated` names each bounded field: `text`, `tool.summary`,
 `tool.input`, `tool.diff`, or `tool.output`.
 
-Codex turn aborts, canceled agy planner responses, and Pi aborts appear as `system` events. They do not
+Codex turn aborts, canceled agy planner responses, Pi aborts, and OpenCode interruptions appear as `system` events. They do not
 count as API errors.
 
 A Claude slash command that the user typed appears as one `user` event without `harness`. Its
@@ -374,8 +394,11 @@ For a database row, the coordinates name the database itself, not the session lo
 ```
 
 `raw_json` is a string. For JSONL it preserves the source line's key order and spacing. For a
-row it contains the adapter's JSON representation of the row. `--format text` with `--raw` is a
-usage error. The 256 KiB limit does not apply.
+row it contains the adapter's JSON representation of the row. OpenCode keeps the `data` column
+as a JSON string. For a staged revert, only the session ID, parent ID, directory, title, creation and
+update times, and `revert` appear.
+
+`--format text` with `--raw` is a usage error. The 256 KiB limit does not apply.
 
 ## `search`
 
@@ -483,7 +506,9 @@ agtlog show <session.ref> --offset <event.index> --limit 1 --full
 
 A warning object has `code`, `message`, and either `ref` or `path`. Its code is one of these:
 
-- `unreadable_session`: agtlog could not load or parse a log.
+- `unreadable_session`: agtlog could not load or parse a log. This also happens when an agent
+  changes an OpenCode or Pi session while `search` runs. `show` reads such a session again, up to
+  three times in total.
 - `unaddressable_session`: a parsed session has an empty ID, or its canonical ref collides with
   another, as with two diverged copies of one session.
 
@@ -522,7 +547,7 @@ Exit 0 means success, including an empty result.
 
 Version 4 changed these fields from version 3:
 
-- `agent` gained `pi`. `has_error` also covers Pi API errors.
+- `agent` gained `pi` and `opencode`. `has_error` also covers the API errors of both.
 - `record` and `raw_record` require either `offset` and `length` or `table` and `rowid`, not both.
   `raw_json` can represent a database row. The session `path` can be a database locator.
 - `usage.context` is zero when a record sums multiple requests. Such records count toward tokens

@@ -1,8 +1,8 @@
 # agtlog
 
-See what your coding agents did and what each session cost. agtlog is a terminal UI that reads the logs that Claude Code, Codex, Antigravity CLI (`agy`), [FreeHand](https://github.com/microsoft/FreeHand), and [Pi](https://github.com/earendil-works/pi) already keep on your machine. It needs no plugin, proxy, or API key.
+See what your coding agents did and what each session cost. agtlog is a terminal UI that reads the logs that Claude Code, Codex, Antigravity CLI (`agy`), [FreeHand](https://github.com/microsoft/FreeHand), [Pi](https://github.com/earendil-works/pi), and [OpenCode](https://github.com/anomalyco/opencode) already keep on your machine. It needs no plugin, proxy, or API key.
 
-![The Sessions tab lists eight Claude Code and Codex sessions with project, title, model, start time, and cost.](docs/images/sessions.png)
+![The Sessions tab lists twelve sessions of six coding agents with project, title, model, start time, and cost.](docs/images/sessions.png)
 
 ## Start
 

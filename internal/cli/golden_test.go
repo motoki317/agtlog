@@ -18,7 +18,9 @@ import (
 	"github.com/motoki317/agtlog/internal/source/claude"
 	"github.com/motoki317/agtlog/internal/source/codex"
 	"github.com/motoki317/agtlog/internal/source/freehand"
+	"github.com/motoki317/agtlog/internal/source/opencode"
 	"github.com/motoki317/agtlog/internal/source/pi"
+	"github.com/ncruces/go-sqlite3"
 )
 
 func TestCommandGoldenOutput(t *testing.T) {
@@ -38,23 +40,27 @@ func TestCommandGoldenOutput(t *testing.T) {
 		{name: "show-agy-grandchild-json", args: []string{"show", "agy:relay-navigation#relay-wiring/relay-gauge", "--all", "--no-events"}},
 		{name: "show-freehand-json", args: []string{"show", "freehand:relay-origin", "--all"}},
 		{name: "show-pi-json", args: []string{"show", "pi:watch", "--all"}},
+		{name: "show-opencode-json", args: []string{"show", "opencode:ses-dock", "--all"}},
+		{name: "show-opencode-raw-json", args: []string{"show", "opencode:ses-dock#ses-lamp", "--raw", "0"}},
 		{name: "search-json", args: []string{"search", "relay", "--all"}},
 		{name: "search-text", args: []string{"search", "relay", "--all", "--format", "text"}},
 	}
+	db := goldenOpenCode(t)
+	registry := goldenRegistry(db)
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			registry := goldenRegistry()
 			var output bytes.Buffer
 			if err := Execute(context.Background(), test.args, &output, io.Discard, func(context.Context, Options) (Registry, error) { return registry, nil }); err != nil {
 				t.Fatal(err)
 			}
 			path := filepath.Join("testdata", test.name+".golden")
+			got := bytes.ReplaceAll(output.Bytes(), []byte(db), []byte("testdata/corpus/opencode.db"))
 			want, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !bytes.Equal(output.Bytes(), want) {
-				t.Fatalf("output differs from %s\n--- want ---\n%s\n--- got ---\n%s", path, want, output.Bytes())
+			if !bytes.Equal(got, want) {
+				t.Fatalf("output differs from %s\n--- want ---\n%s\n--- got ---\n%s", path, want, got)
 			}
 		})
 	}
@@ -120,7 +126,7 @@ func TestHumanTokensMovesToTheNextUnitWhenRoundingReachesOneThousand(t *testing.
 	}
 }
 
-func goldenRegistry() *source.Registry {
+func goldenRegistry(db string) *source.Registry {
 	cacheRead := 0.0005
 	calculator := cost.NewCalculator(cost.Table{
 		"claude-opus-4-8":          {Input: 0.001, Output: 0.002, CacheRead: &cacheRead},
@@ -135,5 +141,30 @@ func goldenRegistry() *source.Registry {
 		agy.NewSource(calculator, []string{filepath.Join(corpus, "agy", "brain")}),
 		freehand.NewSource(calculator, []string{filepath.Join(corpus, "freehand", "sessions")}),
 		pi.NewSource(calculator, []string{filepath.Join(corpus, "pi", "sessions")}, ""),
+		opencode.NewSource(calculator, []string{db}),
 	}, source.Options{Workers: 1})
+}
+
+func goldenOpenCode(t *testing.T) string {
+	t.Helper()
+	script, err := os.ReadFile(filepath.Join("testdata", "corpus", "opencode.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "opencode.db")
+	db, err := sqlite3.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(string(script)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return canonical
 }

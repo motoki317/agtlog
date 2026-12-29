@@ -76,6 +76,22 @@ func TestShowNoEventsDoesNotDescribeCachedTimeline(t *testing.T) {
 	}
 }
 
+func TestShowReadsASessionThatChangesAgain(t *testing.T) {
+	for _, failures := range []int{2, 3} {
+		loads := 0
+		registry := &fakeRegistry{sessions: []*model.Session{{ID: "session-a", Agent: model.AgentPi}}, load: func(*model.Session) error {
+			if loads++; loads <= failures {
+				return source.ErrRecordChanged
+			}
+			return nil
+		}}
+		err := Execute(t.Context(), []string{"show", "session-a"}, io.Discard, io.Discard, func(context.Context, Options) (Registry, error) { return registry, nil })
+		if want := map[int]string{2: "", 3: "unreadable_session"}[failures]; errorCode(err) != want || loads != 3 {
+			t.Fatalf("%d failures: error %v after %d loads", failures, err, loads)
+		}
+	}
+}
+
 func TestResolveSelectorAcceptsEverySelectorForm(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "project#orbit")
 	rootPath := filepath.Join(dir, "root-a.jsonl")

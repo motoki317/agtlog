@@ -7,7 +7,7 @@
   Flags, help text, validation, and the TUI derive from it. To add an agent, add an `AgentKind`
   constant in `internal/model`, an adapter, one entry in this table, and one color in each theme of
   `internal/tui/styles.go`. `agent` is a closed enum in `docs/cli.md`, so a new agent also needs a
-  new schema version.
+  schema version that no release has used yet.
 - `internal/cost` embeds LiteLLM pricing and fallback rates for models that LiteLLM lacks, reads
   the user's fallback price file, overlays the XDG pricing cache, refreshes stale data for the next
   launch, and calculates per-record cost.
@@ -15,6 +15,7 @@
 - Each agent's adapter in `internal/source/<agent>` parses its logs. If a change alters what the
   adapter stores in a session summary, bump its `CacheFingerprint` so that agtlog parses cached
   sessions again.
+- `internal/source/sqlitelog` reads a live SQLite database in one snapshot, without a lock or a write.
 - `internal/source/jsonl` reads size-bounded JSONL lines with their byte offsets and decodes
   records.
 - `internal/source/internal` holds shared adapter root normalization.
