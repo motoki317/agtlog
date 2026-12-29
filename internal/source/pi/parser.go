@@ -18,6 +18,7 @@ type parser struct {
 	*model.Session
 	calculator  cost.Calculator
 	detail      bool
+	billed      int
 	previous    string
 	seen        map[string]bool
 	selected    string
@@ -191,6 +192,7 @@ func (p *parser) bill(raw json.RawMessage, name, responseID string, aggregate bo
 	if !ok {
 		return
 	}
+	p.billed++
 	if !p.detail {
 		r := model.RequestUsage{MessageID: p.key, RequestID: responseID, Offset: p.ref.Offset, Usage: usage}
 		if !p.stamp.IsZero() {
@@ -248,6 +250,7 @@ func (p *parser) children(m message, position int64) {
 			c.ObserveTimestamp(c.stamp)
 			c.message(msg, int64(j))
 		}
+		p.billed += c.billed
 		p.Subagents = append(p.Subagents, child)
 		p.emit(model.Event{Kind: model.EventSubagent, AgentID: id, Subagent: child, ToolName: m.ToolName, CallID: m.ToolCallID, ToolInput: child.Title})
 	}

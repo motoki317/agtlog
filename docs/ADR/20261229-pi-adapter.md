@@ -56,8 +56,8 @@ Nested tool calls appear in the outer tool's output, not as extra steps or event
 
 We read the subagents of the example extension that Pi ships. It stores child messages inside
 `toolResult.details.results[].messages`, to any depth, and agtlog reads up to 32 levels. agtlog
-ignores each result's aggregate `usage`. Pi's own statistics leave these child requests out, so
-agtlog reports a higher total for such a session.
+ignores the extension's subtotals. If any child message contributes a request, even at a deeper
+level, we also skip the enclosing tool result's usage to avoid billing it twice.
 
 We parse the whole file after each change and store the size and SHA-256 digest of the bytes read.
 If Pi rewrites those bytes before the detail view loads, agtlog returns `source.ErrRecordChanged`.

@@ -245,3 +245,20 @@ func TestNestedToolsAppearInOuterOutputOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestToolUsageOnlyWhenChildrenHaveNoRequests(t *testing.T) {
+	s := parse(t, `{"type":"session","id":"nested"}
+{"type":"message","message":{"role":"toolResult","toolName":"subagent","usage":{"input":6,"cost":{"total":6}},"details":{"results":[{"messages":[{"role":"toolResult","toolName":"subagent","usage":{"input":6,"cost":{"total":6}},"details":{"results":[{"messages":[{"role":"assistant","usage":{"input":6,"cost":{"total":6}}}]}]}}]}]}}}
+{"type":"message","message":{"role":"toolResult","toolName":"subagent","usage":{"input":4,"cost":{"total":4}},"details":{"results":[{"messages":[{"role":"assistant","usage":{"input":0}}]}]}}}`)
+	var events int64
+	for n := range s.Tree() {
+		for _, e := range n.Events {
+			if e.Usage != nil {
+				events += e.Usage.TotalTokens()
+			}
+		}
+	}
+	if s.TotalUsage().TotalTokens() != 10 || s.TotalCost().USD != 10 || events != 10 || len(s.Requests) != 1 || s.Requests[0].USD != 4 {
+		t.Fatalf("tree %d tokens, $%g, timeline %d tokens, want 10 each and only $4 on parent", s.TotalUsage().TotalTokens(), s.TotalCost().USD, events)
+	}
+}

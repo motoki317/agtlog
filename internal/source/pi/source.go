@@ -38,7 +38,7 @@ func NewSource(calculator cost.Calculator, roots []string, flat string) Source {
 
 func (s Source) Agent() model.AgentKind         { return model.AgentPi }
 func (s Source) Roots() []string                { return slices.Clone(s.roots) }
-func (s Source) CacheFingerprint() string       { return "pi-2" }
+func (s Source) CacheFingerprint() string       { return "pi-3" }
 func (s Source) Reprice(session *model.Session) { s.calculator.ApplySession(session) }
 
 func (s Source) FingerprintContext(ctx context.Context, path string) (string, error) {
