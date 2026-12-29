@@ -96,3 +96,8 @@ func VisitSessionLogs(ctx context.Context, names, roots []string, visit func(mod
 	}
 	return errors.Join(failures...)
 }
+
+func FileRemoved(_ context.Context, path string) bool {
+	_, err := os.Lstat(path)
+	return errors.Is(err, os.ErrNotExist)
+}

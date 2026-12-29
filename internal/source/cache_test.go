@@ -623,7 +623,7 @@ func TestRegistryRejectsUnsafeCacheNamespace(t *testing.T) {
 				t.Fatal("loadCached() accepted an unsafe namespace")
 			}
 			registry.storeCached(adapter, path, fingerprint, &model.Session{ID: "replacement"}, nil)
-			registry.topLevelRemoved(context.Background(), []string{path})
+			registry.removals(context.Background(), watched(path))
 
 			got, err := os.ReadFile(protectedPath)
 			if err != nil || string(got) != string(protectedData) {
@@ -1186,7 +1186,7 @@ func TestRegistryDoesNotCacheFileChangedDuringResumableParse(t *testing.T) {
 	adapter := &changingResumableFingerprintSource{changingFingerprintSource: changingFingerprintSource{countingSource: countingSource{path: path, agent: model.AgentCodex}}}
 	registry := NewRegistry([]Source{adapter}, Options{Workers: 1, CacheDir: t.TempDir()})
 
-	sessions, failed := registry.refresh(context.Background(), []string{path}, make(followedLogs))
+	sessions, failed := registry.refresh(context.Background(), watched(path), make(followedLogs))
 	if len(sessions) != 1 || len(failed) != 0 {
 		t.Fatalf("refresh() = sessions %#v, failed %v", sessions, failed)
 	}

@@ -56,7 +56,7 @@ func BenchmarkFollowerNonMirroredClaude(b *testing.B) {
 
 	b.ResetTimer()
 	for range b.N {
-		follower.watcher.events <- logChange{Paths: []string{changedPath}}
+		follower.watcher.events <- logChange{Paths: watched(changedPath)}
 		if update := <-follower.Updates(); len(update.Sessions) != 1 {
 			b.Fatalf("sessions = %d, want 1", len(update.Sessions))
 		}

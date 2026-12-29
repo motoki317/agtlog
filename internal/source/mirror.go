@@ -32,7 +32,7 @@ type mirrorCandidates struct {
 }
 
 type mirrorFollowSnapshot struct {
-	failed       []string
+	failed       []logPath
 	sessions     followSessionIndex
 	visiblePaths map[string]bool
 	candidates   mirrorCandidates
@@ -121,7 +121,7 @@ func (candidates mirrorCandidates) affects(sessions []*model.Session, removedPat
 	return false
 }
 
-func (state *mirrorFollowState) publish(parsedSessions, visibleSessions []*model.Session, candidates mirrorCandidates, failed []string) {
+func (state *mirrorFollowState) publish(parsedSessions, visibleSessions []*model.Session, candidates mirrorCandidates, failed []logPath) {
 	snapshot := &mirrorFollowSnapshot{
 		failed:       failed,
 		visiblePaths: sessionPathSet(visibleSessions),

@@ -183,16 +183,16 @@ func (r *Registry) prepareDiscoveryContext(ctx context.Context) (context.Context
 	return ctx, nil
 }
 
-func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context, digests sourceDigests) ([]*model.Session, []DiscoveryDiagnostic, []string, error) {
+func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context, digests sourceDigests) ([]*model.Session, []DiscoveryDiagnostic, []logPath, error) {
 	type job struct {
-		source   Source
+		source   int
 		path     string
 		modified time.Time
 	}
 	type result struct {
 		session     *model.Session
 		diagnostics []DiscoveryDiagnostic
-		failedPath  string
+		failedPath  logPath
 	}
 	ctx, err := r.prepareDiscoveryContext(ctx)
 	if err != nil {
@@ -201,7 +201,7 @@ func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context, digests 
 	diagnostics := make([]DiscoveryDiagnostic, 0)
 	var pending []job
 	var failures []error
-	for _, adapter := range r.sources {
+	for i, adapter := range r.sources {
 		paths, err := adapter.Discover(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -211,7 +211,7 @@ func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context, digests 
 			diagnostics = append(diagnostics, listingDiagnostics(adapter.Agent(), err)...)
 		}
 		for _, log := range paths {
-			pending = append(pending, job{source: adapter, path: log.Path, modified: log.Modified})
+			pending = append(pending, job{source: i, path: log.Path, modified: log.Modified})
 		}
 	}
 	if len(pending) == 0 && len(failures) > 0 {
@@ -247,10 +247,10 @@ func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context, digests 
 				if ctx.Err() != nil {
 					return
 				}
-				session, diagnostics, err := r.discoverSessionWithCacheContext(ctx, cacheRoot, item.source, item.path)
+				session, diagnostics, err := r.discoverSessionWithCacheContext(ctx, cacheRoot, r.sources[item.source], item.path)
 				if err != nil {
-					diagnostics = append(diagnostics, DiscoveryDiagnostic{Agent: item.source.Agent(), Path: item.path, Err: err})
-					results <- result{diagnostics: diagnostics, failedPath: item.path}
+					diagnostics = append(diagnostics, DiscoveryDiagnostic{Agent: r.sources[item.source].Agent(), Path: item.path, Err: err})
+					results <- result{diagnostics: diagnostics, failedPath: logPath{item.source, item.path}}
 					continue
 				}
 				results <- result{session: session, diagnostics: diagnostics}
@@ -263,7 +263,7 @@ func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context, digests 
 	}()
 
 	allSessions := make([]*model.Session, 0, len(pending))
-	failedPaths := make([]string, 0)
+	var failedPaths []logPath
 	shown := 0
 	var partialDue <-chan time.Time
 	if r.options.Partial != nil {
@@ -281,7 +281,7 @@ func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context, digests 
 				r.options.Progress(completed, len(pending))
 			}
 			diagnostics = append(diagnostics, item.diagnostics...)
-			if item.failedPath != "" {
+			if item.failedPath.path != "" {
 				failedPaths = append(failedPaths, item.failedPath)
 			}
 			if item.session != nil {
@@ -309,7 +309,7 @@ func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context, digests 
 		}
 		return diagnostics[i].Path < diagnostics[j].Path
 	})
-	sort.Strings(failedPaths)
+	slices.SortFunc(failedPaths, compareLogs)
 	return allSessions, diagnostics, failedPaths, nil
 }
 

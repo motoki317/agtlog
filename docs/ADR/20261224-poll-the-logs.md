@@ -24,7 +24,10 @@ percent of a core.
 An adapter whose logs lie at fixed places visits only those places (`VisitLogs`). The poll walks the
 roots of the other adapters.
 
-If a directory cannot be read, its logs count as unchanged and not as removed.
+The poll keeps the source that reported each path. Two roots can overlap, so the path alone
+does not identify the adapter that must parse or remove the log. After a partial scan, the
+follower keeps a missing log until the source confirms its removal. The default check looks
+for a missing directory entry. A database adapter supplies `LogRemoved` instead.
 
 # Impact
 
