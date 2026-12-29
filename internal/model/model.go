@@ -28,6 +28,8 @@ type Log struct {
 }
 
 type Usage struct {
+	// Aggregate covers several API calls with no single context size.
+	Aggregate             bool `json:",omitempty"`
 	Model                 string
 	InputTokens           int64
 	OutputTokens          int64
@@ -93,6 +95,9 @@ func (u Usage) TotalTokens() int64 {
 // request re-sends the whole conversation, and the prompt size equals the
 // context window in use at that request.
 func (u Usage) PromptTokens() int64 {
+	if u.Aggregate {
+		return 0
+	}
 	prompt := u.InputTokens
 	if !u.InputIncludesCacheRead {
 		prompt = saturatingAdd(prompt, u.CacheReadTokens)
@@ -100,6 +105,14 @@ func (u Usage) PromptTokens() int64 {
 	prompt = saturatingAdd(prompt, u.CacheCreation5mTokens)
 	prompt = saturatingAdd(prompt, u.CacheCreation1hTokens)
 	return prompt
+}
+
+// ContextTokens includes the output, unlike the prompt that selects a rate.
+func (u Usage) ContextTokens() int64 {
+	if u.Aggregate {
+		return 0
+	}
+	return u.TotalTokens()
 }
 
 // FlowTokens counts the tokens that one request adds: uncached input, cache

@@ -801,3 +801,11 @@ func TestDatabaseRecordAddressesAndChangedRows(t *testing.T) {
 		t.Errorf("reused rowid: %v", err)
 	}
 }
+
+func TestAggregateHasFlowButNoContext(t *testing.T) {
+	u := &model.Usage{InputTokens: 120, CacheReadTokens: 10, OutputTokens: 2, Aggregate: true}
+	got := eventDTO(0, model.Event{Kind: model.EventUsage, Usage: u}, nil, 10).Usage
+	if got.Context != 0 || got.Flow != 122 || got.CacheRead != 10 {
+		t.Fatalf("aggregate usage=%+v", got)
+	}
+}

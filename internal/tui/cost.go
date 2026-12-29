@@ -275,7 +275,7 @@ func attributionLines(session *model.Session) []detailLine {
 	unattributedUsage := make(map[string]model.Usage)
 	unattributedUSD := make(map[string]float64)
 	for _, request := range session.Requests {
-		if request.Offset >= 0 {
+		if session.Agent != model.AgentCodex || request.Offset >= 0 {
 			continue
 		}
 		name := request.Usage.Model

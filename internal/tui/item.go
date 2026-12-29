@@ -146,8 +146,8 @@ func itemRequestLines(event model.Event) []detailLine {
 		return nil
 	}
 	tokenLine := "tokens  " + formatTokenFlow(*event.Usage)
-	if event.Usage.TotalTokens() > 0 {
-		tokenLine += " · ctx " + humanTokens(event.Usage.TotalTokens())
+	if event.Usage.ContextTokens() > 0 {
+		tokenLine += " · ctx " + humanTokens(event.Usage.ContextTokens())
 	}
 	lines := []detailLine{{text: model.TerminalText(tokenLine), role: detailRow}}
 	if event.PricingModel != "" {

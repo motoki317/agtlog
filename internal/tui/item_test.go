@@ -994,3 +994,15 @@ func TestItemReadsDatabaseRecord(t *testing.T) {
 		t.Fatalf("raw=%+v", got)
 	}
 }
+
+func TestAggregateOmitsContextFromPromptTimelineAndItem(t *testing.T) {
+	e := model.Event{Kind: model.EventUsage, Usage: &model.Usage{Aggregate: true, InputTokens: 120, OutputTokens: 4}}
+	if ctx := nextRequestContext([]model.Event{{Kind: model.EventUser}, e}, 0); ctx != 0 {
+		t.Errorf("prompt context=%d", ctx)
+	}
+	for _, text := range []string{strings.Join(eventMetricParts(e), " "), strings.Join(timelineLineTexts(itemRequestLines(e)), " ")} {
+		if strings.Contains(text, "ctx") || !strings.Contains(text, "120") {
+			t.Errorf("aggregate metrics=%q", text)
+		}
+	}
+}

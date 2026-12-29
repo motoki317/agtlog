@@ -287,7 +287,7 @@ A nested event object that is present has all the fields of its form:
 On a tool call, `duration_ms` measures the time from the call to its result, or zero if either
 timestamp is missing or the result predates the call. FreeHand reports the duration directly.
 
-`usage.context` is the prompt size of the request. `usage.flow` is the uncached input, cache
+`usage.context` is the prompt size of the request, or zero for usage aggregated across calls. `usage.flow` is the uncached input, cache
 writes, and output that the request added. Event usage is diagnostic. For totals, use the session
 `tokens`, not a sum of events.
 
@@ -496,6 +496,8 @@ Version 4 changed these fields from version 3:
 
 - `record` and `raw_record` require either `offset` and `length` or `table` and `rowid`, not both.
   `raw_json` can represent a database row. The session `path` can be a database locator.
+- `usage.context` is zero when a record sums multiple requests. Such records count toward tokens
+  and cost without selecting a context-length price tier.
 - Owned totals now exclude replays in descendants too. A logged request cost also supplies the
   event's `cost.usd` and makes it `complete` without a token rate.
 

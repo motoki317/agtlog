@@ -41,42 +41,30 @@ func NewCalculator(table Table) Calculator {
 	return Calculator{table: table}
 }
 
-type requestPricer func(usage model.Usage, tiered bool) (model.Cost, model.CostBreakdown, bool)
+type requestPricer func(usage model.Usage) (model.Cost, model.CostBreakdown, bool)
 
 func (c Calculator) ApplySession(session *model.Session) {
-	applySession(session, c.priceRequest)
+	applySession(session, c.PriceRequest)
 }
 
 func (c Calculator) ApplySessionCodex(session *model.Session, defaultModel string) {
-	applySession(session, func(usage model.Usage, tiered bool) (model.Cost, model.CostBreakdown, bool) {
-		return c.priceCodexRequest(usage, defaultModel, tiered)
+	applySession(session, func(usage model.Usage) (model.Cost, model.CostBreakdown, bool) {
+		return c.PriceCodexRequest(usage, defaultModel)
 	})
 }
 
 // ApplySessionAgy rebuilds prices from the request ledger and keeps the logged
 // model names, including their thinking levels, in the session.
 func (c Calculator) ApplySessionAgy(session *model.Session) {
-	applySession(session, c.priceAgyRequest)
+	applySession(session, c.PriceAgyRequest)
 }
 
 // PriceRequest prefers a logged charge, even zero, to a token rate.
 func (c Calculator) PriceRequest(usage model.Usage) (model.Cost, model.CostBreakdown, bool) {
-	return c.priceRequest(usage, true)
-}
-
-func (c Calculator) PriceCodexRequest(usage model.Usage, defaultModel string) (model.Cost, model.CostBreakdown, bool) {
-	return c.priceCodexRequest(usage, defaultModel, true)
-}
-
-func (c Calculator) PriceAgyRequest(usage model.Usage) (model.Cost, model.CostBreakdown, bool) {
-	return c.priceAgyRequest(usage, true)
-}
-
-func (c Calculator) priceRequest(usage model.Usage, tiered bool) (model.Cost, model.CostBreakdown, bool) {
 	if usage.CostUSD != nil {
 		return model.Cost{USD: *usage.CostUSD}, model.CostBreakdown{LoggedUSD: usage.CostUSD}, true
 	}
-	card, priced := c.card(usage, tiered)
+	card, priced := c.card(usage)
 	if !priced {
 		return model.Cost{MissingPricingModels: []string{usage.Model}}, model.CostBreakdown{}, false
 	}
@@ -84,26 +72,26 @@ func (c Calculator) priceRequest(usage model.Usage, tiered bool) (model.Cost, mo
 	return model.Cost{USD: breakdown.RatedUSD}, breakdown, true
 }
 
-func (c Calculator) priceCodexRequest(usage model.Usage, defaultModel string, tiered bool) (model.Cost, model.CostBreakdown, bool) {
+func (c Calculator) PriceCodexRequest(usage model.Usage, defaultModel string) (model.Cost, model.CostBreakdown, bool) {
 	pricingModel, exact, ok := c.table.ResolveCodex(usage.Model, defaultModel)
 	if !ok {
 		return model.Cost{Estimated: true, MissingPricingModels: []string{usage.Model}}, model.CostBreakdown{}, false
 	}
-	return c.priceAs(pricingModel, exact, usage, tiered)
+	return c.priceAs(pricingModel, exact, usage)
 }
 
-func (c Calculator) priceAgyRequest(usage model.Usage, tiered bool) (model.Cost, model.CostBreakdown, bool) {
+func (c Calculator) PriceAgyRequest(usage model.Usage) (model.Cost, model.CostBreakdown, bool) {
 	pricingModel, exact, ok := c.table.ResolveAgy(usage.Model)
 	if !ok {
 		return model.Cost{MissingPricingModels: []string{usage.Model}}, model.CostBreakdown{}, false
 	}
-	return c.priceAs(pricingModel, exact, usage, tiered)
+	return c.priceAs(pricingModel, exact, usage)
 }
 
-func (c Calculator) priceAs(pricingModel string, exact bool, usage model.Usage, tiered bool) (model.Cost, model.CostBreakdown, bool) {
+func (c Calculator) priceAs(pricingModel string, exact bool, usage model.Usage) (model.Cost, model.CostBreakdown, bool) {
 	loggedModel := usage.Model
 	usage.Model = pricingModel
-	calculated, breakdown, priced := c.priceRequest(usage, tiered)
+	calculated, breakdown, priced := c.PriceRequest(usage)
 	if !exact {
 		calculated.Estimated = true
 		calculated.EstimatedRates = []model.EstimatedRate{{Model: loggedModel, PricingModel: pricingModel}}
@@ -124,10 +112,11 @@ func applySession(session *model.Session, price requestPricer) {
 	session.ModelCostBreakdowns = nil
 	for index := range session.Requests {
 		request := &session.Requests[index]
-		// A negative offset marks an aggregate ledger entry. It sums many requests,
-		// so its size says nothing about the prompt size that selects a tier.
-		tiered := request.Offset >= 0
-		calculated, breakdown, priced := price(request.Usage, tiered)
+		usage := request.Usage
+		if request.Offset < 0 {
+			usage.Aggregate = true
+		}
+		calculated, breakdown, priced := price(usage)
 		request.USD = calculated.USD
 		if session.ModelCosts == nil {
 			session.ModelCosts = make(map[string]float64)
@@ -175,7 +164,7 @@ type rateCard struct {
 
 // card is the one place that selects the rates for a usage record, so its cost
 // and its breakdown read the same rates.
-func (c Calculator) card(usage model.Usage, tiered bool) (rateCard, bool) {
+func (c Calculator) card(usage model.Usage) (rateCard, bool) {
 	pricing, ok := c.resolvePricing(usage)
 	if !ok {
 		return rateCard{}, false
@@ -189,7 +178,7 @@ func (c Calculator) card(usage model.Usage, tiered bool) (rateCard, bool) {
 	}
 	// As in LiteLLM, a category that the tier leaves out keeps its base rate. The
 	// 1-hour write has no rate of its own: it costs twice the selected input rate.
-	if tiered {
+	if !usage.Aggregate {
 		if tier, above := pricing.tier(usage.PromptTokens()); above {
 			card.input = tier.Input
 			card.output = rateOr(tier.Output, card.output)

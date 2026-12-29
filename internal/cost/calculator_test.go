@@ -473,3 +473,14 @@ func TestPricingAppliesOneCardToTheWholeRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateUsesBaseRatesAtAPhysicalRecord(t *testing.T) {
+	c := NewCalculator(Table{"atlas": {Input: 1, Output: 2, Tiers: []PriceTier{{Threshold: 100, Input: 3}}}})
+	u := model.Usage{Model: "atlas", InputTokens: 120, OutputTokens: 4, Aggregate: true}
+	s := &model.Session{Requests: []model.RequestUsage{{Offset: 25, Usage: u}}}
+	c.ApplySession(s)
+	_, event, priced := c.PriceRequest(u)
+	if !priced || event.Total() != 128 || s.Cost.USD != 128 || s.OwnedUsage().TotalTokens() != 124 {
+		t.Fatalf("session=%v event=%v", s.Cost, event)
+	}
+}
