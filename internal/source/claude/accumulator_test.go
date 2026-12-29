@@ -33,6 +33,7 @@ func TestFileAccumulatorFixtureParity(t *testing.T) {
 				t.Fatal(err)
 			}
 			accumulator := newFileAccumulator(path)
+			accumulator.Session.SourceSize = int64(len(data))
 			if err := jsonl.ForEachContext(ctx, bytes.NewReader(data), accumulator.ingest); err != nil {
 				t.Fatal(err)
 			}

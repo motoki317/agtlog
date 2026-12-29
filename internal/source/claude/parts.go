@@ -163,6 +163,7 @@ func parseFilePart(ctx context.Context, path string, previous *filePart, afterVa
 		result = accumulator.clone()
 		result.ingest(trailingLine)
 	}
+	result.Session.SourceSize = info.Size()
 	if pathErr != nil || !os.SameFile(info, pathInfo) || info.Size() != postScanInfo.Size() ||
 		info.ModTime() != postScanInfo.ModTime() || info.Size() != pathInfo.Size() || info.ModTime() != pathInfo.ModTime() {
 		return result, nil, nil

@@ -201,7 +201,7 @@ func (p Parser) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 		index   int
 	}
 	advisors := make(map[int]iteration)
-	_, err = jsonl.ForEachFile(ctx, file, info.Size(), 0, func(line []byte, offset int64) {
+	_, err = jsonl.ForEachFile(ctx, file, info.Size(), session.SourceSize, func(line []byte, offset int64) {
 		var record logRecord
 		if jsonl.Unmarshal(line, &record) != nil {
 			return

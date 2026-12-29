@@ -2583,3 +2583,31 @@ func TestAdvisorUsageCanPrecedeBlock(t *testing.T) {
 		t.Fatalf("want separate executor and advisor events, got %d rows", len(session.Events))
 	}
 }
+
+func TestDetailStopsAtEachTranscriptSnapshot(t *testing.T) {
+	path := writeSpawnFixture(t, []string{spawnLine("spawn", "garden")}, map[string]string{"scout": ""})
+	child := filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents", "agent-scout.jsonl")
+	if err := os.WriteFile(child, []byte(`{"type":"user","agentId":"scout","message":{"content":"look"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := testParser()
+	root, err := p.ParseContext(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, node := range []*model.Session{root, root.Subagents[0]} {
+		data, err := os.ReadFile(node.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(node.Path, append(data, "\n"+`{"type":"user","message":{"content":"later"}}`...), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.LoadNodeEvents(t.Context(), node); err != nil {
+			t.Fatal(err)
+		}
+		if node.SourceSize != int64(len(data)) || len(node.Events) != 1 {
+			t.Errorf("snapshot=%d want %d, events=%d want 1", node.SourceSize, len(data), len(node.Events))
+		}
+	}
+}
