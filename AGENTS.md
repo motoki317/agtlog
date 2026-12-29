@@ -53,3 +53,8 @@ because the race detector needs it.
   code does. Record a decision that shapes more than one place in a dated ADR.
   [The ADR index](docs/ADR/README.md) describes the format.
 - Use TDD for pure logic and fixture-driven tests for adapters.
+- When you fix or improve one adapter, look for the same problem in every other adapter. The pull
+  request says for each one: fixed too, already right, or why its log format rules the problem out.
+  First move what every agent needs into shared code, in a commit of its own. The test is whether a
+  change to one agent's log format would also change that code. If it would, the code only looks
+  alike, and it stays in the adapters.
