@@ -155,8 +155,8 @@ request, the session with the earliest `started_at` owns it. Equal start times g
 smallest session ID. [Cross-session cost deduplication](ADR/20260724-cross-session-cost-dedup.md)
 defines when two log entries are the same request. A FreeHand fork starts with a copy of its
 parent's journal, so two byte-identical `model_call` lines are the same request, as the
-[FreeHand adapter](ADR/20261203-freehand-adapter.md) records. agy requests never match across
-sessions.
+[FreeHand adapter](ADR/20261203-freehand-adapter.md) records. For agy and Codex, [copies of one session](ADR/20261229-partial-mirrors.md)
+share a request when its record offset and usage match.
 
 agtlog assigns owners across all discovered sessions before the `list` filters run. A filtered list
 therefore leaves out each request whose owner is outside the filter. The rows of an unfiltered

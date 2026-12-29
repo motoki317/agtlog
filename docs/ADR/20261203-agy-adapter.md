@@ -39,10 +39,11 @@ We read agy logs with an adapter in `internal/source/agy`. A session is one
 conversation's `transcript_full.jsonl`, so the watcher refreshes the session whichever file agy
 wrote.
 
-Each `PLANNER_RESPONSE` with nonnegative token counts is one billed request: input, cache read, and output tokens as logged, with
-cache reads outside input. agy logs no request ID, so the ledger gives its requests no cross-session
-identity, and [cross-session deduplication](./20260724-cross-session-cost-dedup.md) never matches
-them. We pair `GENERIC` steps with calls in order only until a new `PLANNER_RESPONSE` or a gap
+We bill each `PLANNER_RESPONSE` with nonnegative token counts. Cache reads are separate from
+input. agy logs no request ID. We originally counted requests in each copy separately.
+[Partial mirrors](./20261229-partial-mirrors.md) replaces that rule.
+
+We pair `GENERIC` steps with calls in order only until a new `PLANNER_RESPONSE` or a gap
 in step indices. After a gap, the transcript cannot tell us which call a result answers.
 
 We set `HasError` only for an `ERROR_MESSAGE` step. A `GENERIC` step with status `ERROR` is a
@@ -83,7 +84,7 @@ gives each child one parent and rarely deletes conversations.
 
 Discovery reconciles two copies of one conversation in two homes only when they are byte identical,
 as for the other agents. Diverged copies stay separate sessions. The terminal UI counts their shared
-requests twice. The machine CLI leaves out both copies with an `unaddressable_session` warning,
+requests once. The machine CLI leaves out both copies with an `unaddressable_session` warning,
 because they share one ref.
 
 # Alternatives

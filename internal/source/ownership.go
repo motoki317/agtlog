@@ -10,7 +10,7 @@ import (
 type requestOwnershipKey struct {
 	agent                      model.AgentKind
 	messageID, requestID       string
-	codexSummary               bool
+	sessionScoped              bool
 	offset                     int64
 	model, speed               string
 	input, output              int64
@@ -110,14 +110,12 @@ func ownershipKey(session *model.Session, request model.RequestUsage) (requestOw
 	if request.MessageID != "" {
 		return key, true
 	}
-	// Codex requests carry no MessageID. Two copies of one Codex session can differ
-	// as files but share billed ledger entries at the same offsets, so the session
-	// ID, record offset, and usage fields form the key.
-	if session.Agent != model.AgentCodex || session.ID == "" {
+	// Claude stores no offsets, so distinct requests without message IDs can collide at zero.
+	if session.Agent == model.AgentClaude || session.ID == "" {
 		return requestOwnershipKey{}, false
 	}
 	key.messageID = session.ID
-	key.codexSummary = true
+	key.sessionScoped = true
 	key.offset = request.Offset
 	key.model = request.Usage.Model
 	key.speed = request.Usage.Speed
