@@ -28,6 +28,7 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 
 	var events []model.Event
 	pending := -1
+	var command string
 	_, err = readJournal(ctx, root, session.SourceSize, func(rec journalRecord, line []byte, offset int64) {
 		event := model.Event{
 			Timestamp: rec.timestamp(), Text: rec.Text,
@@ -47,7 +48,8 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 			event.Kind = model.EventThinking
 		case "tool_call":
 			event.Kind, event.ToolName, event.CallID = model.EventToolCall, rec.Tool, strconv.FormatInt(offset, 10)
-			event.ToolInput = rec.toolInput()
+			command = rec.toolInput()
+			event.ToolInput = model.ElideEncrypted(command)
 			event.Detail = &model.ToolDetail{Input: event.ToolInput}
 			pending = len(events)
 		case "tool_result", "tool_error":
@@ -63,8 +65,9 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 			if rec.Kind == "tool_error" {
 				call.Detail.Output = rec.Error
 			} else {
-				call.Detail.Output = readToolOutput(root, rec.Output, call.ToolInput)
+				call.Detail.Output = readToolOutput(root, rec.Output, command)
 			}
+			call.Detail.Output = model.ElideEncrypted(call.Detail.Output)
 		case "model_call":
 			event.Kind, event.Text = model.EventUsage, "Model call"
 			if rec.Purpose == "compaction" {
@@ -88,6 +91,11 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 				pending = -1
 			}
 			event.Kind, event.Text = model.EventSystem, text
+		}
+		if event.Kind == model.EventUser || event.Kind == model.EventAssistantText {
+			event.Text = model.CleanMessageText(event.Text)
+		} else {
+			event.Text = model.ElideEncrypted(event.Text)
 		}
 		event.RecordRef = jsonl.RecordRef(session.Path, offset, line)
 		events = append(events, event)

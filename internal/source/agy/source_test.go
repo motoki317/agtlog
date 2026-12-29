@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -500,5 +501,22 @@ func TestToolOutcomesAndPlannerCancellation(t *testing.T) {
 	}
 	if len(s.Events) != 11 || s.Events[9].Kind != model.EventSystem || s.Events[9].Text != "Canceled" || s.Events[10].Usage.OutputTokens != 4 {
 		t.Error("missing cancellation or billed usage")
+	}
+}
+
+func TestCleanTimelineFields(t *testing.T) {
+	token := "gAAAA" + strings.Repeat("x", 59)
+	const tag = "<system-reminder>noise</system-reminder>"
+	s := loadTranscript(t, `{"step_index":0,"type":"USER_INPUT","content":"<USER_REQUEST>`+tag+`go</USER_REQUEST>"}
+{"step_index":1,"type":"PLANNER_RESPONSE","content":"`+tag+token+`","thinking":"`+token+`","tool_calls":[{"name":"read","args":{"text":"`+token+`"}}]}
+{"step_index":2,"type":"GENERIC","content":"`+tag+token+`"}`)
+	const hidden = "<encrypted 64 chars>"
+	call := s.Events[3]
+	if s.Events[0].Text != "go" || s.Events[1].Text != hidden || s.Events[2].Text != hidden || !strings.Contains(call.ToolInput, hidden) || !strings.Contains(call.Detail.Input, hidden) || call.Detail.Output != tag+hidden {
+		t.Error("wrong message or tool field cleaning")
+	}
+	raw, err := source.ReadRecord(t.Context(), call.RecordRef)
+	if err != nil || !strings.Contains(string(raw), tag+token) {
+		t.Error("raw planner record unavailable or changed")
 	}
 }

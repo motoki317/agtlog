@@ -484,3 +484,27 @@ func TestJournalSymlinkCannotBackRawRecords(t *testing.T) {
 		t.Error("loaded symlink")
 	}
 }
+
+func TestCleanTimelineFields(t *testing.T) {
+	root := t.TempDir()
+	token := "gAAAA" + strings.Repeat("x", 59)
+	const tag = "<system-reminder>noise</system-reminder>"
+	putFile(t, filepath.Join(root, "relay", "log", "outputs", "out"), "$ echo "+token+"\n"+tag+token)
+	path := writeJournal(t, root, "relay", `{"kind":"user","text":"<context>note</context>`+tag+`go"}
+{"kind":"assistant","text":"`+tag+token+`"}
+{"kind":"tool_call","tool":"bash","args":"{\"command\":\"echo `+token+`\"}"}
+{"kind":"tool_result","tool":"bash","output":"/sessions/relay/log/outputs/out"}`)
+	s := &model.Session{Path: path}
+	if err := fixtureSource().LoadNodeEvents(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	const hidden = "<encrypted 64 chars>"
+	call := s.Events[2]
+	if s.Events[0].Text != "go" || s.Events[1].Text != hidden || call.ToolInput != "echo "+hidden || call.Detail.Input != call.ToolInput || call.Detail.Output != tag+hidden {
+		t.Error("wrong message or tool field cleaning")
+	}
+	raw, err := source.ReadRecord(t.Context(), s.Events[1].RecordRef)
+	if err != nil || !strings.Contains(string(raw), tag+token) {
+		t.Error("raw assistant record unavailable or changed")
+	}
+}

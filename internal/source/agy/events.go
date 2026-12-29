@@ -37,23 +37,23 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 		}
 		switch step.Type {
 		case userInput:
-			base.Kind, base.Text = model.EventUser, userRequest(step.Content)
+			base.Kind, base.Text = model.EventUser, model.CleanMessageText(userRequest(step.Content))
 		case systemMessage:
-			base.Kind, base.Text, base.Harness = model.EventUser, step.Content, true
+			base.Kind, base.Text, base.Harness = model.EventUser, model.CleanMessageText(step.Content), true
 		case plannerResponse:
 			if step.Thinking != "" {
 				thinking := base
-				thinking.Kind, thinking.Text = model.EventThinking, step.Thinking
+				thinking.Kind, thinking.Text = model.EventThinking, model.ElideEncrypted(step.Thinking)
 				events = append(events, thinking)
 			}
-			if step.Content != "" {
+			if text := model.CleanMessageText(step.Content); text != "" {
 				assistant := base
-				assistant.Kind, assistant.Text = model.EventAssistantText, step.Content
+				assistant.Kind, assistant.Text = model.EventAssistantText, text
 				events = append(events, assistant)
 			}
 			for index, tool := range step.ToolCalls {
 				call := base
-				call.Kind, call.ToolName, call.ToolInput = model.EventToolCall, tool.Name, string(tool.Args)
+				call.Kind, call.ToolName, call.ToolInput = model.EventToolCall, tool.Name, model.ElideEncrypted(string(tool.Args))
 				call.CallID = toolCallID(step.Index, index)
 				call.Detail = &model.ToolDetail{Input: call.ToolInput}
 				if child := spawnedByCall[call.CallID]; tool.Name == invokeSubagent && child != nil {
@@ -85,6 +85,7 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 					output = step.Error + "\n" + output
 				}
 			}
+			output = model.ElideEncrypted(output)
 			if answered != nil {
 				call := &events[callEvents[answered.ordinal]]
 				base.CallID, base.ToolName = call.CallID, call.ToolName
@@ -98,6 +99,7 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 			if base.Text == "" {
 				base.Text = step.Content
 			}
+			base.Text = model.ElideEncrypted(base.Text)
 		default:
 			return
 		}
