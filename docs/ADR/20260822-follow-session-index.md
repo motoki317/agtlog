@@ -16,14 +16,10 @@ steps from retained parser output.
 
 # Decision
 
-We made the follower keep an index of pre-link parser output by source path. On the first flush
-that needs Codex graph reconciliation, the follower builds the index from the output of every
-adapter. Each later flush replaces refreshed paths, removes deleted paths, and adds new paths. The
-follower builds every emitted snapshot from the current index. After the first Codex flush, every
-later flush rebuilds a snapshot, including a flush that changes only Claude files.
-[Extra agent home directories](./20260823-extra-agent-home-directories.md) added mirror
-reconciliation to snapshot assembly and let startup discovery seed the index when it finds mirrored
-copies.
+Startup discovery seeds an index of pre-link parser output by source path. The follower replaces
+refreshed paths, removes deleted paths, and adds new paths. It rebuilds a snapshot when a change
+affects [mirrored copies](./20260823-extra-agent-home-directories.md). After the first Codex
+change, every later change rebuilds a snapshot, including one that changes only Claude files.
 
 A failed parse keeps the previous indexed session, if any. Even when no log changes, the follower
 retries that path after one second, doubling the delay up to one minute. This includes failures
@@ -41,9 +37,8 @@ current prices.
 
 # Consequences
 
-Follow mode runs a second full discovery, after the startup one, on its first Codex change. If
-startup discovery found mirrored copies, their parser output seeds the index instead. Later
-snapshots skip cache decoding and repricing for unchanged sessions. Each snapshot allocates one
+Only a follower without startup discovery needs a full discovery on its first Codex change.
+Snapshots skip cache decoding and repricing for unchanged sessions. Each snapshot allocates one
 `Session` struct per indexed node and new `Subagents` slices, but it does not copy the larger shared
 collections.
 

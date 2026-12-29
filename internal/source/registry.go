@@ -162,11 +162,11 @@ func (r *Registry) DiscoverWithDiagnostics(ctx context.Context) ([]*model.Sessio
 	if err != nil {
 		return nil, nil, err
 	}
-	sessions, mirrors, err := buildSessionSnapshotWithCandidatesContext(ctx, allSessions, digests)
+	sessions, err := buildSessionSnapshot(ctx, allSessions, digests)
 	if err != nil {
 		return nil, nil, err
 	}
-	r.followMirrors.publish(allSessions, sessions, mirrors, failed)
+	r.followMirrors.publish(allSessions, sessions, failed)
 	return sessions, diagnostics, nil
 }
 
@@ -291,7 +291,7 @@ func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context, digests 
 			started := time.Now()
 			if len(allSessions) > shown {
 				shown = len(allSessions)
-				partial, _, err := buildSessionSnapshotWithCandidatesContext(ctx, allSessions, digests)
+				partial, err := buildSessionSnapshot(ctx, allSessions, digests)
 				if err != nil {
 					return nil, nil, nil, err
 				}
@@ -330,35 +330,34 @@ func listingDiagnostics(agent model.AgentKind, err error) []DiscoveryDiagnostic 
 }
 
 func buildSessionSnapshotContext(ctx context.Context, parsedSessions []*model.Session) ([]*model.Session, error) {
-	sessions, _, err := buildSessionSnapshotWithCandidatesContext(ctx, parsedSessions, make(sourceDigests))
-	return sessions, err
+	return buildSessionSnapshot(ctx, parsedSessions, make(sourceDigests))
 }
 
-func buildSessionSnapshotWithCandidatesContext(ctx context.Context, parsedSessions []*model.Session, digests sourceDigests) ([]*model.Session, mirrorCandidates, error) {
+func buildSessionSnapshot(ctx context.Context, parsedSessions []*model.Session, digests sourceDigests) ([]*model.Session, error) {
 	// The first of two parents gets a contested child, so the order must not
 	// depend on which log was read first.
 	parsedSessions = slices.Clone(parsedSessions)
 	slices.SortStableFunc(parsedSessions, func(a, b *model.Session) int { return strings.Compare(a.Path, b.Path) })
-	parsedSessions, mirrors, err := collapseMirroredSessionsWithCandidatesContext(ctx, parsedSessions, digests)
+	parsedSessions, err := collapseMirroredSessions(ctx, parsedSessions, digests)
 	if err != nil {
-		return nil, mirrorCandidates{}, err
+		return nil, err
 	}
 	allSessions := make([]*model.Session, 0, len(parsedSessions))
 	for _, session := range parsedSessions {
 		copied, err := copySessionTreeContext(ctx, session)
 		if err != nil {
-			return nil, mirrorCandidates{}, err
+			return nil, err
 		}
 		allSessions = append(allSessions, copied)
 	}
 	linkedChildren, err := linkSessionGraphsContext(ctx, allSessions)
 	if err != nil {
-		return nil, mirrorCandidates{}, err
+		return nil, err
 	}
 	sessions := make([]*model.Session, 0, len(allSessions))
 	for _, session := range allSessions {
 		if err := ctx.Err(); err != nil {
-			return nil, mirrorCandidates{}, err
+			return nil, err
 		}
 		if linkedChildren[session] || isEmptySession(session) {
 			continue
@@ -368,9 +367,9 @@ func buildSessionSnapshotWithCandidatesContext(ctx context.Context, parsedSessio
 	// The workers finish in any order.
 	slices.SortFunc(sessions, func(a, b *model.Session) int { return strings.Compare(a.Identity(), b.Identity()) })
 	if err := attributeOwnershipContext(ctx, sessions); err != nil {
-		return nil, mirrorCandidates{}, err
+		return nil, err
 	}
-	return sessions, mirrors, nil
+	return sessions, nil
 }
 
 // isEmptySession reports a transcript that holds only settings or a title, such

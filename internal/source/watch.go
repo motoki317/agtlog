@@ -130,7 +130,6 @@ func (r *Registry) Follow(ctx context.Context, options WatchOptions) (*Follower,
 		defer close(follower.updates)
 		var sessionIndex followSessionIndex
 		var mirrorSnapshot *mirrorFollowSnapshot
-		var mirrorCandidates mirrorCandidates
 		visibleSnapshotPaths := make(map[string]bool)
 		possiblyVisiblePaths := make(map[string]bool)
 		codexIndexed := false
@@ -199,15 +198,10 @@ func (r *Registry) Follow(ctx context.Context, options WatchOptions) (*Follower,
 			}
 			if current := r.followMirrors.current.Load(); current != nil && current != mirrorSnapshot {
 				mirrorSnapshot = current
-				mirrorCandidates = current.candidates
 				visibleSnapshotPaths = maps.Clone(current.visiblePaths)
 				// The TUI can discard a manual refresh and retain its earlier rows.
 				maps.Copy(possiblyVisiblePaths, current.visiblePaths)
-				if current.sessions != nil {
-					sessionIndex = maps.Clone(current.sessions)
-				} else if !codexIndexed {
-					sessionIndex = nil
-				}
+				sessionIndex = maps.Clone(current.sessions)
 			}
 			// A refresh can lack a shown row because its log became empty, or because the
 			// row is newer. This change just parsed these logs, so it can tell.
@@ -227,7 +221,7 @@ func (r *Registry) Follow(ctx context.Context, options WatchOptions) (*Follower,
 				needsCodexSnapshot = needsCodexSnapshot || session.Agent == model.AgentCodex
 			}
 			indexRemovals := append(removedPaths, claimed...)
-			needsMirrorSnapshot := mirrorCandidates.affects(sessions, indexRemovals)
+			needsMirrorSnapshot := !codexIndexed && !needsCodexSnapshot && sessionIndex.touchesMirrors(sessions, indexRemovals)
 			needsSnapshot := needsCodexSnapshot || needsMirrorSnapshot
 			initialized := false
 			if sessionIndex == nil && needsSnapshot {

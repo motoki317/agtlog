@@ -320,15 +320,17 @@ type Session struct {
 	SourceSize int64
 	// SourceVersion is the fingerprint observed inside the parsed snapshot.
 	SourceVersion string `json:",omitempty"`
-	CWD           string
-	Project       string
-	Title         string
-	Models        []string
-	StartedAt     time.Time
-	UpdatedAt     time.Time
-	GitBranch     string
-	AgentPath     string
-	ParentID      string
+	// Non-file logs supply a content digest independent of the store and row IDs.
+	SourceDigest [32]byte `json:",omitzero"`
+	CWD          string
+	Project      string
+	Title        string
+	Models       []string
+	StartedAt    time.Time
+	UpdatedAt    time.Time
+	GitBranch    string
+	AgentPath    string
+	ParentID     string
 	// SpawnCallID is the ID of the parent's tool call that started this
 	// subagent. Empty means that it is unknown.
 	SpawnCallID string

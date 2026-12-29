@@ -63,3 +63,37 @@ func TestBuildSessionSnapshotKeepsSameIdentityWithDifferentBytes(t *testing.T) {
 		t.Fatalf("snapshot sessions = %#v, want distinct source bytes retained", sessions)
 	}
 }
+
+func TestLogicalMirrorsFollowNewCopies(t *testing.T) {
+	root := t.TempDir()
+	a, b := filepath.Join(root, "a.db", "one"), filepath.Join(root, "b.db", "one")
+	first := &model.Session{Agent: "database", Path: a, ID: "one", SourceVersion: "v1", SourceDigest: [32]byte{1}}
+	second := *first
+	second.Path, second.SourceVersion = b, "v2"
+	adapter := &mirroredFollowSource{agent: first.Agent, roots: []string{root}, sessions: map[string]*model.Session{a: first}, parses: make(map[string]int)}
+	registry := NewRegistry([]Source{adapter}, Options{})
+	if _, err := registry.Discover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f, err := registry.Follow(t.Context(), WatchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	for _, tc := range []struct {
+		digest  byte
+		visible int
+	}{{1, 1}, {2, 2}, {1, 1}} {
+		copy := second
+		copy.SourceDigest[0] = tc.digest
+		adapter.set(&copy)
+		f.watcher.events <- logChange{Paths: watched(b)}
+		got := nextFollowerUpdate(t, f)
+		if paths := sessionPathSet(got.Sessions); !paths[a] || len(paths) != tc.visible {
+			t.Errorf("digest %d: visible %v", tc.digest, paths)
+		}
+	}
+	if got, err := registry.Discover(t.Context()); err != nil || len(got) != 1 || got[0].Path != a {
+		t.Fatalf("discovery did not agree with follow: %v %v", got, err)
+	}
+}
