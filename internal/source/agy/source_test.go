@@ -520,3 +520,25 @@ func TestCleanTimelineFields(t *testing.T) {
 		t.Error("raw planner record unavailable or changed")
 	}
 }
+
+func TestToolPresentation(t *testing.T) {
+	s := loadTranscript(t, `{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command","args":{"CommandLine":"first\nsecond"}},{"name":"edit_file","args":{"Path":"a","Target":"old","Replacement":"new"}},{"name":"edit_file","args":{"Path":"b","Edits":[{"Target":"old","Replacement":""},{"Target":"","Replacement":"new"}]}},{"name":"edit_file","args":{"Path":"c","Edits":[{"Target":"old"}]}}]}`)
+	for i, want := range []struct{ header, input, diff string }{
+		{"first", "first\nsecond", ""},
+		{"a", "a", "-old\n+new"},
+		{"b", "b", "-old\n\n+new"},
+		{`{"Path":"c","Edits":[{"Target":"old"}]}`, `{
+  "Path": "c",
+  "Edits": [
+    {
+      "Target": "old"
+    }
+  ]
+}`, ""},
+	} {
+		call := s.Events[i]
+		if call.ToolInput != want.header || call.Detail.Input != want.input || call.Detail.Diff != want.diff {
+			t.Errorf("call %d: header=%q detail=%+v", i, call.ToolInput, call.Detail)
+		}
+	}
+}

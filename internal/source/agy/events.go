@@ -3,8 +3,10 @@ package agy
 import (
 	"context"
 	"strconv"
+	"strings"
 
 	"github.com/motoki317/agtlog/internal/model"
+	sourceinternal "github.com/motoki317/agtlog/internal/source/internal"
 	"github.com/motoki317/agtlog/internal/source/jsonl"
 )
 
@@ -53,9 +55,9 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 			}
 			for index, tool := range step.ToolCalls {
 				call := base
-				call.Kind, call.ToolName, call.ToolInput = model.EventToolCall, tool.Name, model.ElideEncrypted(string(tool.Args))
+				call.Kind, call.ToolName = model.EventToolCall, tool.Name
 				call.CallID = toolCallID(step.Index, index)
-				call.Detail = &model.ToolDetail{Input: call.ToolInput}
+				call.ToolInput, call.Detail = tool.presentation()
 				if child := spawnedByCall[call.CallID]; tool.Name == invokeSubagent && child != nil {
 					call.Kind, call.AgentID, call.Subagent = model.EventSubagent, child.ID, child
 					delete(spawnedByCall, call.CallID)
@@ -131,4 +133,48 @@ func (step transcriptStep) resultSummary() string {
 		return "Exit " + strconv.Itoa(code)
 	}
 	return "Completed"
+}
+
+func (tool toolCall) presentation() (string, *model.ToolDetail) {
+	switch tool.Name {
+	case "run_command":
+		var args struct{ CommandLine string }
+		if jsonl.Unmarshal(tool.Args, &args) == nil && args.CommandLine != "" {
+			command := model.ElideEncrypted(args.CommandLine)
+			first, _, _ := strings.Cut(command, "\n")
+			return first, &model.ToolDetail{Input: command}
+		}
+	case "edit_file":
+		if path, diff, ok := tool.editDiff(); ok {
+			return path, &model.ToolDetail{Input: path, Diff: diff}
+		}
+	}
+	input := model.ElideEncrypted(string(tool.Args))
+	return input, &model.ToolDetail{Input: sourceinternal.PrettyToolInput(input)}
+}
+
+func (tool toolCall) editDiff() (string, string, bool) {
+	type edit struct{ Target, Replacement *string }
+	var args struct {
+		Path string
+		edit
+		Edits []edit
+	}
+	if jsonl.Unmarshal(tool.Args, &args) != nil || args.Path == "" {
+		return "", "", false
+	}
+	if args.Edits == nil {
+		args.Edits = []edit{args.edit}
+	}
+	var diff strings.Builder
+	for i, e := range args.Edits {
+		if e.Target == nil || e.Replacement == nil {
+			return "", "", false
+		}
+		if i > 0 {
+			diff.WriteString("\n\n")
+		}
+		diff.WriteString(sourceinternal.ReplacementDiff(*e.Target, *e.Replacement))
+	}
+	return model.ElideEncrypted(args.Path), diff.String(), diff.Len() > 0
 }

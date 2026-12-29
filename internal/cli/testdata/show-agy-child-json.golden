@@ -110,7 +110,7 @@
         "name": "invoke_subagent",
         "call_id": "1:0",
         "summary": "Completed",
-        "input": "{\"role\":\"Gauge inspector\"}",
+        "input": "{\n  \"role\": \"Gauge inspector\"\n}",
         "diff": "",
         "output": "Gauge checked.",
         "duration_ms": 3000
