@@ -1,7 +1,7 @@
 package agents
 
 import (
-	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -14,44 +14,64 @@ import (
 	"github.com/motoki317/agtlog/internal/source/freehand"
 )
 
+type RootResolver func(home string, getenv func(string) string, extra []string) Locations
+
 type Definition struct {
 	Kind        model.AgentKind
 	Label       string
 	DefaultHome string
-	NewSource   func(cost.Calculator, []string) source.Source
-	homeEnv     string
-	roots       func(home, override string, extra []string) []string
+	Roots       RootResolver
+}
+
+// Locations binds an adapter's native layout before the cache and pricing table
+// open. A custom log directory need not sit inside the agent's configuration.
+type Locations struct {
+	Protected []string
+	NewSource func(cost.Calculator) source.Source
 }
 
 var table = [...]Definition{
 	{
-		Kind: model.AgentClaude, Label: "Claude",
-		DefaultHome: claude.DefaultHome, homeEnv: "CLAUDE_CONFIG_DIR", roots: claude.Roots,
-		NewSource: func(calculator cost.Calculator, roots []string) source.Source {
-			return claude.NewSource(claude.NewParser(calculator), roots)
-		},
+		Kind: model.AgentClaude, Label: "Claude", DefaultHome: claude.DefaultHome,
+		Roots: homeLogs("CLAUDE_CONFIG_DIR", "projects", func(c cost.Calculator, logs []string) source.Source {
+			return claude.NewSource(claude.NewParser(c), logs)
+		}, ".config/claude", claude.DefaultHome),
 	},
 	{
-		Kind: model.AgentCodex, Label: "Codex",
-		DefaultHome: codex.DefaultHome, homeEnv: "CODEX_HOME", roots: codex.Roots,
-		NewSource: func(calculator cost.Calculator, roots []string) source.Source {
-			return codex.NewSource(calculator, "gpt-5", roots)
-		},
+		Kind: model.AgentCodex, Label: "Codex", DefaultHome: codex.DefaultHome,
+		Roots: homeLogs("CODEX_HOME", "sessions", func(c cost.Calculator, logs []string) source.Source {
+			return codex.NewSource(c, "gpt-5", logs)
+		}, codex.DefaultHome),
 	},
 	{
-		Kind: model.AgentAgy, Label: "Antigravity CLI",
-		DefaultHome: agy.DefaultHome, roots: agy.Roots,
-		NewSource: func(calculator cost.Calculator, roots []string) source.Source {
-			return agy.NewSource(calculator, roots)
-		},
+		Kind: model.AgentAgy, Label: "Antigravity CLI", DefaultHome: agy.DefaultHome,
+		Roots: homeLogs("", "brain", agy.NewSource, agy.DefaultHome),
 	},
 	{
-		Kind: model.AgentFreeHand, Label: "FreeHand",
-		DefaultHome: freehand.DefaultHome, homeEnv: "FREEHAND_HOME", roots: freehand.Roots,
-		NewSource: func(calculator cost.Calculator, roots []string) source.Source {
-			return freehand.NewSource(calculator, roots)
-		},
+		Kind: model.AgentFreeHand, Label: "FreeHand", DefaultHome: freehand.DefaultHome,
+		Roots: homeLogs("FREEHAND_HOME", "sessions", freehand.NewSource, freehand.DefaultHome),
 	},
+}
+
+func homeLogs[S source.Source](env, subdir string, build func(cost.Calculator, []string) S, defaults ...string) RootResolver {
+	return func(home string, getenv func(string) string, extra []string) Locations {
+		var homes, logs []string
+		if override := getenv(env); env != "" && override != "" {
+			homes = []string{override}
+		} else {
+			for _, dir := range defaults {
+				homes = append(homes, filepath.Join(home, dir))
+			}
+		}
+		homes = append(homes, extra...)
+		for _, dir := range homes {
+			logs = append(logs, filepath.Join(dir, subdir))
+		}
+		return Locations{
+			Protected: append(homes, logs...),
+			NewSource: func(c cost.Calculator) source.Source { return build(c, logs) },
+		}
+	}
 }
 
 func All() []Definition {
@@ -62,10 +82,6 @@ func (definition Definition) DirFlag() string { return string(definition.Kind) +
 
 func (definition Definition) DirsEnv() string {
 	return "AGTLOG_" + strings.ToUpper(string(definition.Kind)) + "_DIRS"
-}
-
-func (definition Definition) Roots(home string, extra []string) []string {
-	return definition.roots(home, os.Getenv(definition.homeEnv), extra)
 }
 
 func Contains(kind model.AgentKind) bool {

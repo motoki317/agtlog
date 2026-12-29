@@ -36,17 +36,6 @@ func NewSource(calculator cost.Calculator, roots []string) Source {
 	return Source{calculator: calculator, roots: sourceinternal.NormalizeRoots(roots, nil)}
 }
 
-func Roots(home, override string, extra []string) []string {
-	if override == "" {
-		override = filepath.Join(home, DefaultHome)
-	}
-	roots := []string{filepath.Join(override, "sessions")}
-	for _, dir := range extra {
-		roots = append(roots, filepath.Join(dir, "sessions"))
-	}
-	return roots
-}
-
 func (s Source) Agent() model.AgentKind { return model.AgentFreeHand }
 
 func (s Source) Roots() []string { return slices.Clone(s.roots) }

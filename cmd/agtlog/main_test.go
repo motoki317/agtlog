@@ -1076,6 +1076,10 @@ func TestExecuteTUIDiscoversAfterStartingWithoutWatch(t *testing.T) {
 }
 
 func TestExecuteTUIWatchedRootCountUsesFilteredRegistryRoots(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "store.db")
+	if err := os.WriteFile(db, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
 	claudeRoot := filepath.Join(t.TempDir(), "claude-projects")
 	codexRoot := filepath.Join(t.TempDir(), "codex-sessions")
 	for _, root := range []string{claudeRoot, codexRoot} {
@@ -1088,6 +1092,11 @@ func TestExecuteTUIWatchedRootCountUsesFilteredRegistryRoots(t *testing.T) {
 		sources []source.Source
 		want    string
 	}{
+		{
+			name:    "database file root",
+			sources: []source.Source{staticSource{session: &model.Session{ID: "one", Agent: "database"}, roots: []string{db}}},
+			want:    "on, watching 1 folder",
+		},
 		{
 			name: "all configured roots",
 			sources: []source.Source{
@@ -1374,5 +1383,36 @@ func TestExecuteRejectsOfflineRefreshOnlyOnDiagnostics(t *testing.T) {
 	}
 	if output.Len() != 0 || !strings.Contains(diagnostics.String(), "Usage: agtlog") {
 		t.Fatalf("stdout = %q, diagnostics = %q", output.String(), diagnostics.String())
+	}
+}
+
+func TestLogSymlinkDoesNotMakeUserHomeAnAgentHome(t *testing.T) {
+	home := t.TempDir()
+	setRegistryEnvironment(t, home)
+	config, logs := filepath.Join(home, "agent"), filepath.Join(home, "rollouts")
+	for _, dir := range []string{config, logs} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(logs, filepath.Join(config, "sessions")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_HOME", config)
+	for _, tc := range []struct {
+		where string
+		want  bool
+	}{{home, true}, {config, false}, {logs, false}} {
+		t.Setenv("XDG_CACHE_HOME", tc.where)
+		r, err := defaultRegistry(t.Context(), cliOptions{agent: "codex", offline: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Discover(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(tc.where, "agtlog")); (err == nil) != tc.want {
+			t.Errorf("cache under %s: stat err %v, want created=%t", tc.where, err, tc.want)
+		}
 	}
 }

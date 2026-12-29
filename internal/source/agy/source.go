@@ -41,14 +41,6 @@ func NewSource(calculator cost.Calculator, roots []string) Source {
 	return s
 }
 
-func Roots(home, _ string, extra []string) []string {
-	roots := []string{filepath.Join(home, DefaultHome, "brain")}
-	for _, dir := range extra {
-		roots = append(roots, filepath.Join(dir, "brain"))
-	}
-	return roots
-}
-
 func (s Source) Agent() model.AgentKind { return model.AgentAgy }
 
 func (s Source) Roots() []string { return slices.Clone(s.roots) }

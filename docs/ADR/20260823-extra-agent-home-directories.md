@@ -82,8 +82,9 @@ entries from the other copy's owned totals.
 # Impact
 
 Each additional root adds one discovery walk and, when watching is on, one recursive watch tree. If
-the cache directory contains an agent home or lies inside one, agtlog disables its summary and
-pricing caches and rejects an explicit price refresh.
+the cache overlaps an agent home or a log root, agtlog disables its summary and
+pricing caches and rejects an explicit price refresh. Each adapter declares both locations.
+The parent of a redirected log root can be the user’s home, not an agent home.
 
 Source hashing runs only after a collision on agent and session ID passes the file-size and
 parsed-state checks. Snapshot assembly memoizes digests by source path for one snapshot. Until its

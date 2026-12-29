@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/model"
@@ -25,19 +24,6 @@ func NewSource(calculator cost.Calculator, defaultPricingModel string, roots []s
 }
 
 const DefaultHome = ".codex"
-
-func Roots(home, codexHome string, extra []string) []string {
-	var roots []string
-	if codexHome != "" {
-		roots = append(roots, filepath.Join(codexHome, "sessions"))
-	} else {
-		roots = append(roots, filepath.Join(home, DefaultHome, "sessions"))
-	}
-	for _, dir := range extra {
-		roots = append(roots, filepath.Join(dir, "sessions"))
-	}
-	return sourceinternal.NormalizeRoots(roots, nil)
-}
 
 func (s Source) Agent() model.AgentKind {
 	return model.AgentCodex
