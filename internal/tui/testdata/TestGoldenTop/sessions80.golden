@@ -1,5 +1,5 @@
 ╭───────── Overview  [Sessions]  Cost ─────────────────────────────────────────╮
-│ filter agent, project, or title    agent  [all]  claude  codex  agy  freehand│
+│ filter agent, project, or title                                              │
 │  AGENT    PROJECT  TITLE                    STARTED↑     UPDATED SUBS    COST│
 │  freehand harbor   Test the relay           —                 1h        $0.02│
 │  claude   starship Plan the lunar launch    2025-12-31       10m    1   $5.23│

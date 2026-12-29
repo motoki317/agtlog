@@ -178,7 +178,7 @@ func TestEveryControlRunsByEnterAndByClick(t *testing.T) {
 						if !clicked.focuses(filterField) {
 							t.Errorf("%s: a click on the filter must focus it", before)
 						}
-					} else if inert := c.name == "all" || c.name == "↻ refresh"; view(clicked) == view(m) && !inert || clicked.frame().view.onControl {
+					} else if view(clicked) == view(m) && c.name != "↻ refresh" || clicked.frame().view.onControl {
 						t.Errorf("%s: a click on %q did nothing or took the focus", before, c.name)
 					}
 				}
@@ -344,8 +344,31 @@ func TestQuitGuards(t *testing.T) {
 	}
 }
 
+func TestFilterRowReservesSpaceForClear(t *testing.T) {
+	for _, width := range []int{20, 40, 80, 120, 200} {
+		for roots, end := range []string{"  ↻ refresh│", "│"} {
+			m := send(openScreen("sessions", width, 12).WithWatchingRoots(roots), use(filterField))
+			field, _ := findControl(&m, filterField)
+			if line := strings.Split(view(m), "\n")[1]; line != "│ "+field.text+"  "+end {
+				t.Errorf("width %d, roots %d: %q", width, roots, line)
+			}
+			for _, text := range []string{"z", strings.Repeat("月", 120) + "z"} {
+				typed := send(m, text)
+				got, _ := findControl(&typed, filterField)
+				line := strings.Split(view(typed), "\n")[1]
+				if cells.StringWidth(got.text) != cells.StringWidth(field.text) || line != "│ "+got.text+" ×"+end {
+					t.Errorf("width %d, roots %d: %q", width, roots, line)
+				}
+				if !strings.HasSuffix(strings.TrimSpace(got.text), "z") || !strings.Contains(got.styled, m.styles.row.Reverse(true).Render(" ")) {
+					t.Errorf("missing end of input or caret: %q", line)
+				}
+			}
+		}
+	}
+}
+
 func TestFilterField(t *testing.T) {
-	const long = "0123456789abcdefghijklmnopqrstuvwxyz"
+	long := strings.Repeat("0123456789", 6)
 	for _, test := range []struct {
 		name   string
 		inputs []tea.Msg
@@ -359,7 +382,7 @@ func TestFilterField(t *testing.T) {
 		{"a paste", []tea.Msg{tea.PasteMsg{Content: "fli\n\u202eght"}}, "fli  ght", "fli  ght", "Sessions @filter"},
 		{"backspace", []tea.Msg{"月面", "backspace"}, "月", "月", "Sessions @filter"},
 		{"backspace of an old terminal", []tea.Msg{"月面", "ctrl+h"}, "月", "月", "Sessions @filter"},
-		{"the end of a long text", []tea.Msg{long}, long, "…" + long[14:] + " ", "Sessions @filter"},
+		{"the end of a long text", []tea.Msg{long}, long, "…" + long[5:] + " ", "Sessions @filter"},
 		{"a limit", []tea.Msg{strings.Repeat("x", 200)}, strings.Repeat("x", filterRunes), "…xxx", "Sessions @filter"},
 		{"enter", []tea.Msg{"flight", "enter"}, "flight", "flight", "Sessions 2"},
 		{"down", []tea.Msg{"flight", "down"}, "flight", "flight", "Sessions @AGENT"},
@@ -375,19 +398,11 @@ func TestFilterField(t *testing.T) {
 }
 
 func TestFilterRowActsOnEveryTopTab(t *testing.T) {
-	m := send(openScreen("sessions", 120, 14), use(filterField), "flight-00", use("codex"))
-	for tab, want := range map[use]string{"Overview": "Sessions 5", "Sessions": "5/5", "Cost": "total ~$0.00! — 5"} {
-		if shown := strings.Join(strings.Fields(view(send(m, tab))), " "); !strings.Contains(shown, want) || !strings.Contains(shown, "agent all claude [codex]") {
+	m := send(openScreen("sessions", 120, 14), use(filterField), "codex")
+	for tab, want := range map[use]string{"Overview": "Sessions 15", "Sessions": "15/15", "Cost": "total ~$0.00! — 15"} {
+		if shown := strings.Join(strings.Fields(view(send(m, tab))), " "); !strings.Contains(shown, want) {
 			t.Errorf("%s misses %q:\n%s", tab, want, shown)
 		}
-	}
-	// The chosen agent stays in the list when its last session goes.
-	m = send(m, refreshedMsg{sessions: m.sessions[:1]})
-	if shown := view(m); !strings.Contains(shown, "all  claude  [codex]") || !strings.Contains(shown, "No sessions match.") {
-		t.Fatal(shown)
-	}
-	if shown := view(send(m, use("all"))); strings.Contains(shown, "agent  ") {
-		t.Fatalf("one agent needs no choice:\n%s", shown)
 	}
 }
 

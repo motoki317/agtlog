@@ -1,5 +1,5 @@
 ╭───────── Overview  Sessions  [Cost] ─────────────────────────────────────────────────────────────────────────────────╮
-│ filter agent, project, or title         agent  [all]  claude  codex                                                  │
+│ filter agent, project, or title                                                                                      │
 │ group by  [x] month  [ ] day  [ ] agent  [ ] session  [x] model                                                      │
 │  MONTH › MODEL          COST                          OF GROUP SESSIONS CACHE R CACHE W INPUT OUTPUT                 │
 │  total                ~$2.12                              100%        2    110k    4000  208k    23k                 │
