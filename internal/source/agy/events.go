@@ -2,9 +2,9 @@ package agy
 
 import (
 	"context"
-	"crypto/sha256"
 
 	"github.com/motoki317/agtlog/internal/model"
+	"github.com/motoki317/agtlog/internal/source/jsonl"
 )
 
 func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) error {
@@ -29,10 +29,10 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 			spawnedByCall[child.SpawnCallID] = child
 		}
 	}
-	_, err = readTranscript(ctx, root, session.SourceSize, func(step transcriptStep, answered *toolCallRef, line []byte, offset, length int64) {
+	_, err = readTranscript(ctx, root, session.SourceSize, func(step transcriptStep, answered *toolCallRef, line []byte, offset int64) {
 		base := model.Event{
 			Timestamp: step.timestamp(), Model: step.Model,
-			RecordRef: model.RecordRef{Path: session.Path, Offset: offset, Length: length, Digest: sha256.Sum256(line)},
+			RecordRef: jsonl.RecordRef(session.Path, offset, line),
 		}
 		switch step.Type {
 		case userInput:

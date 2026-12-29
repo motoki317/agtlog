@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"io"
 	"path"
 	"slices"
 	"strconv"
@@ -39,7 +38,7 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 		return nil
 	}
 	path := session.Path
-	file, _, err := logfile.OpenRegularPathEntry(path)
+	file, info, err := logfile.OpenRegularPathEntry(path)
 	if err != nil {
 		return err
 	}
@@ -67,11 +66,7 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 	isSubagent := session.AgentPath != ""
 	waitingForBridge := isSubagent
 	var preBridgeUsage []pendingUsage
-	var reader io.Reader = file
-	if session.SourceSize > 0 {
-		reader = io.LimitReader(file, session.SourceSize)
-	}
-	err = jsonl.ForEachContextWithOffset(ctx, reader, func(line []byte, offset, length int64) {
+	_, err = jsonl.ForEachFile(ctx, file, info.Size(), session.SourceSize, func(line []byte, offset int64) {
 		var record struct {
 			Timestamp string `json:"timestamp"`
 			Type      string `json:"type"`
@@ -101,7 +96,7 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 		if jsonl.Unmarshal(line, &record) != nil {
 			return
 		}
-		recordRef := model.RecordRef{Path: path, Offset: offset, Length: length, Digest: sha256.Sum256(line)}
+		recordRef := jsonl.RecordRef(path, offset, line)
 		timestamp, _ := time.Parse(time.RFC3339Nano, record.Timestamp)
 		if record.Type == "session_meta" {
 			if record.Payload.ThreadSource == "subagent" {

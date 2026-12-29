@@ -3,7 +3,6 @@ package claude
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -201,7 +200,7 @@ func (p Parser) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 		return nil
 	}
 
-	file, _, err := logfile.OpenRegularPathEntry(session.Path)
+	file, info, err := logfile.OpenRegularPathEntry(session.Path)
 	if err != nil {
 		return err
 	}
@@ -226,7 +225,7 @@ func (p Parser) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 		messageID    string
 	}
 	var advisorRefs []advisorRef
-	err = jsonl.ForEachContextWithOffset(ctx, file, func(line []byte, offset, length int64) {
+	_, err = jsonl.ForEachFile(ctx, file, info.Size(), 0, func(line []byte, offset int64) {
 		var record struct {
 			Type      string `json:"type"`
 			Subtype   string `json:"subtype"`
@@ -252,7 +251,7 @@ func (p Parser) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 		if jsonl.Unmarshal(line, &record) != nil {
 			return
 		}
-		recordRef := model.RecordRef{Path: session.Path, Offset: offset, Length: length, Digest: sha256.Sum256(line)}
+		recordRef := jsonl.RecordRef(session.Path, offset, line)
 		timestamp, timestampErr := time.Parse(time.RFC3339Nano, record.Timestamp)
 		if record.Type == "system" {
 			if record.Subtype == "compact_boundary" {

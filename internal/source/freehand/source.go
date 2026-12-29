@@ -104,7 +104,7 @@ func (s Source) ParseContext(ctx context.Context, path string) (*model.Session, 
 	}
 
 	var promptSeen bool
-	size, err := readJournal(ctx, root, 0, func(rec journalRecord, line []byte, offset, _ int64) {
+	size, err := readJournal(ctx, root, 0, func(rec journalRecord, line []byte, offset int64) {
 		var unix int64
 		if stamp := rec.timestamp(); !stamp.IsZero() {
 			session.ObserveTimestamp(stamp)
@@ -188,22 +188,18 @@ func openSession(path string) (*os.Root, error) {
 	return sessions.OpenRoot(filepath.Base(sessionDir))
 }
 
-func readJournal(ctx context.Context, root *os.Root, size int64, visit func(journalRecord, []byte, int64, int64)) (int64, error) {
+func readJournal(ctx context.Context, root *os.Root, size int64, visit func(journalRecord, []byte, int64)) (int64, error) {
 	file, info, err := logfile.OpenRegular(root, journalName)
 	if err != nil {
 		return 0, err
 	}
 	defer file.Close()
-	if size == 0 || size > info.Size() {
-		size = info.Size()
-	}
-	err = jsonl.ForEachContextWithOffset(ctx, io.LimitReader(file, size), func(line []byte, offset, length int64) {
+	return jsonl.ForEachFile(ctx, file, info.Size(), size, func(line []byte, offset int64) {
 		var rec journalRecord
 		if jsonl.Unmarshal(line, &rec) == nil && rec.Kind != "" {
-			visit(rec, line, offset, length)
+			visit(rec, line, offset)
 		}
 	})
-	return size, err
 }
 
 type sessionMetadata struct {

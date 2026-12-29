@@ -3,7 +3,6 @@ package freehand
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
@@ -29,7 +28,7 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 
 	var events []model.Event
 	pending := -1
-	_, err = readJournal(ctx, root, session.SourceSize, func(rec journalRecord, line []byte, offset, length int64) {
+	_, err = readJournal(ctx, root, session.SourceSize, func(rec journalRecord, line []byte, offset int64) {
 		event := model.Event{
 			Timestamp: rec.timestamp(), Text: rec.Text,
 			ContextBefore: rec.TokensBefore, ContextAfter: rec.tokensAfter(),
@@ -87,7 +86,7 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 			}
 			event.Kind, event.Text = model.EventSystem, text
 		}
-		event.RecordRef = model.RecordRef{Path: session.Path, Offset: offset, Length: length, Digest: sha256.Sum256(line)}
+		event.RecordRef = jsonl.RecordRef(session.Path, offset, line)
 		events = append(events, event)
 	})
 	if err != nil {

@@ -3,7 +3,6 @@ package agy
 import (
 	"context"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -118,7 +117,7 @@ func (s Source) parseNode(ctx context.Context, conversation conversationPath, cl
 
 	var spawnCalls map[int]string
 	var promptSeen bool
-	size, err := readTranscript(ctx, root, 0, func(step transcriptStep, answered *toolCallRef, _ []byte, offset, _ int64) {
+	size, err := readTranscript(ctx, root, 0, func(step transcriptStep, answered *toolCallRef, _ []byte, offset int64) {
 		var unix int64
 		if stamp := step.timestamp(); !stamp.IsZero() {
 			session.ObserveTimestamp(stamp)
@@ -196,18 +195,15 @@ func (p conversationPath) open() (*os.Root, error) {
 	return brain.OpenRoot(p.id())
 }
 
-func readTranscript(ctx context.Context, root *os.Root, size int64, visit func(transcriptStep, *toolCallRef, []byte, int64, int64)) (int64, error) {
+func readTranscript(ctx context.Context, root *os.Root, size int64, visit func(transcriptStep, *toolCallRef, []byte, int64)) (int64, error) {
 	file, info, err := logfile.OpenRegularEntry(root, transcriptName)
 	if err != nil {
 		return 0, err
 	}
 	defer file.Close()
-	if size == 0 || size > info.Size() {
-		size = info.Size()
-	}
 	var unanswered []toolCallRef
 	var callCount int
-	err = jsonl.ForEachContextWithOffset(ctx, io.LimitReader(file, size), func(line []byte, offset, length int64) {
+	return jsonl.ForEachFile(ctx, file, info.Size(), size, func(line []byte, offset int64) {
 		var step transcriptStep
 		if jsonl.Unmarshal(line, &step) != nil || step.Type == "" {
 			return
@@ -225,7 +221,6 @@ func readTranscript(ctx context.Context, root *os.Root, size int64, visit func(t
 				unanswered = unanswered[1:]
 			}
 		}
-		visit(step, answered, line, offset, length)
+		visit(step, answered, line, offset)
 	})
-	return size, err
 }
