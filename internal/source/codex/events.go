@@ -246,18 +246,17 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 				event.Kind, event.CallID = model.EventToolResult, record.Payload.CallID
 				output := model.ElideEncrypted(codexOutputText(record.Payload.Output))
 				pending, linked := calls[event.CallID]
-				summary := ""
-				if linked {
-					if pending.normalizeExecOutput {
-						var exitCode string
-						output, exitCode = codexNormalizeExecOutput(output)
-						if exitCode != "" {
-							summary = "exit " + exitCode
-						}
-					}
+				var exitCode string
+				if linked && pending.normalizeExecOutput {
+					output, exitCode = codexNormalizeExecOutput(output)
+				} else {
+					exitCode, _ = codexExecPreambleExit(output)
 				}
-				if summary == "" {
-					summary = codexResultSummary(output)
+				var summary string
+				if exitCode != "" {
+					summary = "exit " + exitCode
+				} else {
+					summary = strings.Join(strings.Fields(output), " ")
 				}
 				// An apply_patch result holds only the exit code and wall time, so the
 				// summary names the files that the patch touches.
@@ -1052,16 +1051,4 @@ func codexExecPreambleExit(output string) (string, bool) {
 		return "", false
 	}
 	return code, true
-}
-
-func codexResultSummary(output string) string {
-	const marker = "Process exited with code "
-	if start := strings.Index(output, marker); start >= 0 {
-		value := output[start+len(marker):]
-		if end := strings.IndexAny(value, "\r\n "); end >= 0 {
-			value = value[:end]
-		}
-		return "exit " + value
-	}
-	return strings.Join(strings.Fields(output), " ")
 }

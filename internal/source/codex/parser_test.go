@@ -3137,7 +3137,7 @@ func TestCodexToolDetailPreservesEveryField(t *testing.T) {
 
 func TestCodexResultAcceptsContentBlockOutput(t *testing.T) {
 	output := json.RawMessage(`[{"type":"output_text","text":"Process exited with code 7\nFinal output:\nfailed"}]`)
-	if got := codexResultSummary(codexOutputText(output)); got != "exit 7" {
+	if got, ok := codexExecPreambleExit(codexOutputText(output)); !ok || got != "7" {
 		t.Fatalf("content-block result = %q, want exit summary", got)
 	}
 }
@@ -3461,5 +3461,23 @@ func TestParseCounterSegmentsPreservesModelAttribution(t *testing.T) {
 	}
 	if session.Requests[0].Offset >= session.Requests[2].Offset {
 		t.Fatalf("request offsets out of file order: %#v", session.Requests)
+	}
+}
+
+func TestExitCodeOnlyFromOriginalHeader(t *testing.T) {
+	s := parseTieredSession(t,
+		`{"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"a"}}`,
+		`{"type":"response_item","payload":{"type":"function_call_output","call_id":"a","output":"Example: Process exited with code 7"}}`,
+		`{"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","call_id":"b"}}`,
+		`{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"b","output":"Script completed\nWall time 1 seconds\nOutput:\nProcess exited with code 7"}}`,
+		`{"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"c"}}`,
+		`{"type":"response_item","payload":{"type":"function_call_output","call_id":"c","output":"Process exited with code unknown"}}`)
+	if err := testSource().LoadNodeEvents(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"Example: Process exited with code 7", "Process exited with code 7", "Process exited with code unknown"} {
+		if got := s.Events[2*i].ResultSummary; got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
 	}
 }
