@@ -395,15 +395,15 @@ func TestRegistryDiscoverIncludesLinkedSubagentsInOwnership(t *testing.T) {
 	request := model.RequestUsage{MessageID: "message-shared", RequestID: "request-shared", USD: 0.25}
 	childPath := "/fictional/parent.jsonl#worker"
 	parent := &model.Session{
-		ID: "session-parent", Agent: model.AgentClaude, Path: "/fictional/parent.jsonl", StartedAt: started,
+		ID: "session-parent", Agent: model.AgentCodex, Path: "/fictional/parent.jsonl", StartedAt: started,
 		Subagents: []*model.Session{{ID: "session-child", Path: childPath}},
 	}
 	child := &model.Session{
-		ID: "session-child", ParentID: parent.ID, Agent: model.AgentClaude, Path: childPath,
+		ID: "session-child", ParentID: parent.ID, Agent: model.AgentCodex, Path: childPath,
 		StartedAt: started, Requests: []model.RequestUsage{request},
 	}
 	topLevel := &model.Session{
-		ID: "session-top", Agent: model.AgentClaude, Path: "/fictional/top.jsonl",
+		ID: "session-top", Agent: model.AgentCodex, Path: "/fictional/top.jsonl",
 		StartedAt: started.Add(time.Minute), Requests: []model.RequestUsage{request},
 	}
 	adapter := ownershipTestSource{sessions: map[string]*model.Session{

@@ -42,7 +42,9 @@ include replays. `OwnedUsage` and `OwnedCost` exclude them at every depth.
 
 Discovery parses only the summary that the list needs. Opening a row calls
 `Registry.LoadNodeDetail`, which asks the owning adapter to parse the timeline events of that node.
-This on-open boundary keeps transcript construction out of startup.
+A child with an inline name loads with its parent. Otherwise its path is an independent detail
+locator, even when both nodes come from one database. Only Codex needs the registry to link
+separately discovered sidecars by ID. Other adapters resolve their own trees.
 
 agtlog treats agent configuration and log roots as read-only. Its only persistent writes are the
 summary and pricing caches beneath the XDG cache directory.

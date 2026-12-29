@@ -403,29 +403,27 @@ func copySessionTreeContext(ctx context.Context, session *model.Session) (*model
 	return &copy, nil
 }
 
-// linkSessionGraphsContext rewrites the sessions that it receives, so callers
-// pass copies. Some Codex subagent files carry a ParentID that the parent
-// transcript does not announce, so any child with a ParentID also links through
-// it alone.
+// Only Codex needs cross-log links: a sidecar can name a parent that never
+// announced it. Other adapters build whole trees with store-local IDs.
 func linkSessionGraphsContext(ctx context.Context, sessions []*model.Session) (map[*model.Session]bool, error) {
-	byParentAndID := make(map[string]*model.Session, len(sessions))
-	ambiguousParentAndID := make(map[string]bool)
-	byAgentAndID := make(map[string][]*model.Session, len(sessions))
+	type sidecar struct{ parent, id string }
+	byParentAndID := make(map[sidecar]*model.Session)
+	ambiguousParentAndID := make(map[sidecar]bool)
+	byID := make(map[string][]*model.Session)
 	parsed := make(map[*model.Session]bool, len(sessions))
 	for _, session := range sessions {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if session == nil {
+		if session == nil || session.Agent != model.AgentCodex {
 			continue
 		}
 		parsed[session] = true
 		if session.ID != "" {
-			key := string(session.Agent) + "\x00" + session.ID
-			byAgentAndID[key] = append(byAgentAndID[key], session)
+			byID[session.ID] = append(byID[session.ID], session)
 		}
 		if session.ParentID != "" && session.ID != "" {
-			key := string(session.Agent) + "\x00" + session.ParentID + "\x00" + session.ID
+			key := sidecar{session.ParentID, session.ID}
 			if !ambiguousParentAndID[key] {
 				if existing := byParentAndID[key]; existing != nil && existing != session {
 					delete(byParentAndID, key)
@@ -471,21 +469,23 @@ func linkSessionGraphsContext(ctx context.Context, sessions []*model.Session) (m
 		defer delete(visiting, session)
 		for index := 0; index < len(session.Subagents); {
 			child := session.Subagents[index]
-			key := string(session.Agent) + "\x00" + session.ID + "\x00" + child.ID
-			if actual := byParentAndID[key]; actual != nil && actual != session {
-				if canLink(session, actual) {
-					session.Subagents[index] = actual
-					child = actual
-				}
-			} else if child.Path != "" && child.InlineName() == "" {
-				info, err := os.Lstat(child.Path)
-				if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-					name := strings.TrimPrefix(child.AgentPath, "/root/")
-					if name == "" {
-						name = child.ID
+			if session.Agent == model.AgentCodex {
+				key := sidecar{session.ID, child.ID}
+				if actual := byParentAndID[key]; actual != nil && actual != session {
+					if canLink(session, actual) {
+						session.Subagents[index] = actual
+						child = actual
 					}
-					if name != "" {
-						child.SetSourcePath(session.PhysicalPath(), name)
+				} else if child.Path != "" && child.InlineName() == "" {
+					info, err := os.Lstat(child.Path)
+					if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+						name := strings.TrimPrefix(child.AgentPath, "/root/")
+						if name == "" {
+							name = child.ID
+						}
+						if name != "" {
+							child.SetSourcePath(session.PhysicalPath(), name)
+						}
 					}
 				}
 			}
@@ -523,11 +523,7 @@ func linkSessionGraphsContext(ctx context.Context, sessions []*model.Session) (m
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		key := ""
-		if child != nil && child.ParentID != "" && child.ID != "" {
-			key = string(child.Agent) + "\x00" + child.ParentID + "\x00" + child.ID
-		}
-		if key != "" && !ambiguousParentAndID[key] {
+		if parsed[child] && child.ParentID != "" && child.ID != "" && !ambiguousParentAndID[sidecar{child.ParentID, child.ID}] {
 			childDriven = append(childDriven, child)
 		}
 	}
@@ -541,7 +537,7 @@ func linkSessionGraphsContext(ctx context.Context, sessions []*model.Session) (m
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		parents := byAgentAndID[string(child.Agent)+"\x00"+child.ParentID]
+		parents := byID[child.ParentID]
 		if len(parents) != 1 || parentOf[child] != nil {
 			continue
 		}

@@ -1293,3 +1293,17 @@ func TestLiveOwnershipReconcilesDescendantsAndOpenCopies(t *testing.T) {
 		t.Errorf("Cost did not explain the difference:\n%s", view)
 	}
 }
+
+func TestProgressUsesOnlyTheSummaryByteBound(t *testing.T) {
+	registry := source.NewRegistry([]source.Source{detailTestSource{}}, source.Options{})
+	for _, size := range []int64{0, 42} {
+		progress := &loadProgress{}
+		session := &model.Session{Agent: model.AgentClaude, Path: "/workspace/db/one", SourceSize: size}
+		if err := loadNode(t.Context(), progress, registry, session); err != nil {
+			t.Fatal(err)
+		}
+		if progress.total.Load() != size {
+			t.Fatalf("byte bound=%d, want %d", progress.total.Load(), size)
+		}
+	}
+}

@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"os"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -1002,9 +1001,7 @@ func loadChildDetail(ctx context.Context, progress *loadProgress, registry *sour
 }
 
 func loadNode(ctx context.Context, progress *loadProgress, registry *source.Registry, session *model.Session) error {
-	if info, err := os.Stat(session.PhysicalPath()); err == nil {
-		progress.total.Store(info.Size())
-	}
+	progress.total.Store(session.SourceSize)
 	return registry.LoadNodeDetail(jsonl.WithProgress(ctx, &progress.read), session)
 }
 
