@@ -182,9 +182,9 @@ A Pi fork or clone keeps each entry's ID and timestamp. agtlog matches requests 
 an entry ID or timestamp, agtlog cannot match a replay across different session IDs.
 
 OpenCode forks and upgrades can change request IDs. agtlog matches requests across sessions by
-creation millisecond, provider, model, and all five token counts (input, output, reasoning, cache
+creation millisecond, provider, model, and all five raw token counts (input, output, reasoning, cache
 read, and cache write). Unrelated requests that match on every field count only once. `output`
-includes reasoning. A positive logged cost overrides token rates. A zero cost does not distinguish a
+includes reasoning once, also for logs before 1.3.16. A positive logged cost overrides token rates. A zero cost does not distinguish a
 free request from a missing price, so agtlog tries the model's rates.
 
 OpenCode totals cover assistant and compaction usage still in the database, not session header

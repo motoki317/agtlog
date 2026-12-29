@@ -367,3 +367,26 @@ func TestOnlyChangedUnsequencedSessionRefreshes(t *testing.T) {
 		before = after
 	}
 }
+
+func TestLegacyInclusiveOutputSurvivesMigration(t *testing.T) {
+	path, db := database(t, classic+projected+`
+ INSERT INTO session VALUES ('old',NULL,'/dock','',1,2,NULL);
+ INSERT INTO message VALUES ('a','old',10,11,'{"role":"assistant","modelID":"lamp","tokens":{"input":100,"output":30,"reasoning":7,"cache":{"read":20},"total":150}}'),
+ ('b','old',20,21,'{"role":"assistant","modelID":"lamp","tokens":{"input":100,"output":23,"reasoning":7,"cache":{"read":20},"total":150}}');`)
+	r := registry(t, path)
+	check := func() *model.Session {
+		s := discover(t, r, 1)[0]
+		load(t, r, s)
+		if len(s.Requests) != 2 || s.Requests[0].Usage.OutputTokens != 30 || s.Requests[1].Usage.OutputTokens != 30 {
+			t.Errorf("output = %d, want 60", s.TotalUsage().OutputTokens)
+		}
+		return s
+	}
+	old := check()
+	must(t, db.Exec(`CREATE TABLE session_v2 AS SELECT * FROM session;
+ INSERT INTO session_message SELECT id,session_id,'assistant',rowid,time_created,time_updated,json_remove(data,'$.tokens.total') FROM message;`))
+	upgraded := check()
+	if old.Requests[0].MessageID == old.Requests[1].MessageID || old.Requests[0].MessageID != upgraded.Requests[0].MessageID {
+		t.Fatal("lost raw request identity")
+	}
+}

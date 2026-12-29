@@ -26,8 +26,8 @@ type message struct {
 	Model                struct{ ID, ProviderID string }
 	Cost                 float64
 	Tokens               *struct {
-		Input, Output, Reasoning int64
-		Cache                    struct{ Read, Write int64 }
+		Input, Output, Reasoning, Total int64
+		Cache                           struct{ Read, Write int64 }
 	}
 	Summary, Error                  json.RawMessage
 	Reason, Status, Outcome, Finish string
@@ -56,8 +56,12 @@ func (m *message) request() (model.RequestUsage, bool) {
 	}
 	u := model.Usage{
 		Model: m.ModelID, Aggregate: aggregate,
-		InputTokens: tokens.Input, OutputTokens: tokens.Output + tokens.Reasoning,
+		InputTokens: tokens.Input, OutputTokens: tokens.Output,
 		CacheReadTokens: tokens.Cache.Read, CacheCreation5mTokens: tokens.Cache.Write,
+	}
+	// Before 1.3.16 output already included reasoning.
+	if tokens.Total == 0 || tokens.Total != u.TotalTokens() {
+		u.OutputTokens += tokens.Reasoning
 	}
 	if m.Cost != 0 {
 		u.CostUSD = new(m.Cost)

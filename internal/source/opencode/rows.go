@@ -57,12 +57,13 @@ func readRow(ctx context.Context, path, table string, row int64) ([]byte, error)
 
 type transcript struct {
 	*catalog
-	db        *sqlite3.Conn
-	session   *model.Session
-	detail    bool
-	digest    hash.Hash
-	children  map[string]*model.Session
-	summaries map[string]message
+	db           *sqlite3.Conn
+	session      *model.Session
+	detail       bool
+	digest       hash.Hash
+	children     map[string]*model.Session
+	summaries    map[string]message
+	legacyTotals map[string]int64
 }
 
 func (t *transcript) ref(table string, row int64) (model.RecordRef, error) {
@@ -189,8 +190,10 @@ func (t *transcript) messages(table string) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if m.Role == "compaction" && m.Tokens == nil && t.tables["message"] {
-			if err := t.recoverSummary(&m); err != nil {
+		missingSummary := m.Role == "compaction" && m.Tokens == nil
+		missingTotal := m.Role == "assistant" && m.Tokens != nil && m.Tokens.Reasoning > 0 && m.Tokens.Total == 0
+		if t.header == "session_v2" && t.tables["message"] && (missingSummary || missingTotal) {
+			if err := t.recoverUsage(&m); err != nil {
 				return false, err
 			}
 		}
@@ -244,11 +247,12 @@ func (t *transcript) decode(row *sqlite3.Stmt, value any) bool {
 	return jsonl.Unmarshal(data, value) == nil
 }
 
-// Migration to v2 merges the user marker and its assistant summary, losing
-// the usage. Only the old summary with this marker as parent can supply it.
-func (t *transcript) recoverSummary(m *message) error {
+// Migration drops token totals and folds each summary into its parent marker.
+// Both lookups share a single scan of the retained messages.
+func (t *transcript) recoverUsage(m *message) error {
 	if t.summaries == nil {
 		t.summaries = make(map[string]message)
+		t.legacyTotals = make(map[string]int64)
 		rows, _, err := t.db.Prepare(rowsByTable["message"])
 		if err != nil {
 			return err
@@ -260,10 +264,16 @@ func (t *transcript) recoverSummary(m *message) error {
 		for rows.Step() {
 			var old message
 			data := rows.ColumnRawText(5)
-			if jsonl.Unmarshal(data, &old) != nil || !old.isSummary() || old.ParentID == "" {
+			if jsonl.Unmarshal(data, &old) != nil || old.Role != "assistant" {
 				continue
 			}
 			old.init(rows)
+			if old.Tokens != nil && old.Tokens.Total > 0 {
+				t.legacyTotals[old.id] = old.Tokens.Total
+			}
+			if !old.isSummary() || old.ParentID == "" {
+				continue
+			}
 			old.ref, err = t.ref("message", rows.ColumnInt64(0))
 			if err != nil {
 				return err
@@ -274,7 +284,9 @@ func (t *transcript) recoverSummary(m *message) error {
 			return err
 		}
 	}
-	if old, ok := t.summaries[m.id]; ok {
+	if m.Tokens != nil {
+		m.Tokens.Total = t.legacyTotals[m.id]
+	} else if old, ok := t.summaries[m.id]; ok {
 		m.recovered = &old
 	}
 	return nil
