@@ -68,7 +68,7 @@ func (i *itemView) update(msg tea.Msg) tea.Cmd {
 }
 
 func (i *itemView) requestRaw() tea.Cmd {
-	if !validRecordRef(i.event.RecordRef) || i.rawLoading {
+	if !source.ValidRecordRef(i.event.RecordRef) || i.rawLoading {
 		return nil
 	}
 	i.rawLoading = true
@@ -102,7 +102,7 @@ func (i *itemView) lines() []detailLine {
 	} else {
 		lines = appendItemLinesSection(lines, itemContentTitle(i.event), content)
 	}
-	if !validRecordRef(i.event.RecordRef) {
+	if !source.ValidRecordRef(i.event.RecordRef) {
 		return lines
 	}
 	raw := i.rawLines
@@ -222,10 +222,6 @@ func loadRawRecord(ctx context.Context, ref model.RecordRef, generation uint64) 
 		}
 		return rawRecordLoadedMsg{generation: generation, safeLines: safeLines, err: err}
 	}
-}
-
-func validRecordRef(ref model.RecordRef) bool {
-	return ref.Path != "" && ref.Offset >= 0 && ref.Length > 0
 }
 
 func rawUnavailableMessage(err error) string {

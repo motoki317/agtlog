@@ -981,3 +981,16 @@ func BenchmarkItemRenderer16MiB(b *testing.B) {
 		item.rebuild()
 	}
 }
+
+func TestItemReadsDatabaseRecord(t *testing.T) {
+	data := []byte(`{"id":"one"}`)
+	row := &model.RowRef{Table: "message", RowID: 1, Read: func(context.Context, string, string, int64) ([]byte, error) { return data, nil }}
+	i := itemView{ctx: t.Context(), event: model.Event{RecordRef: model.RecordRef{Path: "store.db", Row: row, Digest: sha256.Sum256(data)}}}
+	cmd := i.requestRaw()
+	if cmd == nil {
+		t.Fatal("no raw request for database event")
+	}
+	if got := cmd().(rawRecordLoadedMsg); got.err != nil || !strings.Contains(strings.Join(got.safeLines, ""), "one") {
+		t.Fatalf("raw=%+v", got)
+	}
+}

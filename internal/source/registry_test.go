@@ -751,3 +751,13 @@ func TestRegistryLoadsDetailThroughBothAdapters(t *testing.T) {
 		t.Fatalf("loaded agents = %v", loaded)
 	}
 }
+
+func TestReadRecordRejectsMixedCoordinates(t *testing.T) {
+	ref := model.RecordRef{Path: "store.db", Length: 1, Row: &model.RowRef{Table: "message", Read: func(context.Context, string, string, int64) ([]byte, error) {
+		t.Fatal("attempted read")
+		return nil, nil
+	}}}
+	if _, err := source.ReadRecord(t.Context(), ref); !errors.Is(err, source.ErrRecordRead) || source.ValidRecordRef(ref) {
+		t.Fatalf("mixed reference: %v", err)
+	}
+}

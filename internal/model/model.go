@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"iter"
 	"math"
 	"slices"
@@ -261,8 +262,16 @@ type ToolDetail struct {
 	Output string
 }
 
-// RecordRef locates the physical JSONL line that produced an event.
+// A row reader belongs to its adapter. It must read the whole allowed row,
+// including its logical key, in the same encoding used for the digest.
+type RowRef struct {
+	Table string
+	RowID int64
+	Read  func(ctx context.Context, path, table string, rowID int64) ([]byte, error)
+}
+
 type RecordRef struct {
+	Row    *RowRef
 	Path   string
 	Offset int64
 	Length int64

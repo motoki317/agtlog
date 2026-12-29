@@ -37,8 +37,11 @@ Fernet-style encrypted string with `<encrypted N chars>`. Such a string starts w
 at least 64 characters. Raw shows it unchanged. Event extraction runs only in the normal session
 parse, and a raw read extracts no event fields.
 
-Each event keeps a process-local reference to its source record: the physical file path, the byte
-offset, the byte length, and a SHA-256 digest. The path names the file that holds the record, which
+Each event can keep a process-local reference to its source record, with a SHA-256 digest. For a
+database row the reference names the database, table and row ID. The adapter supplies a read-only
+row reader. The digest covers the whole JSON row, including its logical key, because SQLite can
+reuse row IDs. For a JSONL record the reference holds the file path, byte offset and byte length.
+The path names the file that holds the record, which
 can differ from the session's `Path`. A Codex child session can hold records from its parent's log.
 A child that the parser builds from a spawn announcement can have a `Path` that ends in
 `#<agent path>` and names no file. A raw read reopens the referenced file. It rejects symlinks,

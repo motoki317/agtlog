@@ -26,35 +26,54 @@ var (
 	ErrRecordRead    = errors.New("record read failed")
 )
 
+func ValidRecordRef(ref model.RecordRef) bool {
+	if ref.Path == "" {
+		return false
+	}
+	if row := ref.Row; row != nil {
+		return ref.Offset == 0 && ref.Length == 0 && row.Table != "" && row.Read != nil
+	}
+	return ref.Offset >= 0 && ref.Length > 0 && ref.Length <= jsonl.MaxLineBytes
+}
+
 func ReadRecord(ctx context.Context, ref model.RecordRef) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if ref.Path == "" || ref.Offset < 0 || ref.Length <= 0 || ref.Length > jsonl.MaxLineBytes {
+	if !ValidRecordRef(ref) {
 		return nil, fmt.Errorf("%w: invalid record reference", ErrRecordRead)
 	}
-	file, _, err := logfile.OpenRegularPathEntry(ref.Path)
-	if errors.Is(err, logfile.ErrIdentityChanged) {
+	var record []byte
+	var err error
+	if row := ref.Row; row != nil {
+		record, err = row.Read(ctx, ref.Path, row.Table, row.RowID)
+	} else {
+		record, err = readRange(ref)
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if errors.Is(err, logfile.ErrIdentityChanged) || errors.Is(err, io.EOF) || ref.Row != nil && errors.Is(err, os.ErrNotExist) {
 		return nil, ErrRecordChanged
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRecordRead, err)
-	}
-	defer func() { _ = file.Close() }()
-	record := make([]byte, int(ref.Length))
-	if _, err := file.ReadAt(record, ref.Offset); err != nil {
-		if errors.Is(err, io.EOF) {
-			return nil, ErrRecordChanged
-		}
-		return nil, fmt.Errorf("%w: %v", ErrRecordRead, err)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrRecordRead, err)
 	}
 	if sha256.Sum256(record) != ref.Digest {
 		return nil, ErrRecordChanged
 	}
 	return record, nil
+}
+
+func readRange(ref model.RecordRef) ([]byte, error) {
+	file, _, err := logfile.OpenRegularPathEntry(ref.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	record := make([]byte, int(ref.Length))
+	_, err = file.ReadAt(record, ref.Offset)
+	return record, err
 }
 
 func (r *Registry) LoadNodeDetail(ctx context.Context, session *model.Session) error {

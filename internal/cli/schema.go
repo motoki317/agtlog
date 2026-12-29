@@ -10,7 +10,7 @@ import (
 	"github.com/motoki317/agtlog/internal/model"
 )
 
-const SchemaVersion = 3
+const SchemaVersion = 4
 
 const (
 	fieldText        = "text"
@@ -161,8 +161,10 @@ type EventCost struct {
 
 type EventRecord struct {
 	Path   string `json:"path"`
-	Offset int64  `json:"offset"`
-	Length int64  `json:"length"`
+	Offset *int64 `json:"offset,omitempty"`
+	Length int64  `json:"length,omitempty"`
+	Table  string `json:"table,omitempty"`
+	RowID  *int64 `json:"rowid,omitempty"`
 }
 
 type Compact struct {
@@ -208,10 +210,8 @@ type ShowResponse struct {
 }
 
 type RawRecord struct {
-	Index   int    `json:"index"`
-	Path    string `json:"path"`
-	Offset  int64  `json:"offset"`
-	Length  int64  `json:"length"`
+	Index int `json:"index"`
+	EventRecord
 	RawJSON string `json:"raw_json"`
 }
 

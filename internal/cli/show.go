@@ -341,9 +341,7 @@ func eventDTO(index int, event model.Event, nodes []graphNode, maxText int) Even
 		}
 		result.Cost = &EventCost{USD: event.Cost.Total(), Complete: event.Priced, Estimated: event.CostEstimated}
 	}
-	if event.RecordRef.Path != "" && event.RecordRef.Length > 0 {
-		result.Record = &EventRecord{Path: event.RecordRef.Path, Offset: event.RecordRef.Offset, Length: event.RecordRef.Length}
-	}
+	result.Record = recordDTO(event.RecordRef)
 	if event.Subagent != nil {
 		result.SubagentRef = refForSession(nodes, event.Subagent)
 	}
@@ -408,12 +406,23 @@ func showTotals(session *model.Session) ShowTotals {
 	}
 }
 
+func recordDTO(ref model.RecordRef) *EventRecord {
+	if !source.ValidRecordRef(ref) {
+		return nil
+	}
+	if row := ref.Row; row != nil {
+		return &EventRecord{Path: ref.Path, Table: row.Table, RowID: new(row.RowID)}
+	}
+	return &EventRecord{Path: ref.Path, Offset: new(ref.Offset), Length: ref.Length}
+}
+
 func rawResponse(ctx context.Context, session *model.Session, index int) (RawResponse, error) {
 	if index < 0 || index >= len(session.Events) {
 		return RawResponse{}, resolutionError("not_found", fmt.Sprintf("no event exists at index %d: the timeline has %d events", index, len(session.Events)), nil)
 	}
 	ref := session.Events[index].RecordRef
-	if ref.Path == "" || ref.Length <= 0 {
+	record := recordDTO(ref)
+	if record == nil {
 		return RawResponse{}, runtimeError("record_unavailable", fmt.Sprintf("event %d has no source record", index))
 	}
 	raw, err := source.ReadRecord(ctx, ref)
@@ -426,7 +435,7 @@ func rawResponse(ctx context.Context, session *model.Session, index int) (RawRes
 	return RawResponse{
 		SchemaVersion: SchemaVersion,
 		Command:       "show",
-		RawRecord:     RawRecord{Index: index, Path: ref.Path, Offset: ref.Offset, Length: ref.Length, RawJSON: string(raw)},
+		RawRecord:     RawRecord{Index: index, EventRecord: *record, RawJSON: string(raw)},
 		Warnings:      []Warning{},
 	}, nil
 }

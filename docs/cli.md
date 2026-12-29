@@ -16,7 +16,7 @@ as fields.
 
 ## Compatibility
 
-Every JSON document contains `schema_version`. This document defines version 3, and [its end](#changes-between-schema-versions) lists what changed. Consumers must
+Every JSON document contains `schema_version`. This document defines version 4, and [its end](#changes-between-schema-versions) lists what changed. Consumers must
 ignore unknown fields and reject a schema version that they do not support.
 
 A change to the meaning, scope, unit, required status, or nullability of a field, or to a closed
@@ -142,7 +142,7 @@ canonical-ref order, each with `ref`, `agent`, `project`, `title`, and `updated_
 | `has_error` | boolean | `true` when this node logged an API error: a Claude assistant record with an API error, an agy `ERROR_MESSAGE` step, or a FreeHand error (see below). Codex logs never set it. |
 | `tokens` | token totals | Recursive owned token totals. |
 | `cost` | cost totals | Recursive owned API-equivalent cost. |
-| `path` | string | Log file of this node. A Workflow group, or a Codex child stored in its parent's log, has `<parent log>#<suffix>` instead. That value is not a file, and no selector matches it. |
+| `path` | string | Log locator for this node. A file uses its path, a database session uses `<database>/<session id>`, and a node stored in its parent's log uses `<parent log>#<suffix>`. The last form is not a selector. |
 
 A FreeHand node has an error when its journal logs a `turn_end` or `finish` line with status
 `error`, or a `transcript_revert`, `image_strip`, or `reasoning_strip` line. FreeHand writes the
@@ -194,7 +194,7 @@ Cost totals have these required fields:
 
 ```json
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "command": "list",
   "sessions": [],
   "page": {
@@ -274,14 +274,14 @@ An event can also contain these fields:
 | `subagent_ref` | optional string | Canonical ref of the child that the event links to. |
 | `compact` | optional object | Compaction metadata. |
 
-A nested event object that is present has all of its fields:
+A nested event object that is present has all the fields of its form:
 
 | Object | Fields |
 | --- | --- |
 | `tool` | Identity: `name` string and `call_id` string. Text: `summary`, `input`, `diff`, and `output` strings. Duration: `duration_ms` integer. |
 | `usage` | Token integers: `uncached_input`, `output`, `cache_write`, `cache_read`, `flow`, and `context`. |
 | `cost` | `usd` number, `complete` boolean, `estimated` boolean. |
-| `record` | `path` string, `offset` integer byte offset, `length` integer byte length. |
+| `record` | `path` string and exactly one pair: `offset` and `length` in bytes (integers), or `table` (string) and `rowid` (integer). |
 | `compact` | `trigger` string, `post_tokens` integer. |
 
 On a tool call, `duration_ms` measures the time from the call to its result, or zero if either
@@ -321,11 +321,12 @@ not mean an unbounded request. Combining `--no-events` with `--raw` is a usage e
 
 ### `--raw`
 
-`--raw INDEX` selects a separate response that holds the exact source line of one event:
+`--raw INDEX` selects a separate response with the same coordinates as the event's `record`,
+plus `index` and `raw_json`. For a JSONL line, `offset` can be zero:
 
 ```json
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "command": "show",
   "raw_record": {
     "index": 12,
@@ -338,8 +339,15 @@ not mean an unbounded request. Combining `--no-events` with `--raw` is a usage e
 }
 ```
 
-`raw_json` is a string. agtlog does not decode it, so its key order and spacing are those of the
-source. `--format text` with `--raw` is a usage error. The 256 KiB limit does not apply.
+For a database row, the coordinates name the database itself, not the session locator:
+
+```json
+{"path":"/workspace/logs/session.db","table":"message","rowid":17}
+```
+
+`raw_json` is a string. For JSONL it preserves the source line's key order and spacing. For a
+row it contains the adapter's JSON representation of the row. `--format text` with `--raw` is a
+usage error. The 256 KiB limit does not apply.
 
 ## `search`
 
@@ -349,7 +357,7 @@ before any `--max-text` bound.
 
 ```json
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "command": "search",
   "hits": [
     {
@@ -461,7 +469,7 @@ Errors go to stderr as JSON, also with `--format text`:
 
 ```json
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "error": {
     "code": "not_found",
     "message": "no session matches the selector"
@@ -483,6 +491,13 @@ Errors go to stderr as JSON, also with `--format text`:
 Exit 0 means success, including an empty result.
 
 ## Changes between schema versions
+
+Version 4 changed these fields from version 3:
+
+- `record` and `raw_record` require either `offset` and `length` or `table` and `rowid`, not both.
+  `raw_json` can represent a database row. The session `path` can be a database locator.
+- Owned totals now exclude replays in descendants too. A logged request cost also supplies the
+  event's `cost.usd` and makes it `complete` without a token rate.
 
 Version 3 changed these fields from version 2:
 
