@@ -71,8 +71,11 @@ type resumableFollowCheckpoint struct {
 	generation int
 }
 
-func (s *resumableFollowSource) Agent() model.AgentKind   { return model.AgentCodex }
-func (s *resumableFollowSource) Roots() []string          { return []string{s.root} }
+func (s *resumableFollowSource) Agent() model.AgentKind { return model.AgentCodex }
+func (s *resumableFollowSource) Roots() []string        { return []string{s.root} }
+func (*resumableFollowSource) FingerprintContext(context.Context, string) (string, error) {
+	return "", nil
+}
 func (s *resumableFollowSource) CacheFingerprint() string { return "resumable-follow-v1" }
 func (s *resumableFollowSource) Discover(context.Context) ([]model.Log, error) {
 	return []model.Log{{Path: s.path}}, nil
@@ -111,8 +114,11 @@ func (s *resumableFollowSource) lastInput() (any, bool) {
 	return s.inputs[len(s.inputs)-1], true
 }
 
-func (s *indexedFollowSource) Agent() model.AgentKind   { return model.AgentCodex }
-func (s *indexedFollowSource) Roots() []string          { return []string{s.root} }
+func (s *indexedFollowSource) Agent() model.AgentKind { return model.AgentCodex }
+func (s *indexedFollowSource) Roots() []string        { return []string{s.root} }
+func (*indexedFollowSource) FingerprintContext(context.Context, string) (string, error) {
+	return "", nil
+}
 func (s *indexedFollowSource) CacheFingerprint() string { return "indexed-follow-v1" }
 func (s *indexedFollowSource) Discover(ctx context.Context) ([]model.Log, error) {
 	if err := ctx.Err(); err != nil {
@@ -169,8 +175,11 @@ func (s *indexedFollowSource) counts(path string) (int, int) {
 	return s.discovers, s.parses[path]
 }
 
-func (s *mirroredFollowSource) Agent() model.AgentKind   { return s.agent }
-func (s *mirroredFollowSource) Roots() []string          { return append([]string(nil), s.roots...) }
+func (s *mirroredFollowSource) Agent() model.AgentKind { return s.agent }
+func (s *mirroredFollowSource) Roots() []string        { return append([]string(nil), s.roots...) }
+func (*mirroredFollowSource) FingerprintContext(context.Context, string) (string, error) {
+	return "", nil
+}
 func (s *mirroredFollowSource) CacheFingerprint() string { return "mirrored-follow-v1" }
 func (s *mirroredFollowSource) Discover(ctx context.Context) ([]model.Log, error) {
 	if err := ctx.Err(); err != nil {
@@ -257,6 +266,9 @@ type cancelableSnapshotSource struct {
 
 func (s *cancelableSnapshotSource) Agent() model.AgentKind { return model.AgentCodex }
 func (s *cancelableSnapshotSource) Roots() []string        { return []string{s.root} }
+func (*cancelableSnapshotSource) FingerprintContext(context.Context, string) (string, error) {
+	return "", nil
+}
 func (s *cancelableSnapshotSource) CacheFingerprint() string {
 	return "cancelable-snapshot-v1"
 }
@@ -284,6 +296,9 @@ func (s *cancelableSnapshotSource) Reprice(*model.Session) {}
 
 func (s *cancelableRefreshSource) Agent() model.AgentKind { return model.AgentClaude }
 func (s *cancelableRefreshSource) Roots() []string        { return []string{s.root} }
+func (*cancelableRefreshSource) FingerprintContext(context.Context, string) (string, error) {
+	return "", nil
+}
 func (s *cancelableRefreshSource) CacheFingerprint() string {
 	return "cancelable-refresh-v1"
 }

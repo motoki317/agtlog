@@ -383,9 +383,10 @@ func (s *parseCountingSource) ParseContext(ctx context.Context, path string) (*m
 	return s.Source.ParseContext(ctx, path)
 }
 
-func (s diagnosticSource) Agent() model.AgentKind   { return model.AgentClaude }
-func (s diagnosticSource) CacheFingerprint() string { return "test-diagnostic-parser-v1" }
-func (s diagnosticSource) Roots() []string          { return nil }
+func (s diagnosticSource) Agent() model.AgentKind                                   { return model.AgentClaude }
+func (diagnosticSource) FingerprintContext(context.Context, string) (string, error) { return "", nil }
+func (s diagnosticSource) CacheFingerprint() string                                 { return "test-diagnostic-parser-v1" }
+func (s diagnosticSource) Roots() []string                                          { return nil }
 func (s diagnosticSource) Discover(context.Context) ([]model.Log, error) {
 	paths := make([]model.Log, 0, len(s.sessions)+len(s.errors))
 	for path := range s.sessions {

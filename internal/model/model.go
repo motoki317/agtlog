@@ -318,15 +318,17 @@ type Session struct {
 	// SourceSize is the byte length that summary parsing read. Detail loading
 	// reads no further. Zero means that the bound is unknown.
 	SourceSize int64
-	CWD        string
-	Project    string
-	Title      string
-	Models     []string
-	StartedAt  time.Time
-	UpdatedAt  time.Time
-	GitBranch  string
-	AgentPath  string
-	ParentID   string
+	// SourceVersion is the fingerprint observed inside the parsed snapshot.
+	SourceVersion string `json:",omitempty"`
+	CWD           string
+	Project       string
+	Title         string
+	Models        []string
+	StartedAt     time.Time
+	UpdatedAt     time.Time
+	GitBranch     string
+	AgentPath     string
+	ParentID      string
 	// SpawnCallID is the ID of the parent's tool call that started this
 	// subagent. Empty means that it is unknown.
 	SpawnCallID string

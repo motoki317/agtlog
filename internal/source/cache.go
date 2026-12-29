@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -62,10 +61,6 @@ const (
 	cacheTempDirName    = ".tmp"
 )
 
-type contextFingerprinter interface {
-	FingerprintContext(context.Context, string) (string, error)
-}
-
 func loadCacheDataFromRootContext(ctx context.Context, root *os.Root, adapter Source, entryPath string) ([]byte, bool) {
 	if ctx.Err() != nil || root == nil {
 		return nil, false
@@ -94,6 +89,9 @@ func loadCachedFromRootContext(ctx context.Context, root *os.Root, adapter Sourc
 	}
 	var entry cacheEntry
 	if cacheJSON.Unmarshal(data, &entry) != nil || entry.Version != cacheVersion || entry.Agent != adapter.Agent() || entry.Fingerprint != fingerprint || entry.Session == nil || entry.Session.Path != path {
+		return nil, nil, false
+	}
+	if entry.Session.SourceVersion != "" && entry.Session.SourceVersion != fingerprint {
 		return nil, nil, false
 	}
 	if !validCachedSessionTree(ctx, entry.Session) {
@@ -376,7 +374,7 @@ func (r *Registry) discoverSessionWithCacheContext(ctx context.Context, root *os
 	if root == nil {
 		return parseAndCacheToRootContext(ctx, nil, adapter, path, "", false, partMemory{})
 	}
-	fingerprint, err := sourceFingerprintContext(ctx, adapter, path)
+	fingerprint, err := adapter.FingerprintContext(ctx, path)
 	if err == nil {
 		if session, diagnostics, ok := loadCachedFromRootContext(ctx, root, adapter, path, fingerprint); ok {
 			adapter.Reprice(session)
@@ -440,8 +438,12 @@ func finalizeParsedSessionContext(ctx context.Context, root *os.Root, adapter So
 	if session != nil && session.Path != path {
 		return errors.New("parsed session path does not match discovered path")
 	}
-	if cacheable {
-		after, fingerprintErr := sourceFingerprintContext(ctx, adapter, path)
+	if cacheable && session != nil {
+		after := session.SourceVersion
+		var fingerprintErr error
+		if after == "" {
+			after, fingerprintErr = adapter.FingerprintContext(ctx, path)
+		}
 		if fingerprintErr == nil && before == after {
 			storeCachedToRootContext(ctx, root, adapter, path, after, session, diagnostics)
 		}
@@ -480,16 +482,6 @@ func parseSessionWithDiagnosticsContext(ctx context.Context, root *os.Root, adap
 	return session, nil, err
 }
 
-func sourceFingerprintContext(ctx context.Context, adapter Source, path string) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	if custom, ok := adapter.(contextFingerprinter); ok {
-		return custom.FingerprintContext(ctx, path)
-	}
-	return fileFingerprint(path)
-}
-
 func cacheNamespace(adapter Source) (string, bool) {
 	fingerprint := adapter.CacheFingerprint()
 	if fingerprint == "" {
@@ -515,15 +507,4 @@ func cacheEntryName(adapter Source, path string) string {
 func partEntryName(adapter Source, path string) string {
 	hash := sha256.Sum256([]byte("part\x00" + string(adapter.Agent()) + "\x00" + path))
 	return hex.EncodeToString(hash[:]) + ".json"
-}
-
-func fileFingerprint(path string) (string, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return "", err
-	}
-	if info.IsDir() {
-		return "", errors.New("session path is a directory")
-	}
-	return fmt.Sprintf("%d:%d", info.ModTime().UnixNano(), info.Size()), nil
 }

@@ -21,10 +21,11 @@ type gatedSource struct {
 	gates    map[string]chan struct{}
 }
 
-func (gatedSource) Agent() model.AgentKind   { return model.AgentCodex }
-func (gatedSource) Roots() []string          { return nil }
-func (gatedSource) CacheFingerprint() string { return "" }
-func (gatedSource) Reprice(*model.Session)   {}
+func (gatedSource) Agent() model.AgentKind                                     { return model.AgentCodex }
+func (gatedSource) Roots() []string                                            { return nil }
+func (gatedSource) FingerprintContext(context.Context, string) (string, error) { return "", nil }
+func (gatedSource) CacheFingerprint() string                                   { return "" }
+func (gatedSource) Reprice(*model.Session)                                     {}
 func (s gatedSource) Discover(context.Context) ([]model.Log, error) {
 	return s.paths, s.listErr
 }

@@ -593,7 +593,10 @@ type blockingParseSource struct {
 	parseDone    chan struct{}
 }
 
-func (s blockingParseSource) Agent() model.AgentKind   { return model.AgentClaude }
+func (s blockingParseSource) Agent() model.AgentKind { return model.AgentClaude }
+func (blockingParseSource) FingerprintContext(context.Context, string) (string, error) {
+	return "", nil
+}
 func (s blockingParseSource) CacheFingerprint() string { return "test-blocking-parser-v1" }
 func (s blockingParseSource) Roots() []string          { return nil }
 func (s blockingParseSource) Discover(context.Context) ([]model.Log, error) {
@@ -617,9 +620,10 @@ type reconcilingSource struct {
 	releaseDiscovery chan struct{}
 }
 
-func (s *reconcilingSource) Agent() model.AgentKind   { return model.AgentClaude }
-func (s *reconcilingSource) CacheFingerprint() string { return "test-reconciling-parser-v1" }
-func (s *reconcilingSource) Roots() []string          { return []string{s.root} }
+func (s *reconcilingSource) Agent() model.AgentKind                                   { return model.AgentClaude }
+func (*reconcilingSource) FingerprintContext(context.Context, string) (string, error) { return "", nil }
+func (s *reconcilingSource) CacheFingerprint() string                                 { return "test-reconciling-parser-v1" }
+func (s *reconcilingSource) Roots() []string                                          { return []string{s.root} }
 func (s *reconcilingSource) Discover(ctx context.Context) ([]model.Log, error) {
 	s.discovers++
 	close(s.discoveryStarted)
@@ -642,8 +646,9 @@ func (s *reconcilingSource) ParseContext(_ context.Context, path string) (*model
 }
 func (s *reconcilingSource) Reprice(*model.Session) {}
 
-func (s staticSource) Agent() model.AgentKind   { return s.session.Agent }
-func (s staticSource) CacheFingerprint() string { return "test-static-parser-v1" }
+func (s staticSource) Agent() model.AgentKind                                   { return s.session.Agent }
+func (staticSource) FingerprintContext(context.Context, string) (string, error) { return "", nil }
+func (s staticSource) CacheFingerprint() string                                 { return "test-static-parser-v1" }
 func (s staticSource) Roots() []string {
 	if s.rootsCalls != nil {
 		*s.rootsCalls++

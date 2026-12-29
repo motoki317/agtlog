@@ -19,6 +19,9 @@ func (source benchmarkFollowSource) Agent() model.AgentKind { return model.Agent
 func (source benchmarkFollowSource) Roots() []string {
 	return append([]string(nil), source.roots...)
 }
+func (benchmarkFollowSource) FingerprintContext(context.Context, string) (string, error) {
+	return "", nil
+}
 func (benchmarkFollowSource) CacheFingerprint() string { return "benchmark-follow-v1" }
 func (source benchmarkFollowSource) Discover(context.Context) ([]model.Log, error) {
 	var logs []model.Log

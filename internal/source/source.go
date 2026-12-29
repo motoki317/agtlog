@@ -10,6 +10,7 @@ type Source interface {
 	Agent() model.AgentKind
 	Roots() []string
 	CacheFingerprint() string
+	FingerprintContext(context.Context, string) (string, error)
 	Discover(context.Context) ([]model.Log, error)
 	ParseContext(context.Context, string) (*model.Session, error)
 	Reprice(*model.Session)

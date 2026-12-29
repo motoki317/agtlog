@@ -13,7 +13,10 @@ type ownershipTestSource struct {
 	sessions map[string]*model.Session
 }
 
-func (s ownershipTestSource) Agent() model.AgentKind   { return model.AgentClaude }
+func (s ownershipTestSource) Agent() model.AgentKind { return model.AgentClaude }
+func (ownershipTestSource) FingerprintContext(context.Context, string) (string, error) {
+	return "", nil
+}
 func (s ownershipTestSource) CacheFingerprint() string { return "test-ownership-parser-v1" }
 func (s ownershipTestSource) Roots() []string          { return nil }
 func (s ownershipTestSource) Discover(context.Context) ([]model.Log, error) {

@@ -43,6 +43,11 @@ The exception is a Codex [counter segment](./20260905-codex-counter-segments.md)
 does not reconcile with its cumulative total. Its `Requests` entries are aggregates, which the
 [context-length tier rule](./20261008-context-length-price-tiers.md) prices at base rates.
 
+Every adapter supplies its own `FingerprintContext`. File adapters check the fingerprint again
+after parsing. An adapter with a transactional snapshot returns its actual fingerprint in
+`Session.SourceVersion` instead. Looking up a version prepared during discovery twice cannot
+prove which snapshot a later read saw. A mismatch skips the cache write.
+
 Every source adapter implements the required `Source.Reprice` method. Discovery calls it immediately
 after a summary cache hit, before graph linking and cross-session ownership attribution. A missing
 implementation is therefore a compile error, not zero prices.

@@ -517,7 +517,7 @@ func (r *Registry) refresh(ctx context.Context, changed []logPath, followed foll
 		if save {
 			log.saved = time.Now()
 			var fingerprintErr error
-			before, fingerprintErr = sourceFingerprintContext(ctx, adapter, path)
+			before, fingerprintErr = adapter.FingerprintContext(ctx, path)
 			cacheable = fingerprintErr == nil
 			if ctx.Err() != nil {
 				break
