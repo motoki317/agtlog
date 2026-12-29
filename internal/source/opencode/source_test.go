@@ -174,7 +174,7 @@ func TestClassicAndConverted(t *testing.T) {
 		events[7].Kind != model.EventUsage || events[8].Kind != model.EventSystem || s.TotalUsage().TotalTokens() != 13 {
 		t.Fatal(events, s.Messages, s.Requests)
 	}
-	must(t, db.Exec(`UPDATE part SET data='{"type":"text","text":"Changed"}' WHERE id='b'`))
+	must(t, db.Exec(`UPDATE part SET time_updated=3000,data='{"type":"text","text":"Changed"}' WHERE id='b'`))
 	if s := discover(t, r, 2)[1]; s.Title != "Changed" {
 		t.Fatal("cached old layout", s.Title)
 	}
@@ -193,7 +193,7 @@ func TestClassicAndConverted(t *testing.T) {
 			t.Fatalf("request %d changed on conversion", i)
 		}
 	}
-	must(t, db.Exec(`UPDATE session_message SET data='{"reason":"auto","tokens":{"input":7},"model":{"id":"lamp"}}' WHERE id='mark'`))
+	must(t, db.Exec(`UPDATE session_message SET time_updated=3000,data='{"reason":"auto","tokens":{"input":7},"model":{"id":"lamp"}}' WHERE id='mark'`))
 	if got := discover(t, r, 1)[0].OwnedUsage().TotalTokens(); got != 12 {
 		t.Fatal(got)
 	}
@@ -223,7 +223,7 @@ func TestMirrorForkAndMissingSequence(t *testing.T) {
 	if !found {
 		t.Fatal("lost the fork")
 	}
-	must(t, db.Exec(`UPDATE session_message SET data=replace(data,'"On"','"Off"')`))
+	must(t, db.Exec(`UPDATE session_message SET time_updated=3000,data=replace(data,'"On"','"Off"')`))
 	sessions = discover(t, r, 3)
 	var changed bool
 	for _, s := range sessions {
@@ -340,5 +340,30 @@ func TestPollKeepsUnreadableDatabaseWithoutHidingDeletions(t *testing.T) {
 	must(t, working.Exec(`DELETE FROM session_v2`))
 	if scan() == nil || adapter.LogRemoved(t.Context(), filepath.Join(first, "active")) || !adapter.LogRemoved(t.Context(), filepath.Join(second, "active")) {
 		t.Fatal("a partial poll must establish removal separately in each database")
+	}
+}
+
+func TestOnlyChangedUnsequencedSessionRefreshes(t *testing.T) {
+	path, db := database(t, current+`
+ INSERT INTO session_v2 VALUES ('a',NULL,'','',1,2,NULL),('b',NULL,'','',1,2,NULL);
+ INSERT INTO session_message VALUES ('m','a','assistant',1,1,2,'{}');
+ INSERT INTO session_part VALUES ('m','a',0,'text',NULL,1,2,'{}');`)
+	adapter := opencode.NewSource(cost.Calculator{}, []string{path})
+	poll := func() map[string]string {
+		versions := map[string]string{}
+		must(t, adapter.VisitLogs(t.Context(), func(l model.Log) { versions[filepath.Base(l.Path)] = l.Revision }))
+		return versions
+	}
+	before := poll()
+	for _, q := range []string{`UPDATE session_part SET time_updated=3`, `INSERT INTO session_message VALUES ('n','a','user',2,2,2,'{}')`, `DELETE FROM session_part`} {
+		must(t, db.Exec(q))
+		after := poll()
+		if after["b"] != before["b"] {
+			t.Fatal("unrelated session refreshed")
+		}
+		if after["a"] == before["a"] {
+			t.Fatal("missed", q)
+		}
+		before = after
 	}
 }

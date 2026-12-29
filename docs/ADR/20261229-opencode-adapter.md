@@ -64,9 +64,9 @@ agtlog reads only the seven tables for sessions, messages, parts, and sequences 
 `session_v2`, `message`, `part`, `session_message`, `session_part`, and `event_sequence`), and only
 named columns. It disables views (`DBCONFIG_ENABLE_VIEW`) and opens no path or URI from a row.
 
-A session counts as changed if any header in its tree or its `event_sequence` number changed. One
-query checks all sessions when the files change, or while the file modification time is less than
-two seconds old.
+agtlog checks each tree’s headers and event sequences. Without a sequence, it checks the row
+count and latest update time of each message and part table for that session. It runs this query
+when the files change or their modification time is less than two seconds old.
 
 ## Count the usage
 

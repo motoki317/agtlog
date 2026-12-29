@@ -76,6 +76,7 @@ func readCatalog(db *sqlite3.Conn, path string, stamp sqlitelog.Version) (*catal
 		seq = "e.seq"
 		join = " LEFT JOIN event_sequence e ON e.aggregate_id=s.id"
 	}
+	seq = "coalesce(" + seq + "," + c.contentVersionSQL() + ")"
 	rows, _, err := db.Prepare(`SELECT s.rowid,s.` + strings.Join(headerColumns, ",s.") + "," + seq +
 		" FROM " + c.header + " s" + join + " ORDER BY s.id")
 	if err != nil {
@@ -94,9 +95,6 @@ func readCatalog(db *sqlite3.Conn, path string, stamp sqlitelog.Version) (*catal
 			continue
 		}
 		sequence := rows.ColumnText(8)
-		if sequence == "" {
-			sequence = fmt.Sprint(stamp)
-		}
 		n.revision = fmt.Sprintf("%q %q %d %d %q %q %q %q\n", n.id, n.parentID, n.created, n.updated, n.cwd, n.title, n.revert, sequence)
 		c.nodes[n.id] = n
 		ordered = append(ordered, n)
@@ -140,4 +138,21 @@ func (c *catalog) link(ordered []*node) {
 	if count != len(ordered) {
 		c.issue = errors.Join(c.issue, errors.New("cycle in OpenCode session parents"))
 	}
+}
+
+// Without a sequence, a rewrite that preserves both count and maximum
+// time_updated (including two edits in one millisecond) can go unnoticed.
+func (c *catalog) contentVersionSQL() string {
+	stamp := func(table string) string {
+		if !c.tables[table] {
+			return "''"
+		}
+		return `(SELECT printf('%d:%d',count(*),max(time_updated)) FROM ` + table + ` WHERE session_id=s.id)`
+	}
+	projected := `'p:'||` + stamp("session_message") + `||':'||` + stamp("session_part")
+	if c.header == "session_v2" || !c.tables["message"] {
+		return projected
+	}
+	return `CASE WHEN EXISTS(SELECT 1 FROM message WHERE session_id=s.id)
+ THEN 'm:'||` + stamp("message") + `||':'||` + stamp("part") + ` ELSE ` + projected + ` END`
 }

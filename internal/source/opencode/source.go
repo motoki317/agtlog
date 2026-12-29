@@ -33,7 +33,7 @@ func NewSource(calculator cost.Calculator, databases []string) *Source {
 
 func (*Source) Agent() model.AgentKind           { return model.AgentOpenCode }
 func (s *Source) Roots() []string                { return slices.Clone(s.roots) }
-func (*Source) CacheFingerprint() string         { return "opencode-1" }
+func (*Source) CacheFingerprint() string         { return "opencode-2" }
 func (s *Source) Reprice(session *model.Session) { s.calculator.ApplySession(session) }
 
 type store struct {
