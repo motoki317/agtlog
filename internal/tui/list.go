@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/motoki317/agtlog/internal/agents"
 	"github.com/motoki317/agtlog/internal/model"
 )
@@ -468,52 +469,41 @@ func (m *Model) topFrame() frame {
 	return f.fit()
 }
 
-// filterRow narrows every tab of the top screen.
 func (m *Model) filterRow() controlRow {
-	st := m.styles
-	row := pinned(m.filterControl())
+	// Reserve the clear button even before typing so refresh stays put.
+	clear := control{text: " ", styled: " "}
 	if m.filter != "" {
-		row = append(row, st.button("×", func(m *Model) { m.setFilter("") }))
-		row[1].gap = 1
+		clear = m.styles.button("×", func(m *Model) { m.setFilter("") })
 	}
-	if len(m.agents) > 1 {
-		choose := func(name string, kind model.AgentKind) {
-			row = append(row, st.choice(name, m.agent == kind, func(m *Model) {
-				m.agent = kind
-				m.refilter()
-			}))
-		}
-		label := st.label("agent")
-		if m.filter == "" {
-			label.gap += 2 // The place of the ×.
-		}
-		row = append(row, label)
-		choose("all", "")
-		for _, kind := range m.agents {
-			choose(string(kind), kind)
-		}
-	}
+	clear.gap = 1
+	width := m.width - 2 - 1 - clear.width()
 	if m.watchingRoots == 0 && !m.discoveryLoading {
-		refresh := st.button("↻ refresh", nil)
+		refresh := m.styles.button("↻ refresh", nil)
 		refresh.run = (*Model).refresh
-		row = append(row, refresh)
+		return pinned(m.filterControl(width-refresh.width()), clear, refresh)
 	}
-	return row
+	return pinned(m.filterControl(width), clear)
 }
 
-// filterControl has no caret: typing appends to the text, and a long text shows
-// its end.
-func (m *Model) filterControl() control {
-	const label, placeholder = "filter ", "agent, project, or title"
-	inner := m.width - 2
-	width := max(2, min(inner-len(label)-3, max(len(placeholder), min(inner/4, 40))))
+func (m *Model) filterControl(width int) control {
+	const placeholder = "agent, project, or title"
+	label := "filter "
+	if width < len(label)+2 {
+		label = ""
+	}
+	width = max(2, width-len(label))
 	st := m.styles
 	field, cursor := st.row.Underline(true), st.row.Reverse(true)
 	text, style := m.filter, field
 	if text == "" {
 		text, style = placeholder, st.muted.Underline(true)
 	} else if over := cells.StringWidth(text) - (width - 1); over > 0 {
-		text = cells.TruncateLeft(text, over+1, "…")
+		for over >= 0 && text != "" {
+			cluster, size := ansi.FirstGraphemeCluster(text, cells)
+			text = text[len(cluster):]
+			over -= size
+		}
+		text = "…" + text
 	}
 	at := cells.StringWidth(text)
 	if m.filter == "" {

@@ -394,10 +394,11 @@ func TestFocusStartsAtTheNewestRowOrElseAtTheTop(t *testing.T) {
 		title  string
 	}{
 		{[]tea.Msg{row(1), use(filterField), "i"}, 0, "Mike"}, // Still listed.
-		{[]tea.Msg{row(1), use("codex")}, 0, "Zulu"},
-		{[]tea.Msg{row(0), use("claude")}, 1, "Alpha"},
-		{[]tea.Msg{row(0), use("Cost"), use("claude"), use("Sessions")}, 1, "Alpha"},
-		{[]tea.Msg{use("TITLE"), last, use("claude")}, 0, "Alpha"},
+		{[]tea.Msg{row(1), use(filterField), "codex"}, 0, "Zulu"},
+		{[]tea.Msg{row(0), use(filterField), "claude"}, 1, "Alpha"},
+		{[]tea.Msg{row(0), use("Cost"), use(filterField), "claude", use("Sessions")}, 1, "Alpha"},
+		{[]tea.Msg{use("TITLE"), last, use(filterField), "claude"}, 0, "Alpha"},
+		{[]tea.Msg{row(1), source.SessionUpdate{RemovedPaths: []string{found.sessions[0].Path}}}, 0, "Mike"},
 	} {
 		if m := send(found, test.inputs...); m.cursor != test.row || m.visible[m.cursor].Title != test.title {
 			t.Errorf("%v: row %d %q, want row %d %q", test.inputs, m.cursor, m.visible[m.cursor].Title, test.row, test.title)

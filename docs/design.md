@@ -62,7 +62,7 @@ glyph measures other than one cell. Use ASCII `!`, not an emoji-width warning si
 
 ## Color and emphasis
 
-Color must have a counterpart in text, glyphs or layout. Bracket the chosen tab or agent, mark a
+Color must have a counterpart in text, glyphs or layout. Bracket the chosen tab, mark a
 checkbox with `x`, and underline the filter field. Use the key-hint color for a control that runs a
 command, and the plain color for an unselected choice. In a control row, mute only the
 labels, so that muted text is never a control.
@@ -84,7 +84,7 @@ Show one value per line, with its label, in groups that a blank line separates: 
 times, then the total cost. Leave out an empty value. Show the start and the last update with their age,
 then the duration between them in at most two units. Show the cost only as the total, which equals the
 `total` row of Cost, and say in words when a model has no price. The top Overview, like Sessions and
-Cost, covers the sessions that the filters leave visible.
+Cost, covers the sessions that the filter leaves visible.
 
 ## Session list
 

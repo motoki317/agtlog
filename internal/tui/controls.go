@@ -21,6 +21,8 @@ type control struct {
 
 func (c control) hide() control { return control{text: c.text, hidden: true} }
 
+func (c control) width() int { return c.gap + cells.StringWidth(c.text) }
+
 type controlRow []control
 
 const controlGap = 2
@@ -38,10 +40,6 @@ func newControl(name, text string, style lipgloss.Style, run func(*Model)) contr
 	return control{name: name, text: text, styled: style.Render(text), gap: controlGap, run: act(run)}
 }
 
-func (s styles) label(text string) control {
-	return control{text: text, styled: s.muted.Render(text), gap: controlGap}
-}
-
 func (s styles) heading(text string) control {
 	return control{text: text, styled: s.title.Render(text), gap: controlGap}
 }
@@ -57,44 +55,29 @@ func (s styles) checkbox(name string, checked bool, run func(*Model)) control {
 	return newControl(name, "[ ] "+name, s.row, run)
 }
 
-func (s styles) choice(name string, chosen bool, run func(*Model)) control {
-	if chosen {
-		return newControl(name, "["+name+"]", s.title, run)
-	}
-	return newControl(name, name, s.row, run)
-}
-
 func (s styles) tabs(active int, names ...string) controlRow {
 	row := make(controlRow, len(names))
 	for i, name := range names {
-		row[i] = s.choice(name, i == active, func(m *Model) { m.openTab(i) })
+		text, style := name, s.row
+		if i == active {
+			text, style = "["+name+"]", s.title
+		}
+		row[i] = newControl(name, text, style, func(m *Model) { m.openTab(i) })
 	}
 	return row
 }
 
-// wrap breaks the row into lines of width cells. A label moves to the next line
-// together with its controls when they fit there.
 func (row controlRow) wrap(width int) []controlRow {
 	var lines []controlRow
 	x := 0
 	for i, c := range row {
-		end := i + 1
-		for c.run == nil && end < len(row) && row[end].run != nil {
-			end++
-		}
-		need := 0
-		for _, c := range row[i:end] {
-			need += c.gap + cells.StringWidth(c.text)
-		}
-		if row[0].gap-c.gap+need > width {
-			need = c.gap + cells.StringWidth(c.text)
-		}
+		need := c.width()
 		if i == 0 || x+need > width {
 			lines = append(lines, nil)
 			x = row[0].gap - c.gap
 		}
 		lines[len(lines)-1] = append(lines[len(lines)-1], c)
-		x += c.gap + cells.StringWidth(c.text)
+		x += need
 	}
 	return lines
 }

@@ -14,11 +14,11 @@ Use the pointer or the arrow keys. Each works alone, and a click does the same a
 
 ## Reach the controls with the keys
 
-Filters, checkboxes, and column headers stand above the rows. Press `↑` on the first row, or `←` on a row that is not unfolded, to move there. `←` and `→` walk along the controls, and `enter` presses the focused one. `↓` or `esc` returns to the row where you were. `? help` comes after the topmost control.
+The filter, checkboxes, and column headers stand above the rows. Press `↑` on the first row, or `←` on a row that is not unfolded, to move there. `←` and `→` walk along the controls, and `enter` presses the focused one. `↓` or `esc` returns to the row where you were. `? help` comes after the topmost control.
 
 ## Filter sessions
 
-Click the filter field and type. The filter matches the agent, the project, and the title, and it applies to Overview, Sessions, and Cost. `enter` or `esc` returns to the rows and keeps the filter. A second `esc`, or `×`, clears it. The agent choice next to the field limits all three tabs to one agent.
+Click the filter field and type. The filter matches the agent, the project, and the title, and it applies to Overview, Sessions, and Cost. `enter` or `esc` returns to the rows and keeps the filter. A second `esc`, or `×`, clears it.
 
 ## Sort a table
 

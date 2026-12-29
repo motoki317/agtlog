@@ -27,7 +27,8 @@ const (
 )
 
 func (s styles) dimensions(view *viewState, offered model.Dimensions) controlRow {
-	row := pinned(s.label("group by"))
+	const label = "group by"
+	row := pinned(control{text: label, styled: s.muted.Render(label)})
 	for _, dimension := range dimensions {
 		if offered&dimension.by != 0 {
 			row = append(row, s.checkbox(dimension.name, view.by&dimension.by != 0, func(m *Model) {

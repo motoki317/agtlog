@@ -12,7 +12,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/motoki317/agtlog/internal/agents"
 	"github.com/motoki317/agtlog/internal/model"
 	"github.com/motoki317/agtlog/internal/source"
 	"github.com/motoki317/agtlog/internal/source/jsonl"
@@ -34,10 +33,8 @@ type Model struct {
 	registry      *source.Registry
 	sessions      []*model.Session
 	visible       []*model.Session
-	costs         costTable         // The total comes first. Empty on Sessions.
-	text          []renderedRow     // What a passive top screen shows.
-	agents        []model.AgentKind // The choices of the agent filter.
-	agent         model.AgentKind
+	costs         costTable     // The total comes first. Empty on Sessions.
+	text          []renderedRow // What a passive top screen shows.
 	filter        string
 	detail        detailScreen
 	detailStack   []detailScreen
@@ -1161,33 +1158,20 @@ func (m *Model) syncList(place anchor) {
 }
 
 func (m *Model) applyFilter() {
-	listed := map[model.AgentKind]bool{m.agent: true}
-	candidates := make([]*model.Session, 0, len(m.sessions))
-	for _, session := range m.sessions {
-		listed[session.Agent] = true
-		if m.agent == "" || session.Agent == m.agent {
-			candidates = append(candidates, session)
-		}
-	}
-	m.agents = nil
-	for _, definition := range agents.All() {
-		if listed[definition.Kind] {
-			m.agents = append(m.agents, definition.Kind)
-		}
-	}
-	m.visible = candidates
 	query := model.SessionFilterQuery(m.filter)
 	if query == "" {
+		// An update changes m.sessions in place before it asks which row has the focus.
+		m.visible = slices.Clone(m.sessions)
 		return
 	}
-	haystacks := make([]string, len(candidates))
-	for index, session := range candidates {
+	haystacks := make([]string, len(m.sessions))
+	for index, session := range m.sessions {
 		haystacks[index] = model.SessionFilterText(session)
 	}
 	matches := fuzzy.FindNoSort(query, haystacks)
 	m.visible = make([]*model.Session, len(matches))
 	for index, match := range matches {
-		m.visible[index] = candidates[match.Index]
+		m.visible[index] = m.sessions[match.Index]
 	}
 }
 
