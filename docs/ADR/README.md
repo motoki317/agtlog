@@ -73,3 +73,4 @@ links to the later record, and the later record names what it replaces.
 | 2026-12-24 | [Cache limit](./20261224-cache-limit.md) | Remove cache entries unused for 30 days, then the least recently used beyond 256 MB |
 | 2026-12-29 | [Partial mirrors](./20261229-partial-mirrors.md) | Count a shared request once across diverged copies of an agy conversation |
 | 2026-12-29 | [Pi adapter](./20261229-pi-adapter.md) | Show every branch of a session in file order, take the logged cost, and read the subagents of the shipped example extension |
+| 2026-12-29 | [OpenCode adapter](./20261229-opencode-adapter.md) | Read the live SQLite database without a lock or a write, let the newest tables decide which sessions exist, and count only usage that still has a row |
