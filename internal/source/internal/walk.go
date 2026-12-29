@@ -20,7 +20,7 @@ func FileLog(path string, info fs.FileInfo) model.Log {
 // and passes over each directory that skip names. An entry that cannot be read
 // does not hide the others: its error is part of the result. An entry that is
 // gone is no error, because agents delete logs while agtlog runs.
-func WalkJSONL(ctx context.Context, roots []string, skip func(name string) bool, visit func(model.Log)) error {
+func WalkJSONL(ctx context.Context, roots []string, skip func(root, path string) bool, visit func(model.Log)) error {
 	var failures []error
 	for _, root := range roots {
 		_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
@@ -30,7 +30,7 @@ func WalkJSONL(ctx context.Context, roots []string, skip func(name string) bool,
 			switch {
 			case err != nil:
 			case entry.IsDir():
-				if skip != nil && path != root && skip(entry.Name()) {
+				if skip != nil && path != root && skip(root, path) {
 					return fs.SkipDir
 				}
 				return nil
@@ -52,7 +52,7 @@ func WalkJSONL(ctx context.Context, roots []string, skip func(name string) bool,
 	return errors.Join(failures...)
 }
 
-func JSONLLogs(ctx context.Context, roots []string, skip func(name string) bool, keep func(path string) bool) ([]model.Log, error) {
+func JSONLLogs(ctx context.Context, roots []string, skip func(root, path string) bool, keep func(path string) bool) ([]model.Log, error) {
 	var logs []model.Log
 	err := WalkJSONL(ctx, roots, skip, func(log model.Log) {
 		if keep == nil || keep(log.Path) {

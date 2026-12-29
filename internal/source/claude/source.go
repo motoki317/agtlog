@@ -40,7 +40,7 @@ func (s Source) CacheFingerprint() string {
 
 func (s Source) Discover(ctx context.Context) ([]model.Log, error) {
 	return sourceinternal.JSONLLogs(ctx, s.roots,
-		func(directory string) bool { return directory == "subagents" },
+		func(_, path string) bool { return filepath.Base(path) == "subagents" },
 		func(path string) bool { return !isLegacyAgentFile(path) })
 }
 
