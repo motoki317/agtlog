@@ -16,7 +16,8 @@ took 0.2 seconds, and the rescans used about a tenth of a core on an idle machin
 
 # Decision
 
-We follow the logs with a poll only. It compares the modification time and the size of each log once
+We poll each log for a version change. A file version includes modification time and size. An
+adapter can report a revision too, for example a database sequence. We normally poll once
 a second. After a slow scan it rests 50 times as long as the scan took, so it uses at most about two
 percent of a core.
 

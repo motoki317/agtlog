@@ -596,8 +596,8 @@ type blockingParseSource struct {
 func (s blockingParseSource) Agent() model.AgentKind   { return model.AgentClaude }
 func (s blockingParseSource) CacheFingerprint() string { return "test-blocking-parser-v1" }
 func (s blockingParseSource) Roots() []string          { return nil }
-func (s blockingParseSource) Discover(context.Context) ([]string, error) {
-	return []string{"session.jsonl"}, nil
+func (s blockingParseSource) Discover(context.Context) ([]model.Log, error) {
+	return []model.Log{{Path: "session.jsonl"}}, nil
 }
 func (s blockingParseSource) Parse(path string) (*model.Session, error) {
 	close(s.parseStarted)
@@ -620,7 +620,7 @@ type reconcilingSource struct {
 func (s *reconcilingSource) Agent() model.AgentKind   { return model.AgentClaude }
 func (s *reconcilingSource) CacheFingerprint() string { return "test-reconciling-parser-v1" }
 func (s *reconcilingSource) Roots() []string          { return []string{s.root} }
-func (s *reconcilingSource) Discover(ctx context.Context) ([]string, error) {
+func (s *reconcilingSource) Discover(ctx context.Context) ([]model.Log, error) {
 	s.discovers++
 	close(s.discoveryStarted)
 	select {
@@ -628,7 +628,7 @@ func (s *reconcilingSource) Discover(ctx context.Context) ([]string, error) {
 		return nil, ctx.Err()
 	case <-s.releaseDiscovery:
 	}
-	return []string{filepath.Join(s.root, "session.jsonl")}, nil
+	return []model.Log{{Path: filepath.Join(s.root, "session.jsonl")}}, nil
 }
 func (s *reconcilingSource) Parse(path string) (*model.Session, error) {
 	id, title := "session-a", "Initial"
@@ -650,8 +650,8 @@ func (s staticSource) Roots() []string {
 	}
 	return append([]string(nil), s.roots...)
 }
-func (s staticSource) Discover(context.Context) ([]string, error) {
-	return []string{"session.jsonl"}, nil
+func (s staticSource) Discover(context.Context) ([]model.Log, error) {
+	return []model.Log{{Path: "session.jsonl"}}, nil
 }
 func (s staticSource) Parse(path string) (*model.Session, error) {
 	session := *s.session

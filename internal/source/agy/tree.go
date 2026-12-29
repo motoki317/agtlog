@@ -9,12 +9,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 
 	"github.com/motoki317/agtlog/internal/logfile"
 	"github.com/motoki317/agtlog/internal/model"
+	sourceinternal "github.com/motoki317/agtlog/internal/source/internal"
 	"github.com/motoki317/agtlog/internal/source/jsonl"
 )
 
@@ -47,7 +47,7 @@ type conversationNode struct {
 }
 
 type claimForest struct {
-	candidates []string
+	candidates []model.Log
 	nodes      map[string]*conversationNode
 	parents    map[string]subagentClaim
 }
@@ -82,12 +82,12 @@ func (s Source) forest(ctx context.Context, brain string) (*claimForest, error) 
 	return readForest(ctx, brain)
 }
 
-func (s Source) Discover(ctx context.Context) ([]string, error) {
+func (s Source) Discover(ctx context.Context) ([]model.Log, error) {
 	ctx, err := s.PrepareDiscoveryContext(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var paths []string
+	var logs []model.Log
 	var failures []error
 	for _, brain := range s.roots {
 		forest, err := s.forest(ctx, brain)
@@ -95,17 +95,18 @@ func (s Source) Discover(ctx context.Context) ([]string, error) {
 			failures = append(failures, err)
 			continue
 		}
-		for _, id := range forest.candidates {
+		for _, log := range forest.candidates {
+			id := log.Path
 			if _, claimed := forest.parents[id]; !claimed || forest.nodes[id] == nil {
-				paths = append(paths, filepath.Join(brain, id, transcriptName))
+				log.Path = filepath.Join(brain, id, transcriptName)
+				logs = append(logs, log)
 			}
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	slices.Sort(paths)
-	return paths, errors.Join(failures...)
+	return sourceinternal.SortLogs(logs), errors.Join(failures...)
 }
 
 func (s Source) AffectedPathContext(ctx context.Context, path string) (string, error) {
@@ -174,7 +175,7 @@ func readForest(ctx context.Context, brain string) (*claimForest, error) {
 		if err != nil {
 			// Let the registry report unreadable conversations beside readable ones.
 			if !errors.Is(err, os.ErrNotExist) {
-				forest.candidates = append(forest.candidates, id)
+				forest.candidates = append(forest.candidates, model.Log{Path: id})
 			}
 			continue
 		}
@@ -182,10 +183,10 @@ func readForest(ctx context.Context, brain string) (*claimForest, error) {
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 		case err != nil:
-			forest.candidates = append(forest.candidates, id)
+			forest.candidates = append(forest.candidates, model.Log{Path: id})
 		case info.Mode().IsRegular():
 			found, stamps := readClaims(ctx, conversation, id)
-			forest.candidates = append(forest.candidates, id)
+			forest.candidates = append(forest.candidates, sourceinternal.FileLog(id, info))
 			forest.nodes[id] = &conversationNode{sidecars: stamps}
 			claims = append(claims, found...)
 		}

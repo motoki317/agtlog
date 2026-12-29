@@ -17,6 +17,15 @@ const (
 	AgentFreeHand AgentKind = "freehand"
 )
 
+// Log identifies one independently refreshable input. Revision distinguishes
+// versions that share a modification time and size, such as database commits.
+type Log struct {
+	Path     string
+	Modified time.Time
+	Size     int64
+	Revision string
+}
+
 type Usage struct {
 	Model                 string
 	InputTokens           int64

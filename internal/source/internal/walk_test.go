@@ -4,11 +4,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"testing"
+
+	"github.com/motoki317/agtlog/internal/model"
 )
 
-func TestJSONLPathsPassesOverWhatItCannotRead(t *testing.T) {
+func TestJSONLLogsPassesOverWhatItCannotRead(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads every directory")
 	}
@@ -29,12 +31,12 @@ func TestJSONLPathsPassesOverWhatItCannotRead(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
 
 	roots := []string{filepath.Join(root, "missing"), root}
-	paths, err := JSONLPaths(context.Background(), roots, func(name string) bool { return name == "skipped" }, nil)
+	paths, err := JSONLLogs(context.Background(), roots, func(name string) bool { return name == "skipped" }, nil)
 
-	if want := []string{filepath.Join(root, "a", "one.jsonl"), filepath.Join(root, "z", "four.jsonl")}; !reflect.DeepEqual(paths, want) {
-		t.Fatalf("JSONLPaths() = %v, want %v", paths, want)
+	if want := []string{filepath.Join(root, "a", "one.jsonl"), filepath.Join(root, "z", "four.jsonl")}; !slices.EqualFunc(paths, want, func(log model.Log, path string) bool { return log.Path == path }) {
+		t.Fatalf("JSONLLogs() = %v, want %v", paths, want)
 	}
 	if err == nil {
-		t.Fatalf("JSONLPaths() error = %v, want the locked directory", err)
+		t.Fatalf("JSONLLogs() error = %v, want the locked directory", err)
 	}
 }

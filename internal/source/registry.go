@@ -210,12 +210,8 @@ func (r *Registry) discoverSessionsWithDiagnostics(ctx context.Context, digests 
 			failures = append(failures, err)
 			diagnostics = append(diagnostics, listingDiagnostics(adapter.Agent(), err)...)
 		}
-		for _, path := range paths {
-			item := job{source: adapter, path: path}
-			if info, err := os.Lstat(path); err == nil {
-				item.modified = info.ModTime()
-			}
-			pending = append(pending, item)
+		for _, log := range paths {
+			pending = append(pending, job{source: adapter, path: log.Path, modified: log.Modified})
 		}
 	}
 	if len(pending) == 0 && len(failures) > 0 {

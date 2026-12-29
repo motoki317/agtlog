@@ -38,8 +38,8 @@ func (s Source) CacheFingerprint() string {
 	return "claude-parser-v25"
 }
 
-func (s Source) Discover(ctx context.Context) ([]string, error) {
-	return sourceinternal.JSONLPaths(ctx, s.roots,
+func (s Source) Discover(ctx context.Context) ([]model.Log, error) {
+	return sourceinternal.JSONLLogs(ctx, s.roots,
 		func(directory string) bool { return directory == "subagents" },
 		func(path string) bool { return !isLegacyAgentFile(path) })
 }

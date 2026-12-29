@@ -144,12 +144,12 @@ type graphSource struct {
 func (s graphSource) Agent() model.AgentKind   { return model.AgentCodex }
 func (s graphSource) Roots() []string          { return []string{"/fictional"} }
 func (s graphSource) CacheFingerprint() string { return "test-graph-parser-v1" }
-func (s graphSource) Discover(context.Context) ([]string, error) {
-	paths := make([]string, 0, len(s.sessions))
+func (s graphSource) Discover(context.Context) ([]model.Log, error) {
+	paths := make([]model.Log, 0, len(s.sessions))
 	for path := range s.sessions {
-		paths = append(paths, path)
+		paths = append(paths, model.Log{Path: path})
 	}
-	sort.Strings(paths)
+	sort.Slice(paths, func(i, j int) bool { return paths[i].Path < paths[j].Path })
 	return paths, nil
 }
 func (s graphSource) Parse(path string) (*model.Session, error) { return s.sessions[path], nil }
@@ -202,8 +202,8 @@ func (s *countingSource) FingerprintContext(_ context.Context, path string) (str
 	}
 	return s.CacheFingerprint() + "\x00" + fingerprint, nil
 }
-func (s *countingSource) Discover(context.Context) ([]string, error) {
-	return []string{s.path}, nil
+func (s *countingSource) Discover(context.Context) ([]model.Log, error) {
+	return []model.Log{{Path: s.path}}, nil
 }
 func (s *countingSource) Parse(path string) (*model.Session, error) {
 	s.parses++

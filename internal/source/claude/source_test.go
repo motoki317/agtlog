@@ -5,10 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/motoki317/agtlog/internal/cost"
+	"github.com/motoki317/agtlog/internal/model"
 )
 
 // tempRoot resolves symlinks in t.TempDir, because NewSource stores canonical
@@ -65,7 +66,7 @@ func TestSourceDiscoverReturnsTopLevelSessions(t *testing.T) {
 		t.Fatalf("Discover() error = %v", err)
 	}
 	want := []string{filepath.Join(root, "project-alpha", "session-main.jsonl")}
-	if !reflect.DeepEqual(got, want) {
+	if !slices.EqualFunc(got, want, func(log model.Log, path string) bool { return log.Path == path }) {
 		t.Fatalf("Discover() = %v, want %v", got, want)
 	}
 }
@@ -79,7 +80,7 @@ func TestSourceDiscoverDeduplicatesOverlappingRoots(t *testing.T) {
 		t.Fatalf("Discover() error = %v", err)
 	}
 	want := []string{filepath.Join(root, "project-alpha", "session-main.jsonl")}
-	if !reflect.DeepEqual(got, want) {
+	if !slices.EqualFunc(got, want, func(log model.Log, path string) bool { return log.Path == path }) {
 		t.Fatalf("Discover() = %v, want %v", got, want)
 	}
 }
@@ -100,7 +101,7 @@ func TestSourceDiscoverIgnoresSymlinkedSessionFiles(t *testing.T) {
 		t.Fatalf("Discover() error = %v", err)
 	}
 	want := []string{target}
-	if !reflect.DeepEqual(got, want) {
+	if !slices.EqualFunc(got, want, func(log model.Log, path string) bool { return log.Path == path }) {
 		t.Fatalf("Discover() = %v, want %v", got, want)
 	}
 }
@@ -124,7 +125,7 @@ func TestSourceDiscoverWalksSymlinkedRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Discover() error = %v", err)
 	}
-	if want := []string{session}; !reflect.DeepEqual(got, want) {
+	if want := []string{session}; !slices.EqualFunc(got, want, func(log model.Log, path string) bool { return log.Path == path }) {
 		t.Fatalf("Discover() = %v, want %v", got, want)
 	}
 }
@@ -176,7 +177,7 @@ func TestSourceLinksLegacyAgentFileToParent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Discover() error = %v", err)
 	}
-	if !reflect.DeepEqual(paths, []string{parentPath}) {
+	if !slices.EqualFunc(paths, []string{parentPath}, func(log model.Log, path string) bool { return log.Path == path }) {
 		t.Fatalf("Discover() = %v, want only parent %v", paths, parentPath)
 	}
 	session, err := source.ParseContext(t.Context(), parentPath)

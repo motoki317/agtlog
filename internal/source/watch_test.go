@@ -74,8 +74,8 @@ type resumableFollowCheckpoint struct {
 func (s *resumableFollowSource) Agent() model.AgentKind   { return model.AgentCodex }
 func (s *resumableFollowSource) Roots() []string          { return []string{s.root} }
 func (s *resumableFollowSource) CacheFingerprint() string { return "resumable-follow-v1" }
-func (s *resumableFollowSource) Discover(context.Context) ([]string, error) {
-	return []string{s.path}, nil
+func (s *resumableFollowSource) Discover(context.Context) ([]model.Log, error) {
+	return []model.Log{{Path: s.path}}, nil
 }
 func (s *resumableFollowSource) ParseContext(context.Context, string) (*model.Session, error) {
 	s.mu.Lock()
@@ -114,7 +114,7 @@ func (s *resumableFollowSource) lastInput() (any, bool) {
 func (s *indexedFollowSource) Agent() model.AgentKind   { return model.AgentCodex }
 func (s *indexedFollowSource) Roots() []string          { return []string{s.root} }
 func (s *indexedFollowSource) CacheFingerprint() string { return "indexed-follow-v1" }
-func (s *indexedFollowSource) Discover(ctx context.Context) ([]string, error) {
+func (s *indexedFollowSource) Discover(ctx context.Context) ([]model.Log, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -125,11 +125,11 @@ func (s *indexedFollowSource) Discover(ctx context.Context) ([]string, error) {
 		s.sessions[s.discoverReplacement.Path] = s.discoverReplacement
 		s.discoverReplacement = nil
 	}
-	paths := make([]string, 0, len(s.sessions))
+	paths := make([]model.Log, 0, len(s.sessions))
 	for path := range s.sessions {
-		paths = append(paths, path)
+		paths = append(paths, model.Log{Path: path})
 	}
-	sort.Strings(paths)
+	sort.Slice(paths, func(i, j int) bool { return paths[i].Path < paths[j].Path })
 	return paths, nil
 }
 func (s *indexedFollowSource) ParseContext(ctx context.Context, path string) (*model.Session, error) {
@@ -172,18 +172,18 @@ func (s *indexedFollowSource) counts(path string) (int, int) {
 func (s *mirroredFollowSource) Agent() model.AgentKind   { return s.agent }
 func (s *mirroredFollowSource) Roots() []string          { return append([]string(nil), s.roots...) }
 func (s *mirroredFollowSource) CacheFingerprint() string { return "mirrored-follow-v1" }
-func (s *mirroredFollowSource) Discover(ctx context.Context) ([]string, error) {
+func (s *mirroredFollowSource) Discover(ctx context.Context) ([]model.Log, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.discovers++
-	paths := make([]string, 0, len(s.sessions))
+	paths := make([]model.Log, 0, len(s.sessions))
 	for path := range s.sessions {
-		paths = append(paths, path)
+		paths = append(paths, model.Log{Path: path})
 	}
-	sort.Strings(paths)
+	sort.Slice(paths, func(i, j int) bool { return paths[i].Path < paths[j].Path })
 	return paths, nil
 }
 func (s *mirroredFollowSource) ParseContext(ctx context.Context, path string) (*model.Session, error) {
@@ -226,8 +226,8 @@ func (s *cancelableFingerprintSource) Roots() []string        { return []string{
 func (s *cancelableFingerprintSource) CacheFingerprint() string {
 	return "cancelable-fingerprint-v1"
 }
-func (s *cancelableFingerprintSource) Discover(context.Context) ([]string, error) {
-	return []string{s.path}, nil
+func (s *cancelableFingerprintSource) Discover(context.Context) ([]model.Log, error) {
+	return []model.Log{{Path: s.path}}, nil
 }
 func (s *cancelableFingerprintSource) Parse(string) (*model.Session, error) {
 	return &model.Session{Agent: model.AgentClaude, Path: s.path}, nil
@@ -260,8 +260,8 @@ func (s *cancelableSnapshotSource) Roots() []string        { return []string{s.r
 func (s *cancelableSnapshotSource) CacheFingerprint() string {
 	return "cancelable-snapshot-v1"
 }
-func (s *cancelableSnapshotSource) Discover(context.Context) ([]string, error) {
-	return []string{s.path}, nil
+func (s *cancelableSnapshotSource) Discover(context.Context) ([]model.Log, error) {
+	return []model.Log{{Path: s.path}}, nil
 }
 func (s *cancelableSnapshotSource) Parse(string) (*model.Session, error) {
 	s.startedOnce.Do(func() { close(s.started) })
@@ -287,8 +287,8 @@ func (s *cancelableRefreshSource) Roots() []string        { return []string{s.ro
 func (s *cancelableRefreshSource) CacheFingerprint() string {
 	return "cancelable-refresh-v1"
 }
-func (s *cancelableRefreshSource) Discover(context.Context) ([]string, error) {
-	return []string{s.path}, nil
+func (s *cancelableRefreshSource) Discover(context.Context) ([]model.Log, error) {
+	return []model.Log{{Path: s.path}}, nil
 }
 func (s *cancelableRefreshSource) Parse(string) (*model.Session, error) {
 	s.startedOnce.Do(func() { close(s.started) })
@@ -369,8 +369,8 @@ func TestWatcherKeepsLogsThatAScanCannotRead(t *testing.T) {
 	kept := filepath.Join(t.TempDir(), "kept")
 	writeFileAt(t, kept, 1, time.Now())
 	scans := make(chan logVersions, 3)
-	scans <- logVersions{kept: {size: 1}, "deleted": {size: 1}, "grown": {size: 1}}
-	scans <- logVersions{"grown": {size: 2}}
+	scans <- logVersions{kept: {Size: 1}, "deleted": {Size: 1}, "grown": {Size: 1}}
+	scans <- logVersions{"grown": {Size: 2}}
 	watcher, err := newWatcher(t.Context(), func(ctx context.Context) (logVersions, error) {
 		select {
 		case versions := <-scans:
@@ -1096,7 +1096,7 @@ func (s *preparedRefreshSource) ParseContext(ctx context.Context, path string) (
 	return s.indexedFollowSource.ParseContext(ctx, path)
 }
 
-func (s *preparedRefreshSource) Discover(ctx context.Context) ([]string, error) {
+func (s *preparedRefreshSource) Discover(ctx context.Context) ([]model.Log, error) {
 	s.observe(ctx)
 	return s.indexedFollowSource.Discover(ctx)
 }
@@ -1163,10 +1163,10 @@ func (s *claimingFollowSource) AffectedPathContext(_ context.Context, path strin
 	return path, nil
 }
 
-func (s *claimingFollowSource) Discover(ctx context.Context) ([]string, error) {
+func (s *claimingFollowSource) Discover(ctx context.Context) ([]model.Log, error) {
 	paths, err := s.indexedFollowSource.Discover(ctx)
 	if s.claimed.Load() {
-		paths = slices.DeleteFunc(paths, func(path string) bool { return path == s.child })
+		paths = slices.DeleteFunc(paths, func(log model.Log) bool { return log.Path == s.child })
 	}
 	return paths, err
 }
@@ -1678,4 +1678,25 @@ func TestFollowerRetriesWhileIdle(t *testing.T) {
 			t.Fatal("continued retry after recovery")
 		}
 	})
+}
+
+type revisionSource struct {
+	*countingSource
+	revision string
+}
+
+func (s *revisionSource) VisitLogs(ctx context.Context, visit func(model.Log)) error {
+	visit(model.Log{Path: s.path, Revision: s.revision})
+	return ctx.Err()
+}
+
+func TestPollComparesLogicalRevision(t *testing.T) {
+	adapter := &revisionSource{&countingSource{path: "db/entry"}, "1"}
+	registry := NewRegistry([]Source{adapter}, Options{})
+	before, _ := registry.scanLogs(t.Context())
+	adapter.revision = "2"
+	after, _ := registry.scanLogs(t.Context())
+	if len(before.changeTo(after).Paths) != 1 || len(after.changeTo(after).Paths) != 0 {
+		t.Fatal("expected only the revision change to trigger a refresh")
+	}
 }

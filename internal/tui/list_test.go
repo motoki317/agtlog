@@ -293,8 +293,8 @@ func TestListColumnsByWidth(t *testing.T) {
 func (s *refreshTestSource) Agent() model.AgentKind   { return model.AgentClaude }
 func (s *refreshTestSource) CacheFingerprint() string { return "test-refresh-parser-v1" }
 func (s *refreshTestSource) Roots() []string          { return []string{"/workspace"} }
-func (s *refreshTestSource) Discover(context.Context) ([]string, error) {
-	return []string{s.session.Path}, nil
+func (s *refreshTestSource) Discover(context.Context) ([]model.Log, error) {
+	return []model.Log{{Path: s.session.Path}}, nil
 }
 
 func (s *refreshTestSource) Parse(string) (*model.Session, error) { return s.session, nil }

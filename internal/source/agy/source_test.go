@@ -40,7 +40,7 @@ func TestConversation(t *testing.T) {
 	}), []string{brain, brain, filepath.Join(home, "missing")})
 
 	paths, err := adapter.Discover(t.Context())
-	if err != nil || !reflect.DeepEqual(paths, []string{path}) {
+	if err != nil || (len(paths) != 1 || paths[0].Path != path) {
 		t.Fatalf("discover = %v, %v, want only %s", paths, err, path)
 	}
 	session, err := adapter.ParseContext(t.Context(), path)
@@ -392,7 +392,7 @@ func TestTranscriptStaysInsideConversation(t *testing.T) {
 		t.Fatal("detail read a transcript outside the conversation")
 	}
 	paths, err := adapter.Discover(t.Context())
-	if err != nil || !reflect.DeepEqual(paths, []string{target}) {
+	if err != nil || (len(paths) != 1 || paths[0].Path != target) {
 		t.Fatalf("discover = %v, %v, want only the regular transcript", paths, err)
 	}
 

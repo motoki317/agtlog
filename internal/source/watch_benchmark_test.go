@@ -20,8 +20,12 @@ func (source benchmarkFollowSource) Roots() []string {
 	return append([]string(nil), source.roots...)
 }
 func (benchmarkFollowSource) CacheFingerprint() string { return "benchmark-follow-v1" }
-func (source benchmarkFollowSource) Discover(context.Context) ([]string, error) {
-	return append([]string(nil), source.paths...), nil
+func (source benchmarkFollowSource) Discover(context.Context) ([]model.Log, error) {
+	var logs []model.Log
+	for _, path := range source.paths {
+		logs = append(logs, model.Log{Path: path})
+	}
+	return logs, nil
 }
 func (benchmarkFollowSource) ParseContext(_ context.Context, path string) (*model.Session, error) {
 	return &model.Session{ID: filepath.Base(path), Agent: model.AgentClaude, Path: path}, nil

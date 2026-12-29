@@ -37,8 +37,8 @@ func (s Source) CacheFingerprint() string {
 	return "codex-parser-v33"
 }
 
-func (s Source) Discover(ctx context.Context) ([]string, error) {
-	return sourceinternal.JSONLPaths(ctx, s.roots, nil, nil)
+func (s Source) Discover(ctx context.Context) ([]model.Log, error) {
+	return sourceinternal.JSONLLogs(ctx, s.roots, nil, nil)
 }
 
 func (s Source) ParseResumableContext(ctx context.Context, path string, checkpoint any) (*model.Session, any, error) {

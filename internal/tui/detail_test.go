@@ -50,8 +50,8 @@ func detailStateFromScreen(t testing.TB, screen detailScreen) *detailState {
 func (s detailTestSource) Agent() model.AgentKind   { return model.AgentClaude }
 func (s detailTestSource) CacheFingerprint() string { return "test-detail-parser-v1" }
 func (s detailTestSource) Roots() []string          { return []string{"/workspace"} }
-func (s detailTestSource) Discover(context.Context) ([]string, error) {
-	return []string{s.session.Path}, nil
+func (s detailTestSource) Discover(context.Context) ([]model.Log, error) {
+	return []model.Log{{Path: s.session.Path}}, nil
 }
 
 func (s detailTestSource) Parse(string) (*model.Session, error) { return s.session, nil }

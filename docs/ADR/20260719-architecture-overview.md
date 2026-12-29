@@ -17,28 +17,28 @@ the agents that wrote them, so agtlog must leave them unchanged.
 
 # Decision
 
-We route both agents through one pipeline:
+We route all agents through one pipeline:
 
 ```text
 internal/source discovery and follow
-  -> internal/source/claude and internal/source/codex adapters
+  -> an adapter per log format
   -> internal/model.Session
   -> internal/cost pricing
-  -> internal/tui list and detail views
+  -> the CLI and TUI
 ```
 
 The pipeline assigns ownership, not separate passes. Adapters call the cost calculator while they
 build sessions, but `internal/cost` owns pricing policy and `internal/model` owns the normalized
 result.
 
-`internal/source.Registry` discovers paths and coordinates parsing. Each adapter absorbs its log
-format and produces the same `internal/model.Session` type. The Claude adapter links separate
-subagent files to their parent, and the Codex adapter reconciles inline activity with sibling
-rollouts. Both adapters normalize messages, model names, timestamps, project metadata, usage,
-errors, and detail events before the TUI sees them.
+`internal/source.Registry` asks each adapter for the logs to parse (`Discover`), newest first by
+the modification times the adapter reports. A log path identifies one independently refreshable
+session tree. It can be a locator below a database path rather than a file. Only the adapter knows
+how to parse it. The poll can watch more than discovery lists: for example, agy reports changes
+to a child so that the registry can refresh its parent.
 
 A session holds its own usage and a recursive `Subagents` tree. `TotalUsage` and `TotalCost`
-traverse that tree, so every consumer gets the same recursive rollup and none reimplements it.
+include replays. `OwnedUsage` and `OwnedCost` exclude them at every depth.
 
 Discovery parses only the summary that the list needs. Opening a row calls
 `Registry.LoadNodeDetail`, which asks the owning adapter to parse the timeline events of that node.

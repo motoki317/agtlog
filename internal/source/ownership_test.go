@@ -16,10 +16,10 @@ type ownershipTestSource struct {
 func (s ownershipTestSource) Agent() model.AgentKind   { return model.AgentClaude }
 func (s ownershipTestSource) CacheFingerprint() string { return "test-ownership-parser-v1" }
 func (s ownershipTestSource) Roots() []string          { return nil }
-func (s ownershipTestSource) Discover(context.Context) ([]string, error) {
-	paths := make([]string, 0, len(s.sessions))
+func (s ownershipTestSource) Discover(context.Context) ([]model.Log, error) {
+	paths := make([]model.Log, 0, len(s.sessions))
 	for path := range s.sessions {
-		paths = append(paths, path)
+		paths = append(paths, model.Log{Path: path})
 	}
 	return paths, nil
 }

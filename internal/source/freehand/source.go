@@ -42,16 +42,15 @@ func (s Source) Roots() []string { return slices.Clone(s.roots) }
 
 func (s Source) CacheFingerprint() string { return "freehand-8" }
 
-func (s Source) Discover(ctx context.Context) ([]string, error) {
-	var paths []string
-	err := s.VisitLogs(ctx, func(path string, _ fs.FileInfo) { paths = append(paths, path) })
-	slices.Sort(paths)
-	return paths, err
+func (s Source) Discover(ctx context.Context) ([]model.Log, error) {
+	var logs []model.Log
+	err := s.VisitLogs(ctx, func(log model.Log) { logs = append(logs, log) })
+	return sourceinternal.SortLogs(logs), err
 }
 
 // VisitLogs goes straight to each journal, because the outputs beside it are
 // many times as many files.
-func (s Source) VisitLogs(ctx context.Context, visit func(string, fs.FileInfo)) error {
+func (s Source) VisitLogs(ctx context.Context, visit func(model.Log)) error {
 	return sourceinternal.VisitSessionLogs(ctx, []string{journalName}, s.roots, visit)
 }
 

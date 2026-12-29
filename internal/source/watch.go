@@ -3,7 +3,6 @@ package source
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -80,12 +79,7 @@ type logWatcher struct {
 	group    sync.WaitGroup
 }
 
-type logVersion struct {
-	modified int64
-	size     int64
-}
-
-type logVersions map[string]logVersion
+type logVersions map[string]model.Log
 
 func newWatcher(ctx context.Context, scan func(context.Context) (logVersions, error), interval time.Duration) (*logWatcher, error) {
 	known, err := scan(ctx)
@@ -658,15 +652,13 @@ func (known logVersions) changeTo(current logVersions) logChange {
 }
 
 type logVisitor interface {
-	VisitLogs(context.Context, func(path string, info fs.FileInfo)) error
+	VisitLogs(context.Context, func(model.Log)) error
 }
 
 // scanLogs returns no versions if the context ends.
 func (r *Registry) scanLogs(ctx context.Context) (logVersions, error) {
 	versions := make(logVersions)
-	visit := func(path string, info fs.FileInfo) {
-		versions[path] = logVersion{modified: info.ModTime().UnixNano(), size: info.Size()}
-	}
+	visit := func(log model.Log) { versions[log.Path] = log }
 	var failures []error
 	for _, adapter := range r.sources {
 		var err error
