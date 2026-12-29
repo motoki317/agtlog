@@ -25,9 +25,10 @@ later flush rebuilds a snapshot, including a flush that changes only Claude file
 reconciliation to snapshot assembly and let startup discovery seed the index when it finds mirrored
 copies.
 
-A failed refresh keeps the previous indexed session and queues its path for the next flush. A path
-that fails while the follower builds the index starts absent and enters the index after a retry
-succeeds. Removing a path also removes its queued retry.
+A failed parse keeps the previous indexed session, if any. Even when no log changes, the follower
+retries that path after one second, doubling the delay up to one minute. This includes failures
+during startup discovery and index construction. A new version need not wait for the timer.
+Removing a path or parsing it successfully cancels its retry.
 
 Snapshot assembly copies each `Session` struct and its `Subagents` tree recursively. It then links
 the copies, sorts the roots, and attributes ownership. All other slices and maps stay shared, and

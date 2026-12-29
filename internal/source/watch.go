@@ -134,138 +134,154 @@ func (r *Registry) Follow(ctx context.Context, options WatchOptions) (*Follower,
 		visibleSnapshotPaths := make(map[string]bool)
 		possiblyVisiblePaths := make(map[string]bool)
 		codexIndexed := false
-		initialDiscoveryDone := options.InitialDiscoveryDone
 		followed := make(followedLogs)
-		retryPaths := make(map[string]bool)
-		for {
+		retries := make(parseRetries)
+		if options.InitialDiscoveryDone != nil {
 			select {
 			case <-followCtx.Done():
 				return
-			case change, ok := <-watcher.events:
+			case <-options.InitialDiscoveryDone:
+			}
+		}
+		if initial := r.followMirrors.current.Load(); initial != nil {
+			retries.schedule(initial.failed)
+		}
+		for {
+			var change logChange
+			select {
+			case <-followCtx.Done():
+				return
+			case next, ok := <-watcher.events:
 				if !ok {
 					return
 				}
-				if initialDiscoveryDone != nil {
-					select {
-					case <-initialDiscoveryDone:
-						initialDiscoveryDone = nil
-					case <-followCtx.Done():
+				change = next
+			case <-retries.wake():
+				for path, retry := range retries {
+					if !time.Now().Before(retry.at) {
+						change.Paths = append(change.Paths, path)
+					}
+				}
+				sort.Strings(change.Paths)
+			}
+			refreshCtx, err := r.prepareDiscoveryContext(followCtx)
+			if err != nil {
+				continue
+			}
+			changed := append([]string(nil), change.Paths...)
+			changed = append(changed, r.removedParentPaths(refreshCtx, change.RemovedPaths)...)
+			followed.drop(change.RemovedPaths)
+			sessions, refreshFailures := r.refresh(refreshCtx, changed, followed)
+			for _, s := range sessions {
+				delete(retries, s.Path)
+			}
+			retries.schedule(refreshFailures)
+			for _, path := range change.RemovedPaths {
+				delete(retries, path)
+			}
+			if current := r.followMirrors.current.Load(); current != nil && current != mirrorSnapshot {
+				mirrorSnapshot = current
+				mirrorCandidates = current.candidates
+				visibleSnapshotPaths = maps.Clone(current.visiblePaths)
+				// The TUI can discard a manual refresh and retain its earlier rows.
+				maps.Copy(possiblyVisiblePaths, current.visiblePaths)
+				if current.sessions != nil {
+					sessionIndex = maps.Clone(current.sessions)
+				} else if !codexIndexed {
+					sessionIndex = nil
+				}
+			}
+			// A refresh can lack a shown row because its log became empty, or because the
+			// row is newer. This change just parsed these logs, so it can tell.
+			for _, session := range sessions {
+				if possiblyVisiblePaths[session.Path] {
+					visibleSnapshotPaths[session.Path] = true
+				}
+			}
+			claimed, err := r.claimedSessionPaths(refreshCtx, sessions, func(path string) bool {
+				_, queued := retries[path]
+				return possiblyVisiblePaths[path] || sessionIndex[path] != nil || queued
+			})
+			if err != nil {
+				continue
+			}
+			needsCodexSnapshot := r.pathsUseAgent(change.RemovedPaths, model.AgentCodex)
+			for _, session := range sessions {
+				needsCodexSnapshot = needsCodexSnapshot || session.Agent == model.AgentCodex
+			}
+			indexRemovals := append(change.RemovedPaths, claimed...)
+			needsMirrorSnapshot := mirrorCandidates.affects(sessions, indexRemovals)
+			needsSnapshot := needsCodexSnapshot || needsMirrorSnapshot
+			initialized := false
+			if sessionIndex == nil && needsSnapshot {
+				allSessions, _, discoveryFailures, discoverErr := r.discoverSessionsWithDiagnostics(refreshCtx, make(sourceDigests))
+				if discoverErr == nil {
+					sessionIndex = indexFollowSessions(allSessions)
+					clear(retries)
+					retries.schedule(discoveryFailures)
+					initialized = true
+				}
+			}
+			for _, path := range claimed {
+				delete(retries, path)
+			}
+			codexIndexed = codexIndexed || needsCodexSnapshot
+			reconciledSnapshot := false
+			if sessionIndex != nil {
+				if !initialized {
+					if err := sessionIndex.apply(refreshCtx, sessions, indexRemovals); err != nil {
 						return
 					}
 				}
-				retries := sortedPathSet(retryPaths)
-				refreshCtx, err := r.prepareDiscoveryContext(followCtx)
-				if err != nil {
-					continue
-				}
-				changed := append([]string(nil), change.Paths...)
-				changed = append(changed, r.removedParentPaths(refreshCtx, change.RemovedPaths)...)
-				changed = append(changed, retries...)
-				followed.drop(change.RemovedPaths)
-				sessions, refreshFailures := r.refresh(refreshCtx, changed, followed)
-				updateRetryPaths(retryPaths, sessions, refreshFailures, change.RemovedPaths)
-				if current := r.followMirrors.current.Load(); current != nil && current != mirrorSnapshot {
-					mirrorSnapshot = current
-					mirrorCandidates = current.candidates
-					visibleSnapshotPaths = maps.Clone(current.visiblePaths)
-					// The TUI can discard a manual refresh and retain its earlier rows.
-					maps.Copy(possiblyVisiblePaths, current.visiblePaths)
-					if current.sessions != nil {
-						sessionIndex = maps.Clone(current.sessions)
-					} else if !codexIndexed {
-						sessionIndex = nil
+				if codexIndexed || needsMirrorSnapshot {
+					var snapshotErr error
+					sessions, snapshotErr = sessionIndex.snapshot(refreshCtx)
+					if snapshotErr != nil {
+						sessions = nil
+					} else {
+						reconciledSnapshot = true
 					}
 				}
-				// A refresh can lack a shown row because its log became empty, or because the
-				// row is newer. This change just parsed these logs, so it can tell.
-				for _, session := range sessions {
-					if possiblyVisiblePaths[session.Path] {
-						visibleSnapshotPaths[session.Path] = true
+			} else if needsSnapshot {
+				sessions = nil
+			}
+			claimed = slices.DeleteFunc(claimed, func(path string) bool { return !possiblyVisiblePaths[path] })
+			removed := mergePathRemovals(claimed, r.topLevelRemoved(refreshCtx, change.RemovedPaths))
+			if reconciledSnapshot {
+				currentPaths := sessionPathSet(sessions)
+				removed = mergePathRemovals(removed, droppedSessionPaths(visibleSnapshotPaths, currentPaths))
+				visibleSnapshotPaths = currentPaths
+			} else {
+				sessions = slices.DeleteFunc(sessions, func(session *model.Session) bool {
+					empty := isEmptySession(session)
+					if empty && possiblyVisiblePaths[session.Path] {
+						removed = append(removed, session.Path)
 					}
-				}
-				claimed, err := r.claimedSessionPaths(refreshCtx, sessions, func(path string) bool {
-					return possiblyVisiblePaths[path] || sessionIndex[path] != nil || retryPaths[path]
+					return empty
 				})
-				if err != nil {
-					continue
-				}
-				needsCodexSnapshot := r.pathsUseAgent(change.RemovedPaths, model.AgentCodex)
-				for _, session := range sessions {
-					needsCodexSnapshot = needsCodexSnapshot || session.Agent == model.AgentCodex
-				}
-				indexRemovals := append(change.RemovedPaths, claimed...)
-				needsMirrorSnapshot := mirrorCandidates.affects(sessions, indexRemovals)
-				needsSnapshot := needsCodexSnapshot || needsMirrorSnapshot
-				initialized := false
-				if sessionIndex == nil && needsSnapshot {
-					allSessions, _, discoveryFailures, discoverErr := r.discoverSessionsWithDiagnostics(refreshCtx, make(sourceDigests))
-					if discoverErr == nil {
-						sessionIndex = indexFollowSessions(allSessions)
-						retryPaths = pathSet(discoveryFailures)
-						initialized = true
-					}
-				}
-				for _, path := range claimed {
-					delete(retryPaths, path)
-				}
-				codexIndexed = codexIndexed || needsCodexSnapshot
-				reconciledSnapshot := false
-				if sessionIndex != nil {
-					if !initialized {
-						if err := sessionIndex.apply(refreshCtx, sessions, indexRemovals); err != nil {
-							return
-						}
-					}
-					if codexIndexed || needsMirrorSnapshot {
-						var snapshotErr error
-						sessions, snapshotErr = sessionIndex.snapshot(refreshCtx)
-						if snapshotErr != nil {
-							sessions = nil
-						} else {
-							reconciledSnapshot = true
-						}
-					}
-				} else if needsSnapshot {
-					sessions = nil
-				}
-				claimed = slices.DeleteFunc(claimed, func(path string) bool { return !possiblyVisiblePaths[path] })
-				removed := mergePathRemovals(claimed, r.topLevelRemoved(refreshCtx, change.RemovedPaths))
-				if reconciledSnapshot {
-					currentPaths := sessionPathSet(sessions)
-					removed = mergePathRemovals(removed, droppedSessionPaths(visibleSnapshotPaths, currentPaths))
-					visibleSnapshotPaths = currentPaths
-				} else {
-					sessions = slices.DeleteFunc(sessions, func(session *model.Session) bool {
-						empty := isEmptySession(session)
-						if empty && possiblyVisiblePaths[session.Path] {
-							removed = append(removed, session.Path)
-						}
-						return empty
-					})
-					for _, path := range removed {
-						delete(visibleSnapshotPaths, path)
-					}
-					for _, session := range sessions {
-						visibleSnapshotPaths[session.Path] = true
-					}
-				}
-				if len(sessions) == 0 && len(removed) == 0 {
-					continue
-				}
-				if followCtx.Err() != nil {
-					return
-				}
 				for _, path := range removed {
-					delete(possiblyVisiblePaths, path)
+					delete(visibleSnapshotPaths, path)
 				}
 				for _, session := range sessions {
-					possiblyVisiblePaths[session.Path] = true
+					visibleSnapshotPaths[session.Path] = true
 				}
-				select {
-				case follower.updates <- SessionUpdate{RemovedPaths: removed, Sessions: sessions}:
-				case <-followCtx.Done():
-					return
-				}
+			}
+			if len(sessions) == 0 && len(removed) == 0 {
+				continue
+			}
+			if followCtx.Err() != nil {
+				return
+			}
+			for _, path := range removed {
+				delete(possiblyVisiblePaths, path)
+			}
+			for _, session := range sessions {
+				possiblyVisiblePaths[session.Path] = true
+			}
+			select {
+			case follower.updates <- SessionUpdate{RemovedPaths: removed, Sessions: sessions}:
+			case <-followCtx.Done():
+				return
 			}
 		}
 	}()
@@ -278,12 +294,31 @@ func (logs followedLogs) drop(paths []string) {
 	}
 }
 
-func pathSet(paths []string) map[string]bool {
-	set := make(map[string]bool, len(paths))
+type parseRetry struct {
+	at    time.Time
+	delay time.Duration
+}
+
+type parseRetries map[string]parseRetry
+
+func (q parseRetries) schedule(paths []string) {
 	for _, path := range paths {
-		set[path] = true
+		delay := min(time.Minute, max(time.Second, q[path].delay*2))
+		q[path] = parseRetry{at: time.Now().Add(delay), delay: delay}
 	}
-	return set
+}
+
+func (q parseRetries) wake() <-chan time.Time {
+	var next time.Time
+	for _, retry := range q {
+		if next.IsZero() || retry.at.Before(next) {
+			next = retry.at
+		}
+	}
+	if next.IsZero() {
+		return nil
+	}
+	return time.After(time.Until(next))
 }
 
 func sessionPathSet(sessions []*model.Session) map[string]bool {
@@ -324,20 +359,6 @@ func sortedPathSet(paths map[string]bool) []string {
 	}
 	sort.Strings(sorted)
 	return sorted
-}
-
-func updateRetryPaths(retryPaths map[string]bool, refreshed []*model.Session, failedPaths, removedPaths []string) {
-	for _, session := range refreshed {
-		if session != nil {
-			delete(retryPaths, session.Path)
-		}
-	}
-	for _, path := range failedPaths {
-		retryPaths[path] = true
-	}
-	for _, path := range removedPaths {
-		delete(retryPaths, path)
-	}
 }
 
 func indexFollowSessions(sessions []*model.Session) followSessionIndex {

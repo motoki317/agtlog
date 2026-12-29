@@ -158,7 +158,7 @@ func (r *Registry) Discover(ctx context.Context) ([]*model.Session, error) {
 
 func (r *Registry) DiscoverWithDiagnostics(ctx context.Context) ([]*model.Session, []DiscoveryDiagnostic, error) {
 	digests := make(sourceDigests)
-	allSessions, diagnostics, _, err := r.discoverSessionsWithDiagnostics(ctx, digests)
+	allSessions, diagnostics, failed, err := r.discoverSessionsWithDiagnostics(ctx, digests)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -166,7 +166,7 @@ func (r *Registry) DiscoverWithDiagnostics(ctx context.Context) ([]*model.Sessio
 	if err != nil {
 		return nil, nil, err
 	}
-	r.followMirrors.publish(allSessions, sessions, mirrors)
+	r.followMirrors.publish(allSessions, sessions, mirrors, failed)
 	return sessions, diagnostics, nil
 }
 

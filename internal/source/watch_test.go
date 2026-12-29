@@ -1392,7 +1392,6 @@ func TestFollowerRetriesFailedInitialIndexPaths(t *testing.T) {
 		t.Fatalf("initial partial snapshot = %#v, want root without failed child", first.Sessions)
 	}
 
-	appendFollowLog(t, parentPath)
 	second := nextFollowerUpdate(t, follower)
 	parent := sessionWithID(second.Sessions, "root")
 	if parent == nil || len(parent.Subagents) != 1 || parent.Subagents[0].ID != "child" {
@@ -1406,13 +1405,7 @@ func TestFollowerRetriesFailedInitialIndexPaths(t *testing.T) {
 func TestFollowerRetriesFailedRefreshBeforeInitialIndex(t *testing.T) {
 	codexRoot := t.TempDir()
 	codexPath := filepath.Join(codexRoot, "rollout.jsonl")
-	claudeRoot := t.TempDir()
-	claudePath := filepath.Join(claudeRoot, "session.jsonl")
-	for _, path := range []string{codexPath, claudePath} {
-		if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	writeFileAt(t, codexPath, 1, time.Now())
 	codex := &indexedFollowSource{
 		root: codexRoot,
 		sessions: map[string]*model.Session{
@@ -1421,8 +1414,7 @@ func TestFollowerRetriesFailedRefreshBeforeInitialIndex(t *testing.T) {
 		parses:     make(map[string]int),
 		failParses: map[string]int{codexPath: 1},
 	}
-	claude := &countingSource{path: claudePath}
-	registry := NewRegistry([]Source{codex, claude}, Options{Workers: 1})
+	registry := NewRegistry([]Source{codex}, Options{Workers: 1})
 	follower, err := registry.Follow(context.Background(), WatchOptions{Interval: 10 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
@@ -1430,7 +1422,6 @@ func TestFollowerRetriesFailedRefreshBeforeInitialIndex(t *testing.T) {
 	defer func() { _ = follower.Close() }()
 
 	follower.watcher.events <- logChange{Paths: []string{codexPath}}
-	follower.watcher.events <- logChange{Paths: []string{claudePath}}
 	update := nextFollowerUpdate(t, follower)
 	if sessionWithID(update.Sessions, "rollout") == nil {
 		t.Fatalf("retried snapshot = %#v, want recovered rollout", update.Sessions)
@@ -1650,4 +1641,41 @@ func TestFollowerDeliversRemovalOnlyUpdate(t *testing.T) {
 	case <-time.After(500 * time.Millisecond):
 		t.Fatal("timed out waiting for removal update")
 	}
+}
+
+func TestFollowerRetriesWhileIdle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		root := t.TempDir()
+		path := filepath.Join(root, "rollout.jsonl")
+		writeFileAt(t, path, 1, time.Now())
+		adapter := &indexedFollowSource{root: root, parses: make(map[string]int), failParses: map[string]int{path: 8},
+			sessions: map[string]*model.Session{path: {ID: "rollout", Agent: model.AgentCodex, Path: path}}}
+		registry := NewRegistry([]Source{adapter}, Options{})
+		done := make(chan struct{})
+		follower, err := registry.Follow(t.Context(), WatchOptions{InitialDiscoveryDone: done})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer follower.Close()
+		if _, err := registry.Discover(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		close(done)
+		for i, delay := range []int{1, 2, 4, 8, 16, 32, 60, 60} {
+			time.Sleep(time.Duration(delay)*time.Second - time.Millisecond)
+			synctest.Wait()
+			if _, n := adapter.counts(path); n != i+1 {
+				t.Fatalf("after %d failures, got %d attempts", i+1, n)
+			}
+			time.Sleep(time.Millisecond)
+		}
+		if update := nextFollowerUpdate(t, follower); sessionWithID(update.Sessions, "rollout") == nil {
+			t.Fatal("no recovered session")
+		}
+		_, attempts := adapter.counts(path)
+		time.Sleep(2 * time.Minute)
+		if _, n := adapter.counts(path); n != attempts {
+			t.Fatal("continued retry after recovery")
+		}
+	})
 }
