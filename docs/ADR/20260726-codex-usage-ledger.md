@@ -47,8 +47,9 @@ The placeholder has no ledger entries, so its timeline shows no usage. If its `P
 sibling rollout, loading reads that whole file. If its `Path` ends in `#<agent path>`, loading
 reads no file.
 
-Each request's usage attaches to the first eligible row appended since the previous `token_count`
-record. Assistant text, reasoning, and tool-call rows are eligible, and user, tool-result,
+Each request's usage attaches to the first eligible row in the
+[attribution window](./20261115-codex-token-usage-records.md). Assistant text, reasoning, and
+tool-call rows are eligible, and user, tool-result,
 compaction, system, and subagent rows are not. A request without an eligible row becomes an explicit
 `usage` row at its physical record. A ledger offset that the timeline scan does not find also becomes
 an explicit usage row instead of being dropped. Aggregate entries also became explicit usage rows

@@ -250,6 +250,9 @@ Every event contains integer `index`, timestamp `timestamp`, string `kind`, stri
 and `local-command-caveat` blocks. `truncated` names each bounded field: `text`, `tool.summary`,
 `tool.input`, `tool.diff`, or `tool.output`.
 
+Codex turn aborts and canceled agy planner responses appear as `system` events. They do not
+count as API errors.
+
 A Claude slash command that the user typed appears as one `user` event without `harness`. Its
 `text` is the command and its arguments, such as `/goal tidy the docs`, or the command alone, such
 as `/compact`.

@@ -76,6 +76,7 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 				Role         string           `json:"role"`
 				Model        string           `json:"model"`
 				Message      json.RawMessage  `json:"message"`
+				Reason       json.RawMessage  `json:"reason"`
 				CallID       string           `json:"call_id"`
 				Name         string           `json:"name"`
 				Arguments    string           `json:"arguments"`
@@ -161,6 +162,14 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 		preferredMessage := true
 		if record.Type == "event_msg" {
 			switch record.Payload.Type {
+			case "turn_aborted":
+				clear(calls)
+				clear(unpaired)
+				candidateIndex = -1
+				event.Kind, event.Text = model.EventSystem, "Turn aborted"
+				if reason := strings.TrimSpace(codexMessageText(record.Payload.Reason)); reason != "" {
+					event.Text += ": " + reason
+				}
 			case "user_message":
 				event.Kind, event.Text = model.EventUser, codexTimelineUserMessage(codexMessageText(record.Payload.Message))
 				if event.Text == "" {

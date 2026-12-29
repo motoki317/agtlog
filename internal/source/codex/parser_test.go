@@ -3493,3 +3493,21 @@ func TestMissingCallTimeHasNoDuration(t *testing.T) {
 		t.Fatalf("summary=%q duration=%v", call.ResultSummary, call.Duration)
 	}
 }
+
+func TestTurnAbortedEndsAttribution(t *testing.T) {
+	const abort = `{"type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}`
+	s := parseTieredSession(t,
+		`{"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"a"}}`, abort,
+		`{"type":"response_item","payload":{"type":"function_call_output","call_id":"a","output":"late"}}`,
+		`{"timestamp":"2026-01-02T03:04:02Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":10},"last_token_usage":{"input_tokens":10}}}}`,
+		`{"type":"event_msg","payload":{"type":"turn_aborted"}}`)
+	if err := testSource().LoadNodeEvents(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Events) != 5 || s.Events[1].Kind != model.EventSystem || s.Events[1].Text != "Turn aborted: interrupted" || s.Events[1].RecordRef.Length != int64(len(abort)) || s.Events[4].Text != "Turn aborted" {
+		t.Fatalf("missing abort or reason (%d events)", len(s.Events))
+	}
+	if s.Events[0].ResultSummary != "" || s.Events[0].Usage != nil || s.Events[3].Kind != model.EventUsage || s.Events[3].Usage.InputTokens != 10 || s.HasError || s.Messages != 0 || s.ToolCalls != 1 {
+		t.Error("abort crossed attribution boundary or changed summary")
+	}
+}
