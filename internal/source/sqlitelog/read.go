@@ -17,7 +17,7 @@ import (
 func Read(ctx context.Context, path string, fn func(*sqlite3.Conn) error) (err error) {
 	r := NewReader(path)
 	defer func() { err = errors.Join(err, r.Close()) }()
-	_, err = r.Read(ctx, fn)
+	err = r.Read(ctx, func(db *sqlite3.Conn, _ Version) error { return fn(db) })
 	return err
 }
 
@@ -51,46 +51,46 @@ func (r *Reader) discard() error {
 
 var errChanged = errors.New("SQLite database changed during read")
 
-// Read runs fn in a read transaction and returns its version. A checkpoint or
+// Read runs fn in a read transaction with its version. A checkpoint or
 // replacement can cause a retry: build results afresh each time and use them
 // only if Read succeeds. Close statements and do not retain the connection.
-func (r *Reader) Read(ctx context.Context, fn func(*sqlite3.Conn) error) (Version, error) {
+func (r *Reader) Read(ctx context.Context, fn func(*sqlite3.Conn, Version) error) error {
 	select {
 	case <-ctx.Done():
-		return Version{}, ctx.Err()
+		return ctx.Err()
 	case r.gate <- struct{}{}:
 		defer func() { <-r.gate }()
 	}
 	if r.closed {
-		return Version{}, os.ErrClosed
+		return os.ErrClosed
 	}
 	for attempt := 1; ; attempt++ {
 		if err := ctx.Err(); err != nil {
-			return Version{}, err
+			return err
 		}
 		err := r.tryRead(ctx, fn)
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		}
 		if err == nil {
-			return r.current.version, nil
+			return nil
 		}
 		if e := r.discard(); e != nil {
-			return Version{}, errors.Join(err, e)
+			return errors.Join(err, e)
 		}
 		changed := errors.Is(err, errChanged) || errors.Is(err, logfile.ErrIdentityChanged)
 		if !changed || attempt == 3 {
-			return Version{}, err
+			return err
 		}
 		select {
 		case <-ctx.Done():
-			return Version{}, ctx.Err()
+			return ctx.Err()
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
 }
 
-func (r *Reader) tryRead(ctx context.Context, fn func(*sqlite3.Conn) error) error {
+func (r *Reader) tryRead(ctx context.Context, fn func(*sqlite3.Conn, Version) error) error {
 	if r.current != nil {
 		now, err := Stat(r.path)
 		if err != nil {
@@ -115,7 +115,7 @@ func (r *Reader) tryRead(ctx context.Context, fn func(*sqlite3.Conn) error) erro
 	s := r.current
 	if err == nil {
 		defer s.db.SetInterrupt(context.Background())
-		err = fn(s.db)
+		err = fn(s.db, s.version)
 	}
 	after, checkErr := Stat(r.path)
 	if errors.Is(checkErr, os.ErrNotExist) {

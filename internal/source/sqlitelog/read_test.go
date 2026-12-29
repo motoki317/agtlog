@@ -305,7 +305,10 @@ func TestReaderReusesUnchangedSnapshot(t *testing.T) {
 		}
 		version, err := sqlitelog.Stat(path)
 		must(t, err)
-		seen, err := r.Read(t.Context(), func(db *sqlite3.Conn) error {
+		err = r.Read(t.Context(), func(db *sqlite3.Conn, seen sqlitelog.Version) error {
+			if seen != version {
+				t.Fatal("callback version differs from the one read")
+			}
 			if prev != nil && want == 1 && prev != db {
 				t.Fatal("unchanged database reopened")
 			}
@@ -317,12 +320,9 @@ func TestReaderReusesUnchangedSnapshot(t *testing.T) {
 			return err
 		})
 		must(t, err)
-		if seen != version {
-			t.Fatal("returned version differs from the one read")
-		}
 	}
 	ctx, cancel := context.WithCancel(t.Context())
-	_, err := r.Read(ctx, func(db *sqlite3.Conn) error {
+	err := r.Read(ctx, func(db *sqlite3.Conn, _ sqlitelog.Version) error {
 		cancel()
 		return db.Exec(`SELECT * FROM notes`)
 	})
@@ -336,11 +336,11 @@ func TestReaderSerializesAndCloses(t *testing.T) {
 	writer(t, path)
 	guard(t, path)
 	r := sqlitelog.NewReader(path)
-	unexpected := func(*sqlite3.Conn) error { return errors.New("unexpected read") }
-	_, err := r.Read(t.Context(), func(*sqlite3.Conn) error {
+	unexpected := func(*sqlite3.Conn, sqlitelog.Version) error { return errors.New("unexpected read") }
+	err := r.Read(t.Context(), func(*sqlite3.Conn, sqlitelog.Version) error {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 		defer cancel()
-		_, err := r.Read(ctx, unexpected)
+		err := r.Read(ctx, unexpected)
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("second read did not wait for the first: %v", err)
 		}
@@ -348,7 +348,7 @@ func TestReaderSerializesAndCloses(t *testing.T) {
 	})
 	must(t, err)
 	must(t, r.Close())
-	if _, err := r.Read(t.Context(), unexpected); !errors.Is(err, os.ErrClosed) {
+	if err := r.Read(t.Context(), unexpected); !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("read after close: %v", err)
 	}
 }
