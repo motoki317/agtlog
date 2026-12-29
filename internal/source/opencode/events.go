@@ -13,7 +13,7 @@ import (
 	"github.com/motoki317/agtlog/internal/source/jsonl"
 )
 
-var defaultTitle = regexp.MustCompile(`^(New|Child) session - \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$`)
+var defaultTitle = regexp.MustCompile(`^(New|Child) session - \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z( \(fork #\d+\))?$`)
 
 type message struct {
 	id                   string

@@ -390,3 +390,14 @@ func TestLegacyInclusiveOutputSurvivesMigration(t *testing.T) {
 		t.Fatal("lost raw request identity")
 	}
 }
+
+func TestForkedGeneratedTitle(t *testing.T) {
+	path, _ := database(t, classic+`
+ INSERT INTO session VALUES ('a',NULL,'','New session - 2026-10-01T00:00:00.000Z (fork #1)',1,2,NULL),('b',NULL,'','Custom (fork #1)',1,2,NULL);
+ INSERT INTO message VALUES ('u','a',1,2,'{"role":"user"}'),('v','b',1,2,'{"role":"user"}');
+ INSERT INTO part VALUES ('p','u','a',1,2,'{"type":"text","text":"Aim"}'),('q','v','b',1,2,'{"type":"text","text":"Ignore"}');`)
+	sessions := discover(t, registry(t, path), 2)
+	if sessions[0].Title != "Aim" || sessions[1].Title != "Custom (fork #1)" {
+		t.Fatalf("titles %q and %q", sessions[0].Title, sessions[1].Title)
+	}
+}
