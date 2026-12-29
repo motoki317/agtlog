@@ -72,9 +72,9 @@ when the files change or their modification time is less than two seconds old.
 
 Requests are the assistant messages and compactions that have token counts. For an upgraded
 compaction without token counts, agtlog recovers them from the old 1.x summary message. We never add
-the header counters, so the total covers only the messages that the database still holds. Titles
-that OpenCode generates and messages that a revert removed have no row, so their cost does not
-appear.
+the header counters, so the total covers only the messages that the database still holds. Three
+kinds of requests have no row, so their cost does not appear: generated titles, text that a tool
+such as Code Mode generates outside the conversation, and messages that a revert removed.
 
 OpenCode before 1.3.16 included reasoning in output. If the token total already balances without
 adding reasoning, we keep output unchanged. For upgraded messages we recover the total by ID.
