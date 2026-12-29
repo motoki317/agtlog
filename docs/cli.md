@@ -155,8 +155,8 @@ request, the session with the earliest `started_at` owns it. Equal start times g
 smallest session ID. [Cross-session cost deduplication](ADR/20260724-cross-session-cost-dedup.md)
 defines when two log entries are the same request. A FreeHand fork starts with a copy of its
 parent's journal, so two byte-identical `model_call` lines are the same request, as the
-[FreeHand adapter](ADR/20261203-freehand-adapter.md) records. agy requests never match across
-sessions.
+[FreeHand adapter](ADR/20261203-freehand-adapter.md) records. For agy and Codex, [copies of one session](ADR/20261229-partial-mirrors.md)
+share a request when its record offset and usage match.
 
 agtlog assigns owners across all discovered sessions before the `list` filters run. A filtered list
 therefore leaves out each request whose owner is outside the filter. The rows of an unfiltered
@@ -250,6 +250,9 @@ Every event contains integer `index`, timestamp `timestamp`, string `kind`, stri
 and `local-command-caveat` blocks. `truncated` names each bounded field: `text`, `tool.summary`,
 `tool.input`, `tool.diff`, or `tool.output`.
 
+Codex turn aborts and canceled agy planner responses appear as `system` events. They do not
+count as API errors.
+
 A Claude slash command that the user typed appears as one `user` event without `harness`. Its
 `text` is the command and its arguments, such as `/goal tidy the docs`, or the command alone, such
 as `/compact`.
@@ -275,6 +278,9 @@ A nested event object that is present has all of its fields:
 | `cost` | `usd` number, `complete` boolean, `estimated` boolean. |
 | `record` | `path` string, `offset` integer byte offset, `length` integer byte length. |
 | `compact` | `trigger` string, `post_tokens` integer. |
+
+On a tool call, `duration_ms` measures the time from the call to its result, or zero if either
+timestamp is missing or the result predates the call. FreeHand reports the duration directly.
 
 `usage.context` is the prompt size of the request. `usage.flow` is the uncached input, cache
 writes, and output that the request added. Event usage is diagnostic. For totals, use the session

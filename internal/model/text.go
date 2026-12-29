@@ -265,3 +265,7 @@ func encryptedTokenChar(char byte) bool {
 		char >= '0' && char <= '9' ||
 		char == '_' || char == '-'
 }
+
+func CleanMessageText(text string) string {
+	return ElideEncrypted(CleanTimelineText(text))
+}

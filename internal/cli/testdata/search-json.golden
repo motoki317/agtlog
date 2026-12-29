@@ -216,10 +216,10 @@
       },
       "field": "tool.input",
       "range": [
-        9,
-        14
+        13,
+        18
       ],
-      "snippet": "{\"role\":\"Relay wiring inspector\"}",
+      "snippet": "{\n  \"role\": \"Relay wiring inspector\"\n}",
       "matches": 1
     },
     {

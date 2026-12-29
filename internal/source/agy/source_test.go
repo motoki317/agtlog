@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -118,6 +119,9 @@ func TestConversation(t *testing.T) {
 		{"2:1", `{"command":"read-dial"}`, "Error", "Meter unavailable\nNo dial reading"},
 	} {
 		call, result := calls[index], results[index]
+		if want := time.Duration(index+1) * time.Second; call.Duration != want {
+			t.Errorf("duration=%v, want %v", call.Duration, want)
+		}
 		if call.CallID != want.callID || result.CallID != call.CallID || result.ToolName != call.ToolName ||
 			call.ToolInput != want.input || call.ResultSummary != want.summary || call.Detail.Output != want.output {
 			t.Fatalf("call = %+v, detail = %+v, result = %+v, want %+v", call, call.Detail, result, want)
@@ -423,4 +427,118 @@ func writeFixture(t *testing.T, dir, name, contents string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestInvalidUsageKeepsPlannerContent(t *testing.T) {
+	brain := filepath.Join(fixtureHome(t), "brain")
+	path := writeFixture(t, brain, filepath.Join("relay", transcriptName), `{"type":"PLANNER_RESPONSE","model":"m","output_tokens":-3,"content":"Check","tool_calls":[{"name":"read"}]}
+{"type":"PLANNER_RESPONSE","model":"m","output_tokens":1}`)
+	adapter := NewSource(cost.NewCalculator(cost.Table{"m": {Output: 1}}), []string{brain})
+	session, err := adapter.ParseContext(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := adapter.LoadNodeEvents(t.Context(), session); err != nil {
+		t.Fatal(err)
+	}
+	if len(session.Requests) != 1 || session.Cost.USD != 1 || session.Messages != 1 || session.ToolCalls != 1 || len(session.Events) != 3 || session.Events[0].Text != "Check" || session.Events[1].ToolName != "read" || session.Events[2].Cost.Total() != 1 {
+		t.Fatalf("requests=%d cost=%v events=%d", len(session.Requests), session.Cost.USD, len(session.Events))
+	}
+}
+
+func TestToolResultsDoNotCrossPlannerOrStepGap(t *testing.T) {
+	brain := filepath.Join(fixtureHome(t), "brain")
+	path := writeFixture(t, brain, filepath.Join("relay", transcriptName), `{"step_index":0,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"old"}]}
+{"step_index":1,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"current"},{"name":"lost"},{"name":"last"}]}
+{"step_index":2,"type":"GENERIC","content":"current result"}
+{"step_index":3,
+{"step_index":4,"type":"GENERIC","content":"orphan"}`)
+	session := &model.Session{Path: path}
+	if err := NewSource(cost.Calculator{}, []string{brain}).LoadNodeEvents(t.Context(), session); err != nil {
+		t.Fatal(err)
+	}
+	var matched []string
+	for _, event := range session.Events {
+		if event.Kind == model.EventToolCall && event.Detail.Output != "" {
+			matched = append(matched, event.ToolName)
+		}
+	}
+	last := session.Events[len(session.Events)-1]
+	if !reflect.DeepEqual(matched, []string{"current"}) || last.CallID != "" || last.Detail == nil || last.Detail.Output != "orphan" {
+		t.Fatalf("matched=%v last result call=%q", matched, last.CallID)
+	}
+}
+
+func loadTranscript(t *testing.T, steps string) *model.Session {
+	t.Helper()
+	brain := filepath.Join(fixtureHome(t), "brain")
+	path := writeFixture(t, brain, filepath.Join("relay", transcriptName), steps)
+	adapter := NewSource(cost.NewCalculator(nil), []string{brain})
+	session, err := adapter.ParseContext(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := adapter.LoadNodeEvents(t.Context(), session); err != nil {
+		t.Fatal(err)
+	}
+	return session
+}
+
+func TestToolOutcomesAndPlannerCancellation(t *testing.T) {
+	s := loadTranscript(t, `{"step_index":0,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command"},{"name":"run_command"},{"name":"run_command"},{"name":"run_command"}]}
+{"step_index":1,"type":"GENERIC","status":"DONE","exit_code":7}
+{"step_index":2,"type":"GENERIC","status":"DONE","exit_code":0}
+{"step_index":3,"type":"GENERIC","status":"CANCELED","exit_code":1,"error":"Stopped","content":"Partial"}
+{"step_index":4,"type":"GENERIC","status":"ERROR","exit_code":1}
+{"step_index":5,"type":"PLANNER_RESPONSE","status":"CANCELED","output_tokens":4}`)
+	for i, want := range []string{"Exit 7", "Exit 0", "Canceled", "Error"} {
+		if s.Events[i].ResultSummary != want || s.Events[i+5].Text != want {
+			t.Errorf("call %d: want %s on call and result", i, want)
+		}
+	}
+	if s.Events[2].Detail.Output != "Stopped\nPartial" || s.HasError {
+		t.Error("lost cancellation details or counted an API failure")
+	}
+	if len(s.Events) != 11 || s.Events[9].Kind != model.EventSystem || s.Events[9].Text != "Canceled" || s.Events[10].Usage.OutputTokens != 4 {
+		t.Error("missing cancellation or billed usage")
+	}
+}
+
+func TestCleanTimelineFields(t *testing.T) {
+	token := "gAAAA" + strings.Repeat("x", 59)
+	const tag = "<system-reminder>noise</system-reminder>"
+	s := loadTranscript(t, `{"step_index":0,"type":"USER_INPUT","content":"<USER_REQUEST>`+tag+`go</USER_REQUEST>"}
+{"step_index":1,"type":"PLANNER_RESPONSE","content":"`+tag+token+`","thinking":"`+token+`","tool_calls":[{"name":"read","args":{"text":"`+token+`"}}]}
+{"step_index":2,"type":"GENERIC","content":"`+tag+token+`"}`)
+	const hidden = "<encrypted 64 chars>"
+	call := s.Events[3]
+	if s.Events[0].Text != "go" || s.Events[1].Text != hidden || s.Events[2].Text != hidden || !strings.Contains(call.ToolInput, hidden) || !strings.Contains(call.Detail.Input, hidden) || call.Detail.Output != tag+hidden {
+		t.Error("wrong message or tool field cleaning")
+	}
+	raw, err := source.ReadRecord(t.Context(), call.RecordRef)
+	if err != nil || !strings.Contains(string(raw), tag+token) {
+		t.Error("raw planner record unavailable or changed")
+	}
+}
+
+func TestToolPresentation(t *testing.T) {
+	s := loadTranscript(t, `{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command","args":{"CommandLine":"first\nsecond"}},{"name":"edit_file","args":{"Path":"a","Target":"old","Replacement":"new"}},{"name":"edit_file","args":{"Path":"b","Edits":[{"Target":"old","Replacement":""},{"Target":"","Replacement":"new"}]}},{"name":"edit_file","args":{"Path":"c","Edits":[{"Target":"old"}]}}]}`)
+	for i, want := range []struct{ header, input, diff string }{
+		{"first", "first\nsecond", ""},
+		{"a", "a", "-old\n+new"},
+		{"b", "b", "-old\n\n+new"},
+		{`{"Path":"c","Edits":[{"Target":"old"}]}`, `{
+  "Path": "c",
+  "Edits": [
+    {
+      "Target": "old"
+    }
+  ]
+}`, ""},
+	} {
+		call := s.Events[i]
+		if call.ToolInput != want.header || call.Detail.Input != want.input || call.Detail.Diff != want.diff {
+			t.Errorf("call %d: header=%q detail=%+v", i, call.ToolInput, call.Detail)
+		}
+	}
 }

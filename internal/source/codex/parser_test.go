@@ -3080,22 +3080,6 @@ func TestCodexToolDetailPrettyPrintsOtherInputs(t *testing.T) {
 	}
 }
 
-func TestCodexToolDetailLeavesDeepJSONRaw(t *testing.T) {
-	input := `{"query":` + strings.Repeat("[", 100) + "0" + strings.Repeat("]", 100) + "}"
-	detail := codexToolDetail("custom_tool", input)
-	if detail == nil || detail.Input != input {
-		t.Fatalf("codexToolDetail() expanded deeply nested input to %d bytes", len(detail.Input))
-	}
-}
-
-func TestCodexPrettyInputReturnsUnboundedRawWhenGuardTrips(t *testing.T) {
-	input := `{"payload":"` + strings.Repeat("x", 5_000) + `"}`
-
-	if got := codexPrettyInput(input); got != input {
-		t.Fatalf("codexPrettyInput() returned %d bytes, want unbounded %d-byte input", len(got), len(input))
-	}
-}
-
 func TestCodexToolDetailPreservesRawInputWhitespace(t *testing.T) {
 	input := "  custom call\n    indented body\n"
 	detail := codexToolDetail("custom_tool", input)
@@ -3153,7 +3137,7 @@ func TestCodexToolDetailPreservesEveryField(t *testing.T) {
 
 func TestCodexResultAcceptsContentBlockOutput(t *testing.T) {
 	output := json.RawMessage(`[{"type":"output_text","text":"Process exited with code 7\nFinal output:\nfailed"}]`)
-	if got := codexResultSummary(codexOutputText(output)); got != "exit 7" {
+	if got, ok := codexExecPreambleExit(codexOutputText(output)); !ok || got != "7" {
 		t.Fatalf("content-block result = %q, want exit summary", got)
 	}
 }
@@ -3477,5 +3461,53 @@ func TestParseCounterSegmentsPreservesModelAttribution(t *testing.T) {
 	}
 	if session.Requests[0].Offset >= session.Requests[2].Offset {
 		t.Fatalf("request offsets out of file order: %#v", session.Requests)
+	}
+}
+
+func TestExitCodeOnlyFromOriginalHeader(t *testing.T) {
+	s := parseTieredSession(t,
+		`{"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"a"}}`,
+		`{"type":"response_item","payload":{"type":"function_call_output","call_id":"a","output":"Example: Process exited with code 7"}}`,
+		`{"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","call_id":"b"}}`,
+		`{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"b","output":"Script completed\nWall time 1 seconds\nOutput:\nProcess exited with code 7"}}`,
+		`{"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"c"}}`,
+		`{"type":"response_item","payload":{"type":"function_call_output","call_id":"c","output":"Process exited with code unknown"}}`)
+	if err := testSource().LoadNodeEvents(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"Example: Process exited with code 7", "Process exited with code 7", "Process exited with code unknown"} {
+		if got := s.Events[2*i].ResultSummary; got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
+
+func TestMissingCallTimeHasNoDuration(t *testing.T) {
+	s := parseTieredSession(t,
+		`{"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"a"}}`,
+		`{"timestamp":"2026-01-02T03:00:03Z","type":"response_item","payload":{"type":"function_call_output","call_id":"a","output":"ready"}}`)
+	if err := testSource().LoadNodeEvents(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	if call := s.Events[0]; call.ResultSummary != "ready" || call.Duration != 0 {
+		t.Fatalf("summary=%q duration=%v", call.ResultSummary, call.Duration)
+	}
+}
+
+func TestTurnAbortedEndsAttribution(t *testing.T) {
+	const abort = `{"type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}`
+	s := parseTieredSession(t,
+		`{"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"a"}}`, abort,
+		`{"type":"response_item","payload":{"type":"function_call_output","call_id":"a","output":"late"}}`,
+		`{"timestamp":"2026-01-02T03:04:02Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":10},"last_token_usage":{"input_tokens":10}}}}`,
+		`{"type":"event_msg","payload":{"type":"turn_aborted"}}`)
+	if err := testSource().LoadNodeEvents(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Events) != 5 || s.Events[1].Kind != model.EventSystem || s.Events[1].Text != "Turn aborted: interrupted" || s.Events[1].RecordRef.Length != int64(len(abort)) || s.Events[4].Text != "Turn aborted" {
+		t.Fatalf("missing abort or reason (%d events)", len(s.Events))
+	}
+	if s.Events[0].ResultSummary != "" || s.Events[0].Usage != nil || s.Events[3].Kind != model.EventUsage || s.Events[3].Usage.InputTokens != 10 || s.HasError || s.Messages != 0 || s.ToolCalls != 1 {
+		t.Error("abort crossed attribution boundary or changed summary")
 	}
 }

@@ -3,7 +3,6 @@ package agy
 import (
 	"context"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -61,7 +60,7 @@ func (s Source) VisitLogs(ctx context.Context, visit func(string, fs.FileInfo)) 
 	return sourceinternal.VisitSessionLogs(ctx, []string{transcriptName, shortTranscriptName}, s.roots, visit)
 }
 
-func (s Source) CacheFingerprint() string { return "agy-5" }
+func (s Source) CacheFingerprint() string { return "agy-7" }
 
 func (s Source) Reprice(session *model.Session) { s.calculator.ApplySessionAgy(session) }
 
@@ -118,7 +117,7 @@ func (s Source) parseNode(ctx context.Context, conversation conversationPath, cl
 
 	var spawnCalls map[int]string
 	var promptSeen bool
-	size, err := readTranscript(ctx, root, 0, func(step transcriptStep, answered *toolCallRef, _ []byte, offset, _ int64) {
+	size, err := readTranscript(ctx, root, 0, func(step transcriptStep, answered *toolCallRef, _ []byte, offset int64) {
 		var unix int64
 		if stamp := step.timestamp(); !stamp.IsZero() {
 			session.ObserveTimestamp(stamp)
@@ -140,11 +139,11 @@ func (s Source) parseNode(ctx context.Context, conversation conversationPath, cl
 				session.Messages++
 			}
 			session.ToolCalls += len(step.ToolCalls)
-			usage := step.usage()
-			session.Requests = append(session.Requests, model.RequestUsage{Offset: offset, Usage: usage, Unix: unix})
-			if usage.Model != "" && !slices.Contains(session.Models, usage.Model) {
-				session.Models = append(session.Models, usage.Model)
+			usage, ok := step.usage()
+			if !ok {
+				return
 			}
+			session.AppendRequest(model.RequestUsage{Offset: offset, Usage: usage, Unix: unix})
 		case genericResult:
 			if answered != nil && answered.name == invokeSubagent {
 				if spawnCalls == nil {
@@ -196,22 +195,23 @@ func (p conversationPath) open() (*os.Root, error) {
 	return brain.OpenRoot(p.id())
 }
 
-func readTranscript(ctx context.Context, root *os.Root, size int64, visit func(transcriptStep, *toolCallRef, []byte, int64, int64)) (int64, error) {
+func readTranscript(ctx context.Context, root *os.Root, size int64, visit func(transcriptStep, *toolCallRef, []byte, int64)) (int64, error) {
 	file, info, err := logfile.OpenRegularEntry(root, transcriptName)
 	if err != nil {
 		return 0, err
 	}
 	defer file.Close()
-	if size == 0 || size > info.Size() {
-		size = info.Size()
-	}
 	var unanswered []toolCallRef
-	var callCount int
-	err = jsonl.ForEachContextWithOffset(ctx, io.LimitReader(file, size), func(line []byte, offset, length int64) {
+	var callCount, nextStep int
+	return jsonl.ForEachFile(ctx, file, info.Size(), size, func(line []byte, offset int64) {
 		var step transcriptStep
 		if jsonl.Unmarshal(line, &step) != nil || step.Type == "" {
 			return
 		}
+		if step.Type == plannerResponse || step.Index != nextStep {
+			unanswered = nil
+		}
+		nextStep = step.Index + 1
 		var answered *toolCallRef
 		switch step.Type {
 		case plannerResponse:
@@ -225,7 +225,6 @@ func readTranscript(ctx context.Context, root *os.Root, size int64, visit func(t
 				unanswered = unanswered[1:]
 			}
 		}
-		visit(step, answered, line, offset, length)
+		visit(step, answered, line, offset)
 	})
-	return size, err
 }

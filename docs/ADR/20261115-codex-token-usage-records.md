@@ -61,7 +61,7 @@ only fire falsely. The parser applies it only if the first `session_meta` does n
 
 The timeline attaches an entry at a record offset by the rule that the usage ledger defines for a
 `token_count` offset, with one change to the window of eligible rows. The window starts after the
-previous `token_count` or after the previous record that holds a ledger entry, whichever is later.
+last `token_count`, `turn_aborted`, or record that holds a ledger entry, whichever came last.
 Each local compaction request had no eligible row and became an explicit `usage` row.
 
 # Alternatives

@@ -54,16 +54,21 @@ func (rec journalRecord) timestamp() time.Time {
 	return time.Unix(int64(seconds), int64(math.Round(fraction*1000))*int64(time.Millisecond)).UTC()
 }
 
-func (rec journalRecord) usage() model.Usage {
+func (rec journalRecord) usage() (model.Usage, bool) {
 	name := rec.Model
 	if name == "" {
 		name = rec.RequestModel
 	}
-	return model.Usage{
-		Model: name, InputTokens: max(0, rec.InputTokens-rec.CacheWriteTokens),
+	usage := model.Usage{
+		Model: name, InputTokens: rec.InputTokens,
 		OutputTokens: rec.OutputTokens, CacheCreation5mTokens: rec.CacheWriteTokens,
 		CacheReadTokens: rec.CachedTokens, InputIncludesCacheRead: true,
 	}
+	if !usage.Valid() || rec.CacheWriteTokens > rec.InputTokens || rec.CachedTokens > rec.InputTokens-rec.CacheWriteTokens {
+		return model.Usage{}, false
+	}
+	usage.InputTokens -= rec.CacheWriteTokens
+	return usage, true
 }
 
 func (rec journalRecord) hasAPIError() bool {

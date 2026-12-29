@@ -2,9 +2,12 @@ package agy
 
 import (
 	"context"
-	"crypto/sha256"
+	"strconv"
+	"strings"
 
 	"github.com/motoki317/agtlog/internal/model"
+	sourceinternal "github.com/motoki317/agtlog/internal/source/internal"
+	"github.com/motoki317/agtlog/internal/source/jsonl"
 )
 
 func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) error {
@@ -29,32 +32,32 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 			spawnedByCall[child.SpawnCallID] = child
 		}
 	}
-	_, err = readTranscript(ctx, root, session.SourceSize, func(step transcriptStep, answered *toolCallRef, line []byte, offset, length int64) {
+	_, err = readTranscript(ctx, root, session.SourceSize, func(step transcriptStep, answered *toolCallRef, line []byte, offset int64) {
 		base := model.Event{
 			Timestamp: step.timestamp(), Model: step.Model,
-			RecordRef: model.RecordRef{Path: session.Path, Offset: offset, Length: length, Digest: sha256.Sum256(line)},
+			RecordRef: jsonl.RecordRef(session.Path, offset, line),
 		}
 		switch step.Type {
 		case userInput:
-			base.Kind, base.Text = model.EventUser, userRequest(step.Content)
+			base.Kind, base.Text = model.EventUser, model.CleanMessageText(userRequest(step.Content))
 		case systemMessage:
-			base.Kind, base.Text, base.Harness = model.EventUser, step.Content, true
+			base.Kind, base.Text, base.Harness = model.EventUser, model.CleanMessageText(step.Content), true
 		case plannerResponse:
 			if step.Thinking != "" {
 				thinking := base
-				thinking.Kind, thinking.Text = model.EventThinking, step.Thinking
+				thinking.Kind, thinking.Text = model.EventThinking, model.ElideEncrypted(step.Thinking)
 				events = append(events, thinking)
 			}
-			if step.Content != "" {
+			if text := model.CleanMessageText(step.Content); text != "" {
 				assistant := base
-				assistant.Kind, assistant.Text = model.EventAssistantText, step.Content
+				assistant.Kind, assistant.Text = model.EventAssistantText, text
 				events = append(events, assistant)
 			}
 			for index, tool := range step.ToolCalls {
 				call := base
-				call.Kind, call.ToolName, call.ToolInput = model.EventToolCall, tool.Name, string(tool.Args)
+				call.Kind, call.ToolName = model.EventToolCall, tool.Name
 				call.CallID = toolCallID(step.Index, index)
-				call.Detail = &model.ToolDetail{Input: call.ToolInput}
+				call.ToolInput, call.Detail = tool.presentation()
 				if child := spawnedByCall[call.CallID]; tool.Name == invokeSubagent && child != nil {
 					call.Kind, call.AgentID, call.Subagent = model.EventSubagent, child.ID, child
 					delete(spawnedByCall, call.CallID)
@@ -62,26 +65,34 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 				callEvents = append(callEvents, len(events))
 				events = append(events, call)
 			}
-			base.Kind, base.Text, base.Usage = model.EventUsage, "Model call", new(step.usage())
+			if step.Status == "CANCELED" {
+				canceled := base
+				canceled.Kind, canceled.Text = model.EventSystem, "Canceled"
+				events = append(events, canceled)
+			}
+			usage, ok := step.usage()
+			if !ok {
+				return
+			}
+			base.Kind, base.Text, base.Usage = model.EventUsage, "Model call", &usage
 			s.priceEvent(&base)
 		case genericResult:
 			base.Kind = model.EventToolResult
 			output := step.Content
-			base.Text = "Completed"
-			if step.Status == "ERROR" {
-				base.Text = "Error"
-				if step.Error != "" {
-					if output == "" || output == step.Error {
-						output = step.Error
-					} else {
-						output = step.Error + "\n" + output
-					}
+			base.Text = step.resultSummary()
+			if step.Error != "" && output != step.Error {
+				if output == "" {
+					output = step.Error
+				} else {
+					output = step.Error + "\n" + output
 				}
 			}
+			output = model.ElideEncrypted(output)
 			if answered != nil {
 				call := &events[callEvents[answered.ordinal]]
 				base.CallID, base.ToolName = call.CallID, call.ToolName
 				call.ResultSummary, call.Detail.Output = base.Text, output
+				call.Duration = model.ToolDuration(call.Timestamp, base.Timestamp)
 			} else {
 				base.Detail = &model.ToolDetail{Output: output}
 			}
@@ -90,6 +101,7 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 			if base.Text == "" {
 				base.Text = step.Content
 			}
+			base.Text = model.ElideEncrypted(base.Text)
 		default:
 			return
 		}
@@ -108,4 +120,61 @@ func (s Source) priceEvent(event *model.Event) {
 	if len(priced.EstimatedRates) != 0 {
 		event.PricingModel = priced.EstimatedRates[0].PricingModel
 	}
+}
+
+func (step transcriptStep) resultSummary() string {
+	switch step.Status {
+	case "CANCELED":
+		return "Canceled"
+	case "ERROR":
+		return "Error"
+	}
+	if code, err := strconv.Atoi(string(step.ExitCode)); err == nil {
+		return "Exit " + strconv.Itoa(code)
+	}
+	return "Completed"
+}
+
+func (tool toolCall) presentation() (string, *model.ToolDetail) {
+	switch tool.Name {
+	case "run_command":
+		var args struct{ CommandLine string }
+		if jsonl.Unmarshal(tool.Args, &args) == nil && args.CommandLine != "" {
+			command := model.ElideEncrypted(args.CommandLine)
+			first, _, _ := strings.Cut(command, "\n")
+			return first, &model.ToolDetail{Input: command}
+		}
+	case "edit_file":
+		if path, diff, ok := tool.editDiff(); ok {
+			return path, &model.ToolDetail{Input: path, Diff: diff}
+		}
+	}
+	input := model.ElideEncrypted(string(tool.Args))
+	return input, &model.ToolDetail{Input: sourceinternal.PrettyToolInput(input)}
+}
+
+func (tool toolCall) editDiff() (string, string, bool) {
+	type edit struct{ Target, Replacement *string }
+	var args struct {
+		Path string
+		edit
+		Edits []edit
+	}
+	if jsonl.Unmarshal(tool.Args, &args) != nil || args.Path == "" {
+		return "", "", false
+	}
+	if args.Edits == nil {
+		args.Edits = []edit{args.edit}
+	}
+	var diff strings.Builder
+	for i, e := range args.Edits {
+		if e.Target == nil || e.Replacement == nil {
+			return "", "", false
+		}
+		if i > 0 {
+			diff.WriteString("\n\n")
+		}
+		diff.WriteString(sourceinternal.ReplacementDiff(*e.Target, *e.Replacement))
+	}
+	return model.ElideEncrypted(args.Path), diff.String(), diff.Len() > 0
 }

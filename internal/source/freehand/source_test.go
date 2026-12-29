@@ -440,3 +440,71 @@ func TestFreeHandTitlesHeadlessSessionFromTask(t *testing.T) {
 		}
 	}
 }
+
+func TestInvalidModelCallCounters(t *testing.T) {
+	root := t.TempDir()
+	path := writeJournal(t, root, "relay", `{"kind":"model_call","model":"gpt-6.1-sol","output_tokens":-3}
+{"kind":"model_call","input_tokens":1,"cache_write_tokens":2}
+{"kind":"model_call","input_tokens":3,"cache_write_tokens":2,"cached_tokens":2}
+{"kind":"model_call","input_tokens":-9223372036854775808,"cache_write_tokens":1}
+{"kind":"model_call","cached_tokens":-1}
+{"kind":"model_call","cache_write_tokens":-1}
+{"kind":"model_call","model":"gpt-6.1-sol","output_tokens":1}`)
+	adapter := fixtureSource(root)
+	session, err := adapter.ParseContext(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := adapter.LoadNodeEvents(t.Context(), session); err != nil {
+		t.Fatal(err)
+	}
+	if len(session.Requests) != 1 || session.Cost.USD != 1 || len(session.Events) != 1 || session.Events[0].Cost.Total() != 1 {
+		t.Fatalf("requests=%d cost=%v events=%d", len(session.Requests), session.Cost.USD, len(session.Events))
+	}
+}
+
+func TestJournalSymlinkCannotBackRawRecords(t *testing.T) {
+	root := t.TempDir()
+	path := writeJournal(t, root, "relay", `{"kind":"assistant","text":"ready"}`)
+	adapter := fixtureSource(root)
+	session, err := adapter.ParseContext(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Base(path)+".old", path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adapter.FingerprintContext(t.Context(), path); err == nil {
+		t.Error("fingerprinted symlink")
+	}
+	if err := adapter.LoadNodeEvents(t.Context(), session); err == nil {
+		t.Error("loaded symlink")
+	}
+}
+
+func TestCleanTimelineFields(t *testing.T) {
+	root := t.TempDir()
+	token := "gAAAA" + strings.Repeat("x", 59)
+	const tag = "<system-reminder>noise</system-reminder>"
+	putFile(t, filepath.Join(root, "relay", "log", "outputs", "out"), "$ echo "+token+"\n"+tag+token)
+	path := writeJournal(t, root, "relay", `{"kind":"user","text":"<context>note</context>`+tag+`go"}
+{"kind":"assistant","text":"`+tag+token+`"}
+{"kind":"tool_call","tool":"bash","args":"{\"command\":\"echo `+token+`\"}"}
+{"kind":"tool_result","tool":"bash","output":"/sessions/relay/log/outputs/out"}`)
+	s := &model.Session{Path: path}
+	if err := fixtureSource().LoadNodeEvents(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	const hidden = "<encrypted 64 chars>"
+	call := s.Events[2]
+	if s.Events[0].Text != "go" || s.Events[1].Text != hidden || call.ToolInput != "echo "+hidden || call.Detail.Input != call.ToolInput || call.Detail.Output != tag+hidden {
+		t.Error("wrong message or tool field cleaning")
+	}
+	raw, err := source.ReadRecord(t.Context(), s.Events[1].RecordRef)
+	if err != nil || !strings.Contains(string(raw), tag+token) {
+		t.Error("raw assistant record unavailable or changed")
+	}
+}

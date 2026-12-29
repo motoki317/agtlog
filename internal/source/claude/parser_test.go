@@ -1561,7 +1561,7 @@ func TestLoadEventsLinksWorkflowByRunIDAndNamesGroup(t *testing.T) {
 			if err := testParser().LoadNodeEvents(context.Background(), event.Subagent.Subagents[0]); err != nil {
 				t.Fatal(err)
 			}
-			if len(event.Subagent.Subagents[0].Events) != 1 || event.Subagent.Subagents[0].Events[0].Text != "Map the river channels" {
+			if rows := event.Subagent.Subagents[0].Events; len(rows) != 2 || rows[0].Text != "Map the river channels" || rows[1].Kind != model.EventUsage {
 				t.Fatalf("nested workflow events = %#v, want loaded child timeline", event.Subagent.Subagents[0].Events)
 			}
 			return
@@ -2301,22 +2301,6 @@ func TestClaudeToolDetailPrettyPrintsOtherInputs(t *testing.T) {
 	}
 }
 
-func TestClaudeToolDetailLeavesDeepJSONRaw(t *testing.T) {
-	input := `{"query":` + strings.Repeat("[", 100) + "0" + strings.Repeat("]", 100) + "}"
-	detail := claudeToolDetail("Grep", json.RawMessage(input))
-	if detail == nil || detail.Input != input {
-		t.Fatalf("claudeToolDetail() expanded deeply nested input to %d bytes", len(detail.Input))
-	}
-}
-
-func TestClaudePrettyInputReturnsUnboundedRawWhenGuardTrips(t *testing.T) {
-	input := json.RawMessage(`{"payload":"` + strings.Repeat("x", 5_000) + `"}`)
-
-	if got := claudePrettyInput(input); got != string(input) {
-		t.Fatalf("claudePrettyInput() returned %d bytes, want unbounded %d-byte input", len(got), len(input))
-	}
-}
-
 func TestClaudeToolDetailOmitsSubagentTools(t *testing.T) {
 	for _, name := range []string{"Agent", "Task"} {
 		if detail := claudeToolDetail(name, json.RawMessage(`{"description":"Survey the ridge"}`)); detail != nil {
@@ -2546,5 +2530,98 @@ func TestBashResultSummary(t *testing.T) {
 		if got := claudeResultSummary("Bash", test.output, test.failed); got != test.want {
 			t.Errorf("summary of %q = %q, want %q", test.output, got, test.want)
 		}
+	}
+}
+
+func TestTimelineUsesBilledClaudeRequests(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "stream.jsonl")
+	lines := []string{
+		`{"type":"assistant","isSidechain":true,"message":{"id":"r","model":"m","content":[{"type":"text","text":"first"}],"usage":{"output_tokens":7}}}`,
+		`{"type":"assistant","requestId":"a","message":{"id":"r","model":"m","content":[{"type":"text","text":"second"}],"usage":{"output_tokens":3}}}`,
+		`{"type":"assistant","requestId":"a","costUSD":2,"message":{"id":"r","model":"m","content":[],"usage":{"output_tokens":3,"speed":"fast"}}}`,
+		`{"type":"assistant","message":{"model":"claude-opus-4-8","content":[],"usage":{"output_tokens":3}}}`,
+		`{"type":"assistant","content":[],"costUSD":1,"message":{"model":"m","usage":{}}}`,
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := testParser()
+	session, err := p.ParseContext(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.LoadNodeEvents(t.Context(), session); err != nil {
+		t.Fatal(err)
+	}
+	if len(session.Requests) != 3 || len(session.Events) != 4 || session.Events[1].Usage != nil {
+		t.Fatalf("requests=%d events=%d", len(session.Requests), len(session.Events))
+	}
+	for i, index := range []int{0, 2, 3} {
+		e := session.Events[index]
+		r := session.Requests[i]
+		if !reflect.DeepEqual(e.Usage, &r.Usage) || (r.Usage.CostUSD == nil && e.Cost.Total() != r.USD) {
+			t.Errorf("event %d usage=%+v cost=%v want %+v", index, e.Usage, e.Cost.Total(), r)
+		}
+		if i > 0 && (e.Kind != model.EventUsage || e.RecordRef.Offset != int64(len(strings.Join(lines[:index+1], "\n"))+1)) {
+			t.Errorf("missing usage record at line %d", index+2)
+		}
+	}
+}
+
+func TestAdvisorUsageCanPrecedeBlock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "advisor.jsonl")
+	lines := `{"type":"assistant","message":{"id":"r","model":"m","usage":{"input_tokens":1,"iterations":[{"type":"advisor_message","model":"a","input_tokens":2}]}}}
+{"type":"assistant","message":{"id":"r","model":"m","content":[{"type":"server_tool_use","id":"call","name":"advisor"}]}}`
+	if err := os.WriteFile(path, []byte(lines), 0600); err != nil {
+		t.Fatal(err)
+	}
+	session := &model.Session{Path: path}
+	if err := testParser().LoadNodeEvents(t.Context(), session); err != nil {
+		t.Fatal(err)
+	}
+	if len(session.Events) != 2 || session.Events[0].Kind != model.EventUsage || session.Events[1].Kind != model.EventAdvisor || session.Events[1].Model != "a" {
+		t.Fatalf("want separate executor and advisor events, got %d rows", len(session.Events))
+	}
+}
+
+func TestDetailStopsAtEachTranscriptSnapshot(t *testing.T) {
+	path := writeSpawnFixture(t, []string{spawnLine("spawn", "garden")}, map[string]string{"scout": ""})
+	child := filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents", "agent-scout.jsonl")
+	if err := os.WriteFile(child, []byte(`{"type":"user","agentId":"scout","message":{"content":"look"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := testParser()
+	root, err := p.ParseContext(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, node := range []*model.Session{root, root.Subagents[0]} {
+		data, err := os.ReadFile(node.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(node.Path, append(data, "\n"+`{"type":"user","message":{"content":"later"}}`...), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.LoadNodeEvents(t.Context(), node); err != nil {
+			t.Fatal(err)
+		}
+		if node.SourceSize != int64(len(data)) || len(node.Events) != 1 {
+			t.Errorf("snapshot=%d want %d, events=%d want 1", node.SourceSize, len(data), len(node.Events))
+		}
+	}
+}
+
+func TestMissingCallTimeHasNoDuration(t *testing.T) {
+	path := writeSpawnFixture(t, []string{
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Read","input":{}}]}}`,
+		`{"type":"user","timestamp":"2026-01-02T03:00:03Z","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"ready"}]}}`,
+	}, nil)
+	s := &model.Session{Path: path}
+	if err := testParser().LoadNodeEvents(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	if call := s.Events[0]; call.ResultSummary != "ready" || call.Duration != 0 {
+		t.Fatalf("summary=%q duration=%v", call.ResultSummary, call.Duration)
 	}
 }

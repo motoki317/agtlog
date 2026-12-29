@@ -3,13 +3,11 @@ package claude
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
-	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,6 +19,7 @@ import (
 	"github.com/motoki317/agtlog/internal/cost"
 	"github.com/motoki317/agtlog/internal/logfile"
 	"github.com/motoki317/agtlog/internal/model"
+	sourceinternal "github.com/motoki317/agtlog/internal/source/internal"
 	"github.com/motoki317/agtlog/internal/source/jsonl"
 )
 
@@ -82,7 +81,7 @@ func claudeAdvisorUsages(tokens claudeUsageJSON) []model.Usage {
 			continue
 		}
 		usage := claudeUsage(iteration.Model, iteration.claudeUsageJSON)
-		if validUsage(usage) && usage.TotalTokens() > 0 {
+		if usage.Valid() && usage.TotalTokens() > 0 {
 			advisor = append(advisor, usage)
 		}
 	}
@@ -106,22 +105,6 @@ func claudeUsage(modelName string, tokens claudeUsageJSON) model.Usage {
 		usage.CacheCreation5mTokens = tokens.CacheCreationInputTokens
 	}
 	return usage
-}
-
-func claudeRequestUsage(modelName string, tokens claudeUsageJSON) (model.Usage, bool) {
-	if modelName == "" || modelName == "<synthetic>" {
-		return model.Usage{}, false
-	}
-	usage := claudeUsage(modelName, tokens)
-	if !validUsage(usage) || usage.TotalTokens() == 0 {
-		return model.Usage{}, false
-	}
-	return usage, true
-}
-
-func (p Parser) setEventUsage(event *model.Event, usage model.Usage) {
-	event.Usage = &usage
-	_, event.Cost, event.Priced = p.calculator.PriceRequest(usage)
 }
 
 type claudeUserOrigin struct {
@@ -201,7 +184,7 @@ func (p Parser) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 		return nil
 	}
 
-	file, _, err := logfile.OpenRegularPathEntry(session.Path)
+	file, info, err := logfile.OpenRegularPathEntry(session.Path)
 	if err != nil {
 		return err
 	}
@@ -211,58 +194,38 @@ func (p Parser) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 	calls := make(map[string]int)
 	plainCommands := make(plainCommandTimes)
 	linkedSubagents := make(map[*model.Session]bool)
-	// Claude Code writes one line per content block of a response, and each line
-	// repeats the usage. Streaming re-logs a request with growing counts. Each
-	// request therefore gets one head event, which keeps the highest count.
-	headOf := make(map[string]int)
-	// The Nth advisor block of a message maps to its Nth advisor_message
-	// iteration. The usage completes on a later line than the block, so the rows
-	// get their usage after the pass.
-	advisorCount := make(map[string]int)
-	advisorUsagesByMsg := make(map[string][]model.Usage)
-	type advisorRef struct {
-		eventIndex   int
-		advisorIndex int
-		messageID    string
+	var records []usageRecord
+	advisorRows := make(map[string][]int)
+	type iteration struct {
+		message string
+		index   int
 	}
-	var advisorRefs []advisorRef
-	err = jsonl.ForEachContextWithOffset(ctx, file, func(line []byte, offset, length int64) {
-		var record struct {
-			Type      string `json:"type"`
-			Subtype   string `json:"subtype"`
-			Content   string `json:"content"`
-			Timestamp string `json:"timestamp"`
-			RequestID string `json:"requestId"`
-			Message   struct {
-				ID      string          `json:"id"`
-				Model   string          `json:"model"`
-				Content json.RawMessage `json:"content"`
-				Usage   claudeUsageJSON `json:"usage"`
-			} `json:"message"`
-			ToolUseResult   json.RawMessage `json:"toolUseResult"`
-			Attachment      json.RawMessage `json:"attachment"`
-			CompactMetadata struct {
-				Trigger    string `json:"trigger"`
-				PreTokens  int64  `json:"preTokens"`
-				PostTokens int64  `json:"postTokens"`
-			} `json:"compactMetadata"`
-		}
-		// Decode each record once. A record can carry a whole tool output, and
-		// each extra decode scans all of it again.
+	advisors := make(map[int]iteration)
+	_, err = jsonl.ForEachFile(ctx, file, info.Size(), session.SourceSize, func(line []byte, offset int64) {
+		var record logRecord
 		if jsonl.Unmarshal(line, &record) != nil {
 			return
 		}
-		recordRef := model.RecordRef{Path: session.Path, Offset: offset, Length: length, Digest: sha256.Sum256(line)}
+		recordRef := jsonl.RecordRef(session.Path, offset, line)
 		timestamp, timestampErr := time.Parse(time.RFC3339Nano, record.Timestamp)
 		if record.Type == "system" {
-			if record.Subtype == "compact_boundary" {
+			var system struct {
+				Subtype         string `json:"subtype"`
+				Content         string `json:"content"`
+				CompactMetadata struct {
+					Trigger    string `json:"trigger"`
+					PreTokens  int64  `json:"preTokens"`
+					PostTokens int64  `json:"postTokens"`
+				} `json:"compactMetadata"`
+			}
+			if jsonl.Unmarshal(line, &system) == nil && system.Subtype == "compact_boundary" {
 				session.Events = append(session.Events, model.Event{
 					Timestamp:      timestamp,
 					Kind:           model.EventCompact,
-					Text:           model.ElideEncrypted(record.Content),
-					CompactTrigger: record.CompactMetadata.Trigger,
-					ContextBefore:  record.CompactMetadata.PreTokens,
-					ContextAfter:   record.CompactMetadata.PostTokens,
+					Text:           model.ElideEncrypted(system.Content),
+					CompactTrigger: system.CompactMetadata.Trigger,
+					ContextBefore:  system.CompactMetadata.PreTokens,
+					ContextAfter:   system.CompactMetadata.PostTokens,
 					RecordRef:      recordRef,
 				})
 			}
@@ -325,9 +288,12 @@ func (p Parser) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 			IsError   bool            `json:"is_error"`
 		}
 		if jsonl.Unmarshal(record.Message.Content, &blocks) != nil {
-			return
+			blocks = nil
 		}
 		turnStart := len(session.Events)
+		if record.Message.ID == "" {
+			delete(advisorRows, "")
+		}
 		for _, block := range blocks {
 			event := model.Event{Timestamp: timestamp, Model: record.Message.Model}
 			switch block.Type {
@@ -335,7 +301,7 @@ func (p Parser) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 				if record.Type != "assistant" {
 					continue
 				}
-				event.Kind, event.Text = model.EventAssistantText, model.CleanTimelineText(block.Text)
+				event.Kind, event.Text = model.EventAssistantText, model.CleanMessageText(block.Text)
 				if event.Text == "" {
 					continue
 				}
@@ -395,9 +361,7 @@ func (p Parser) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 					}
 					event.Text = model.ElideEncrypted(claudeResultSummary(call.ToolName, event.Text, block.IsError))
 					call.ResultSummary = event.Text
-					if !timestamp.Before(call.Timestamp) {
-						call.Duration = timestamp.Sub(call.Timestamp)
-					}
+					call.Duration = model.ToolDuration(call.Timestamp, timestamp)
 				}
 			case "server_tool_use":
 				// The ID check keeps a re-logged block from adding a second row.
@@ -408,55 +372,62 @@ func (p Parser) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 					continue
 				}
 				event.Kind, event.CallID, event.ToolName = model.EventAdvisor, block.ID, block.Name
-				advisorRefs = append(advisorRefs, advisorRef{eventIndex: len(session.Events), advisorIndex: advisorCount[record.Message.ID], messageID: record.Message.ID})
-				advisorCount[record.Message.ID]++
+				advisorRows[record.Message.ID] = append(advisorRows[record.Message.ID], len(session.Events))
 				calls[block.ID] = len(session.Events)
 			default:
 				continue
 			}
-			event.Text = model.ElideEncrypted(event.Text)
+			if event.Kind != model.EventAssistantText {
+				event.Text = model.ElideEncrypted(event.Text)
+			}
 			if event.Text != "" || event.Kind == model.EventToolCall || event.Kind == model.EventToolResult || event.Kind == model.EventSubagent || event.Kind == model.EventAdvisor {
 				event.RecordRef = recordRef
 				session.Events = append(session.Events, event)
 			}
 		}
-		if record.Type == "assistant" {
-			if advisors := claudeAdvisorUsages(record.Message.Usage); len(advisors) > len(advisorUsagesByMsg[record.Message.ID]) {
-				advisorUsagesByMsg[record.Message.ID] = advisors
-			}
-			if usage, ok := claudeRequestUsage(record.Message.Model, record.Message.Usage); ok {
-				key := record.Message.ID + "\x00" + record.RequestID
-				dedupe := record.Message.ID != ""
-				// An advisor row gets the advisor usage after the pass, which
-				// would replace the executor usage, so the head skips it.
-				head := turnStart
-				for head < len(session.Events) && session.Events[head].Kind == model.EventAdvisor {
+		start := len(records)
+		records = record.appendUsage(records, line, 0)
+		for i := start; i < len(records); i++ {
+			head := turnStart
+			if i == start {
+				for head < len(session.Events) && (session.Events[head].Kind == model.EventAdvisor || session.Events[head].Kind == model.EventToolResult) {
 					head++
 				}
-				if index, seen := headOf[key]; dedupe && seen {
-					if usage.TotalTokens() > session.Events[index].Usage.TotalTokens() {
-						p.setEventUsage(&session.Events[index], usage)
-					}
-				} else if head < len(session.Events) {
-					p.setEventUsage(&session.Events[head], usage)
-					if dedupe {
-						headOf[key] = head
-					}
+			} else {
+				head = len(session.Events)
+				index := i - start - 1
+				if id := record.Message.ID; id != "" {
+					advisors[head] = iteration{id, index}
+				} else if rows := advisorRows[""]; index < len(rows) {
+					head = rows[index]
 				}
+			}
+			records[i].head = head
+			if head == len(session.Events) {
+				records[i].fallback = true
+				session.Events = append(session.Events, model.Event{Kind: model.EventUsage, Text: "unattributed usage", Timestamp: timestamp, RecordRef: recordRef})
 			}
 		}
 	})
 	if err != nil {
 		return err
 	}
-	for _, ref := range advisorRefs {
-		usages := advisorUsagesByMsg[ref.messageID]
-		if ref.advisorIndex < len(usages) {
-			usage := usages[ref.advisorIndex]
-			session.Events[ref.eventIndex].Model = usage.Model
-			p.setEventUsage(&session.Events[ref.eventIndex], usage)
-		}
+	selected, err := deduplicateContext(ctx, records)
+	if err != nil {
+		return err
 	}
+	for _, request := range selected {
+		event := &session.Events[request.head]
+		// The advisor block and its usage can arrive on different lines.
+		if ref, ok := advisors[request.head]; ok {
+			if rows := advisorRows[ref.message]; ref.index < len(rows) && session.Events[rows[ref.index]].Usage == nil {
+				event = &session.Events[rows[ref.index]]
+			}
+		}
+		event.Model, event.Usage = request.Usage.Model, &request.Usage
+		_, event.Cost, event.Priced = p.calculator.PriceRequest(request.Usage)
+	}
+	session.Events = slices.DeleteFunc(session.Events, func(e model.Event) bool { return e.Kind == model.EventUsage && e.Usage == nil })
 	return nil
 }
 
@@ -670,7 +641,7 @@ func claudeToolDetail(name string, input json.RawMessage) *model.ToolDetail {
 			detail.Input = model.ElideEncrypted(string(input))
 			return detail
 		}
-		detail.Diff = model.ElideEncrypted(claudeReplaceBlock(fields.Old, fields.New))
+		detail.Diff = sourceinternal.ReplacementDiff(fields.Old, fields.New)
 	case "MultiEdit":
 		var fields struct {
 			Edits json.RawMessage `json:"edits"`
@@ -684,7 +655,7 @@ func claudeToolDetail(name string, input json.RawMessage) *model.ToolDetail {
 			detail.Input = model.ElideEncrypted(string(input))
 			return detail
 		}
-		detail.Diff = model.ElideEncrypted(diff)
+		detail.Diff = diff
 	case "Write":
 		var fields struct {
 			Content string `json:"content"`
@@ -693,7 +664,7 @@ func claudeToolDetail(name string, input json.RawMessage) *model.ToolDetail {
 			detail.Input = model.ElideEncrypted(string(input))
 			return detail
 		}
-		detail.Diff = model.ElideEncrypted(claudeReplaceBlock("", fields.Content))
+		detail.Diff = sourceinternal.ReplacementDiff("", fields.Content)
 	case "Bash":
 		var fields struct {
 			Command string `json:"command"`
@@ -722,63 +693,9 @@ func claudeToolDetail(name string, input json.RawMessage) *model.ToolDetail {
 		}
 		detail.Input = model.ElideEncrypted(strings.Join(parts, " · "))
 	default:
-		detail.Input = model.ElideEncrypted(claudePrettyInput(input))
+		detail.Input = model.ElideEncrypted(sourceinternal.PrettyToolInput(string(input)))
 	}
 	return detail
-}
-
-func claudePrettyInput(input json.RawMessage) string {
-	raw := string(input)
-	if bounded := model.BoundedDetailText(raw); bounded != raw {
-		return raw
-	}
-	input = bytes.TrimSpace(input)
-	if !claudeJSONNestingWithin(input, 32) {
-		return raw
-	}
-	var formatted bytes.Buffer
-	if json.Indent(&formatted, input, "", "  ") == nil {
-		return formatted.String()
-	}
-	return raw
-}
-
-func claudeJSONNestingWithin(input []byte, limit int) bool {
-	depth := 0
-	inString := false
-	escaped := false
-	for _, char := range input {
-		if inString {
-			if escaped {
-				escaped = false
-				continue
-			}
-			if char == '\\' {
-				escaped = true
-			} else if char == '"' {
-				inString = false
-			}
-			continue
-		}
-		switch char {
-		case '"':
-			inString = true
-		case '{', '[':
-			depth++
-			if depth > limit {
-				return false
-			}
-		case '}', ']':
-			depth--
-		}
-	}
-	return true
-}
-
-func claudeReplaceBlock(oldText, newText string) string {
-	var output strings.Builder
-	writeReplaceBlock(&output, oldText, newText)
-	return output.String()
 }
 
 func claudeMultiEditDiff(edits json.RawMessage) (string, bool) {
@@ -803,36 +720,13 @@ func claudeMultiEditDiff(edits json.RawMessage) (string, bool) {
 		if index > 0 {
 			output.WriteString("\n\n")
 		}
-		writeReplaceBlock(&output, edit.Old, edit.New)
+		output.WriteString(sourceinternal.ReplacementDiff(edit.Old, edit.New))
 		index++
 	}
 	if _, err := decoder.Token(); err != nil {
 		return "", false
 	}
 	return output.String(), true
-}
-
-func writeReplaceBlock(output *strings.Builder, oldText, newText string) {
-	// The diff replaces whole blocks rather than minimizing changed lines.
-	if oldText != "" {
-		writePrefixedLines(output, '-', oldText)
-	}
-	if newText != "" {
-		if oldText != "" {
-			output.WriteByte('\n')
-		}
-		writePrefixedLines(output, '+', newText)
-	}
-}
-
-func writePrefixedLines(output *strings.Builder, prefix rune, text string) {
-	output.WriteRune(prefix)
-	for _, char := range text {
-		output.WriteRune(char)
-		if char == '\n' {
-			output.WriteRune(prefix)
-		}
-	}
 }
 
 func textLineCount(text string) int {
@@ -1357,7 +1251,6 @@ func (a *fileAccumulator) ingest(line []byte) {
 		session.ObserveTimestamp(timestamp)
 		unix = timestamp.Unix()
 	}
-	hasUsage := bytes.Contains(line, []byte(`"usage"`))
 	if record.Type != "user" && record.Type != "ai-title" && record.Type != "assistant" &&
 		(record.Type != "attachment" || !bytes.Contains(line, []byte(`"queued_command"`))) {
 		return
@@ -1416,13 +1309,17 @@ func (a *fileAccumulator) ingest(line []byte) {
 	if session.GitBranch == "" {
 		session.GitBranch = record.GitBranch
 	}
-	if record.Type == "assistant" && hasUsage && record.Message.Model != "" && record.Message.Model != "<synthetic>" {
+	a.UsageRecords = record.appendUsage(a.UsageRecords, line, unix)
+}
+
+func (record *logRecord) appendUsage(records []usageRecord, line []byte, unix int64) []usageRecord {
+	if record.Type == "assistant" && bytes.Contains(line, []byte(`"usage"`)) && record.Message.Model != "" && record.Message.Model != "<synthetic>" {
 		usage := claudeUsage(record.Message.Model, record.Message.Usage)
 		usage.CostUSD = record.CostUSD
-		if !validUsage(usage) {
-			return
+		if !usage.Valid() {
+			return records
 		}
-		a.UsageRecords = append(a.UsageRecords, usageRecord{
+		records = append(records, usageRecord{
 			MessageID:   record.Message.ID,
 			RequestID:   record.RequestID,
 			IsSidechain: record.IsSidechain,
@@ -1434,7 +1331,7 @@ func (a *fileAccumulator) ingest(line []byte) {
 			if record.Message.ID != "" {
 				messageID = fmt.Sprintf("%s\x00advisor\x00%d", record.Message.ID, index)
 			}
-			a.UsageRecords = append(a.UsageRecords, usageRecord{
+			records = append(records, usageRecord{
 				MessageID:   messageID,
 				RequestID:   record.RequestID,
 				IsSidechain: record.IsSidechain,
@@ -1443,6 +1340,7 @@ func (a *fileAccumulator) ingest(line []byte) {
 			})
 		}
 	}
+	return records
 }
 
 // mayCount passes every line whose type a summary counts, unless the type is
@@ -1463,7 +1361,6 @@ func (a *fileAccumulator) finish(ctx context.Context) (*model.Session, map[strin
 	session := a.Session
 	session.Requests = nil
 	session.Models = nil
-	seenModels := make(map[string]bool)
 	deduplicated, err := deduplicateContext(ctx, a.UsageRecords)
 	if err != nil {
 		return nil, nil, "", err
@@ -1472,16 +1369,12 @@ func (a *fileAccumulator) finish(ctx context.Context) (*model.Session, map[strin
 		if err := ctx.Err(); err != nil {
 			return nil, nil, "", err
 		}
-		session.Requests = append(session.Requests, model.RequestUsage{
+		session.AppendRequest(model.RequestUsage{
 			MessageID: record.MessageID,
 			RequestID: record.RequestID,
 			Usage:     record.Usage,
 			Unix:      record.Unix,
 		})
-		if !seenModels[record.Usage.Model] {
-			session.Models = append(session.Models, record.Usage.Model)
-			seenModels[record.Usage.Model] = true
-		}
 	}
 	return &session, maps.Clone(a.WorkflowNames), a.TitlePrompt, nil
 }
@@ -1528,14 +1421,6 @@ func meaningfulJSON(value json.RawMessage) bool {
 	default:
 		return true
 	}
-}
-
-func validUsage(usage model.Usage) bool {
-	if usage.InputTokens < 0 || usage.OutputTokens < 0 || usage.CacheCreation5mTokens < 0 ||
-		usage.CacheCreation1hTokens < 0 || usage.CacheReadTokens < 0 {
-		return false
-	}
-	return usage.CostUSD == nil || (*usage.CostUSD >= 0 && !math.IsInf(*usage.CostUSD, 0) && !math.IsNaN(*usage.CostUSD))
 }
 
 func userText(content json.RawMessage) string {

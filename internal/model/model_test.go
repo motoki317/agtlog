@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSessionSteps(t *testing.T) {
@@ -569,5 +570,13 @@ func TestCleanTimelineTextKeepsParagraphsAndIndentation(t *testing.T) {
 				t.Fatalf("CleanTimelineText() = %q, want %q", got, testCase.want)
 			}
 		})
+	}
+}
+
+func TestToolDuration(t *testing.T) {
+	start := time.Unix(100, 0)
+	end := start.Add(time.Second)
+	if ToolDuration(start, end) != time.Second || ToolDuration(end, start) != 0 || ToolDuration(time.Time{}, end) != 0 || ToolDuration(start, time.Time{}) != 0 {
+		t.Fatal("only ordered, complete timestamp pairs yield a duration")
 	}
 }

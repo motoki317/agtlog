@@ -29,7 +29,8 @@ every file in which it appears owns it. We first excluded Codex because we obser
 in Codex logs. [Extra agent home directories](./20260823-extra-agent-home-directories.md) later
 applied the same owner rule to Codex partial mirrors. These are copies of one session in two agent
 homes whose files differ but share billed requests. A Codex request has no message ID, so its key
-combines the session ID, the record offset, and the usage fields.
+combines the session ID, the record offset, and the usage fields. [Partial mirrors](./20261229-partial-mirrors.md)
+extends this key to agy.
 
 The origin owns a shared request. The origin is the session with the earliest `StartedAt`. Equal
 start times fall back to the lexicographically smallest session `ID`, and equal IDs fall back to the

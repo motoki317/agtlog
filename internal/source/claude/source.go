@@ -51,7 +51,7 @@ func (s Source) Roots() []string {
 }
 
 func (s Source) CacheFingerprint() string {
-	return "claude-parser-v24"
+	return "claude-parser-v25"
 }
 
 func (s Source) Discover(ctx context.Context) ([]string, error) {

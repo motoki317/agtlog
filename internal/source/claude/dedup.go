@@ -12,6 +12,8 @@ type usageRecord struct {
 	IsSidechain bool
 	Usage       model.Usage
 	Unix        int64 `json:",omitempty"`
+	head        int
+	fallback    bool
 }
 
 func deduplicateContext(ctx context.Context, records []usageRecord) ([]usageRecord, error) {
@@ -44,8 +46,15 @@ func deduplicateContext(ctx context.Context, records []usageRecord) ([]usageReco
 			out = append(out, record)
 			continue
 		}
-		if betterRecord(record, out[index]) {
+		current := out[index]
+		if betterRecord(record, current) {
 			out[index] = record
+		}
+		// Streaming updates the bill but keeps the first visible block as the head.
+		if !current.fallback {
+			out[index].head, out[index].fallback = current.head, false
+		} else if !record.fallback {
+			out[index].head, out[index].fallback = record.head, false
 		}
 		indices[key] = index
 	}

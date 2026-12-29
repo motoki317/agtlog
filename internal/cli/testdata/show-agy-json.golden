@@ -123,10 +123,10 @@
         "name": "read_sensor",
         "call_id": "1:0",
         "summary": "Error",
-        "input": "{\"sensor\":\"navigation\"}",
+        "input": "{\n  \"sensor\": \"navigation\"\n}",
         "diff": "",
         "output": "Sensor is offline\nNo signal",
-        "duration_ms": 0
+        "duration_ms": 1000
       },
       "truncated": [],
       "record": {
@@ -232,10 +232,10 @@
         "name": "invoke_subagent",
         "call_id": "4:0",
         "summary": "Completed",
-        "input": "{\"role\":\"Relay wiring inspector\"}",
+        "input": "{\n  \"role\": \"Relay wiring inspector\"\n}",
         "diff": "",
         "output": "Wiring check complete.",
-        "duration_ms": 0
+        "duration_ms": 6000
       },
       "truncated": [],
       "record": {

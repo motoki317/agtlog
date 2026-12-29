@@ -480,3 +480,23 @@ func (c Cost) clone() Cost {
 	c.MissingPricingModels = append([]string(nil), c.MissingPricingModels...)
 	return c
 }
+
+func (u Usage) Valid() bool {
+	return u.InputTokens >= 0 && u.OutputTokens >= 0 && u.CacheCreation5mTokens >= 0 &&
+		u.CacheCreation1hTokens >= 0 && u.CacheReadTokens >= 0 &&
+		(u.CostUSD == nil || (*u.CostUSD >= 0 && !math.IsInf(*u.CostUSD, 1)))
+}
+
+func (s *Session) AppendRequest(request RequestUsage) {
+	s.Requests = append(s.Requests, request)
+	if name := request.Usage.Model; name != "" && !slices.Contains(s.Models, name) {
+		s.Models = append(s.Models, name)
+	}
+}
+
+func ToolDuration(start, end time.Time) time.Duration {
+	if start.IsZero() || end.IsZero() || end.Before(start) {
+		return 0
+	}
+	return end.Sub(start)
+}

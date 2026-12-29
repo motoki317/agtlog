@@ -83,26 +83,30 @@ func TestAttributeOwnershipBreaksEqualStartTieBySessionID(t *testing.T) {
 	}
 }
 
-func TestAttributeOwnershipDeduplicatesSharedCodexLedgerInPartialMirrors(t *testing.T) {
-	started := time.Date(2026, time.July, 24, 10, 0, 0, 0, time.UTC)
-	sharedUsage := model.Usage{Model: "gpt-5.6-sol", InputTokens: 10, OutputTokens: 2}
-	uniqueUsage := model.Usage{Model: "gpt-5.6-sol", InputTokens: 3, OutputTokens: 1}
-	shared := model.RequestUsage{Offset: 128, Usage: sharedUsage, USD: 0.25}
-	unique := model.RequestUsage{Offset: 256, Usage: uniqueUsage, USD: 0.125}
-	firstPath := &model.Session{
-		ID: "session-shared", Agent: model.AgentCodex, Path: "/archive/a/session.jsonl", StartedAt: started,
-		Requests: []model.RequestUsage{shared}, Cost: model.Cost{USD: shared.USD},
-	}
-	secondPath := &model.Session{
-		ID: "session-shared", Agent: model.AgentCodex, Path: "/archive/z/session.jsonl", StartedAt: started, Title: "extended copy",
-		Requests: []model.RequestUsage{shared, unique}, Cost: model.Cost{USD: shared.USD + unique.USD},
-	}
+func TestAttributeOwnershipDeduplicatesPartialMirrors(t *testing.T) {
+	for _, agent := range []model.AgentKind{model.AgentCodex, model.AgentAgy} {
+		t.Run(string(agent), func(t *testing.T) {
+			started := time.Date(2026, time.July, 24, 10, 0, 0, 0, time.UTC)
+			sharedUsage := model.Usage{Model: "gpt-5.6-sol", InputTokens: 10, OutputTokens: 2}
+			uniqueUsage := model.Usage{Model: "gpt-5.6-sol", InputTokens: 3, OutputTokens: 1}
+			shared := model.RequestUsage{Offset: 128, Usage: sharedUsage, USD: 0.25}
+			unique := model.RequestUsage{Offset: 256, Usage: uniqueUsage, USD: 0.125}
+			firstPath := &model.Session{
+				ID: "session-shared", Agent: agent, Path: "/archive/a/session.jsonl", StartedAt: started,
+				Requests: []model.RequestUsage{shared}, Cost: model.Cost{USD: shared.USD},
+			}
+			secondPath := &model.Session{
+				ID: "session-shared", Agent: agent, Path: "/archive/z/session.jsonl", StartedAt: started, Title: "extended copy",
+				Requests: []model.RequestUsage{shared, unique}, Cost: model.Cost{USD: shared.USD + unique.USD},
+			}
 
-	AttributeOwnership([]*model.Session{secondPath, firstPath})
+			AttributeOwnership([]*model.Session{secondPath, firstPath})
 
-	if firstPath.DuplicatedCount != 0 || secondPath.DuplicatedCount != 1 ||
-		secondPath.OwnedUsage().TotalTokens() != uniqueUsage.TotalTokens() || secondPath.OwnedCost().USD != unique.USD {
-		t.Fatalf("partial Codex mirror attribution = first %#v, second %#v; want only the shared ledger entry deducted", firstPath, secondPath)
+			if firstPath.DuplicatedCount != 0 || secondPath.DuplicatedCount != 1 ||
+				secondPath.OwnedUsage().TotalTokens() != uniqueUsage.TotalTokens() || secondPath.OwnedCost().USD != unique.USD {
+				t.Fatalf("partial mirror attribution = first %#v, second %#v; want only the shared ledger entry deducted", firstPath, secondPath)
+			}
+		})
 	}
 }
 
@@ -264,7 +268,7 @@ func TestAttributeOwnershipDeduplicatesNWayReplay(t *testing.T) {
 	}
 }
 
-func TestAttributeOwnershipNeverDeduplicatesEmptyMessageID(t *testing.T) {
+func TestAttributeOwnershipNeverDeduplicatesClaudeWithoutMessageID(t *testing.T) {
 	started := time.Date(2026, time.July, 24, 10, 0, 0, 0, time.UTC)
 	request := model.RequestUsage{RequestID: "request-shared", USD: 0.25}
 	origin := &model.Session{
@@ -272,7 +276,7 @@ func TestAttributeOwnershipNeverDeduplicatesEmptyMessageID(t *testing.T) {
 		Requests: []model.RequestUsage{request},
 	}
 	replay := &model.Session{
-		ID: "session-replay", Agent: model.AgentClaude, StartedAt: started.Add(time.Minute),
+		ID: "session-origin", Agent: model.AgentClaude, StartedAt: started.Add(time.Minute),
 		Requests: []model.RequestUsage{request},
 	}
 

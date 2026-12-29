@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"io"
 	"path"
 	"slices"
 	"strconv"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/motoki317/agtlog/internal/logfile"
 	"github.com/motoki317/agtlog/internal/model"
+	sourceinternal "github.com/motoki317/agtlog/internal/source/internal"
 	"github.com/motoki317/agtlog/internal/source/jsonl"
 )
 
@@ -39,7 +39,7 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 		return nil
 	}
 	path := session.Path
-	file, _, err := logfile.OpenRegularPathEntry(path)
+	file, info, err := logfile.OpenRegularPathEntry(path)
 	if err != nil {
 		return err
 	}
@@ -67,11 +67,7 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 	isSubagent := session.AgentPath != ""
 	waitingForBridge := isSubagent
 	var preBridgeUsage []pendingUsage
-	var reader io.Reader = file
-	if session.SourceSize > 0 {
-		reader = io.LimitReader(file, session.SourceSize)
-	}
-	err = jsonl.ForEachContextWithOffset(ctx, reader, func(line []byte, offset, length int64) {
+	_, err = jsonl.ForEachFile(ctx, file, info.Size(), session.SourceSize, func(line []byte, offset int64) {
 		var record struct {
 			Timestamp string `json:"timestamp"`
 			Type      string `json:"type"`
@@ -80,6 +76,7 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 				Role         string           `json:"role"`
 				Model        string           `json:"model"`
 				Message      json.RawMessage  `json:"message"`
+				Reason       json.RawMessage  `json:"reason"`
 				CallID       string           `json:"call_id"`
 				Name         string           `json:"name"`
 				Arguments    string           `json:"arguments"`
@@ -101,7 +98,7 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 		if jsonl.Unmarshal(line, &record) != nil {
 			return
 		}
-		recordRef := model.RecordRef{Path: path, Offset: offset, Length: length, Digest: sha256.Sum256(line)}
+		recordRef := jsonl.RecordRef(path, offset, line)
 		timestamp, _ := time.Parse(time.RFC3339Nano, record.Timestamp)
 		if record.Type == "session_meta" {
 			if record.Payload.ThreadSource == "subagent" {
@@ -165,6 +162,14 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 		preferredMessage := true
 		if record.Type == "event_msg" {
 			switch record.Payload.Type {
+			case "turn_aborted":
+				clear(calls)
+				clear(unpaired)
+				candidateIndex = -1
+				event.Kind, event.Text = model.EventSystem, "Turn aborted"
+				if reason := strings.TrimSpace(codexMessageText(record.Payload.Reason)); reason != "" {
+					event.Text += ": " + reason
+				}
 			case "user_message":
 				event.Kind, event.Text = model.EventUser, codexTimelineUserMessage(codexMessageText(record.Payload.Message))
 				if event.Text == "" {
@@ -250,18 +255,17 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 				event.Kind, event.CallID = model.EventToolResult, record.Payload.CallID
 				output := model.ElideEncrypted(codexOutputText(record.Payload.Output))
 				pending, linked := calls[event.CallID]
-				summary := ""
-				if linked {
-					if pending.normalizeExecOutput {
-						var exitCode string
-						output, exitCode = codexNormalizeExecOutput(output)
-						if exitCode != "" {
-							summary = "exit " + exitCode
-						}
-					}
+				var exitCode string
+				if linked && pending.normalizeExecOutput {
+					output, exitCode = codexNormalizeExecOutput(output)
+				} else {
+					exitCode, _ = codexExecPreambleExit(output)
 				}
-				if summary == "" {
-					summary = codexResultSummary(output)
+				var summary string
+				if exitCode != "" {
+					summary = "exit " + exitCode
+				} else {
+					summary = strings.Join(strings.Fields(output), " ")
 				}
 				// An apply_patch result holds only the exit code and wall time, so the
 				// summary names the files that the patch touches.
@@ -279,9 +283,7 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 						call.Detail.Output = model.ElideEncrypted(output)
 					}
 					call.ResultSummary = event.Text
-					if !timestamp.Before(call.Timestamp) {
-						call.Duration = timestamp.Sub(call.Timestamp)
-					}
+					call.Duration = model.ToolDuration(call.Timestamp, timestamp)
 				}
 			default:
 				return
@@ -368,7 +370,7 @@ type codexMessage struct {
 }
 
 func appendCodexMessage(session *model.Session, event model.Event, preferred bool, dedupText string, unpaired map[int]codexMessage) {
-	event.Text = model.ElideEncrypted(model.CleanTimelineText(event.Text))
+	event.Text = model.CleanMessageText(event.Text)
 	key := sha256.Sum256([]byte(model.CleanTimelineText(dedupText)))
 	if event.Text == "" {
 		return
@@ -566,7 +568,7 @@ func codexToolDetail(name, input string) *model.ToolDetail {
 			detail.Input = model.ElideEncrypted(input)
 		}
 	default:
-		detail.Input = model.ElideEncrypted(codexPrettyInput(input))
+		detail.Input = model.ElideEncrypted(sourceinternal.PrettyToolInput(input))
 	}
 	return detail
 }
@@ -581,7 +583,7 @@ func codexToolPresentation(name, input string) (string, *model.ToolDetail) {
 func codexExecToolPresentation(input string) (string, *model.ToolDetail) {
 	calls := codexExecTools(input)
 	if len(calls) > 1 {
-		return "", &model.ToolDetail{Input: model.ElideEncrypted(codexPrettyInput(input))}
+		return "", &model.ToolDetail{Input: model.ElideEncrypted(sourceinternal.PrettyToolInput(input))}
 	}
 	name, _, wrapped := codexExecTool(input)
 	if wrapped && name == "apply_patch" {
@@ -590,11 +592,11 @@ func codexExecToolPresentation(input string) (string, *model.ToolDetail) {
 		}
 	}
 	if wrapped && name != "exec_command" {
-		return "", &model.ToolDetail{Input: model.ElideEncrypted(codexPrettyInput(input))}
+		return "", &model.ToolDetail{Input: model.ElideEncrypted(sourceinternal.PrettyToolInput(input))}
 	}
 	command, ok := codexExecCommand(input)
 	if !ok {
-		return strings.Join(strings.Fields(input), " "), &model.ToolDetail{Input: model.ElideEncrypted(codexPrettyInput(input))}
+		return strings.Join(strings.Fields(input), " "), &model.ToolDetail{Input: model.ElideEncrypted(sourceinternal.PrettyToolInput(input))}
 	}
 	return strings.SplitN(command, "\n", 2)[0], &model.ToolDetail{Input: model.ElideEncrypted(command)}
 }
@@ -1002,61 +1004,6 @@ func codexJSIdentifierBefore(input string, index int) bool {
 		char >= utf8.RuneSelf && (unicode.IsLetter(char) || unicode.IsDigit(char) || unicode.IsMark(char) || char == '\u200c' || char == '\u200d')
 }
 
-func codexPrettyInput(input string) string {
-	if bounded := model.BoundedDetailText(input); bounded != input {
-		return input
-	}
-	raw := bytes.TrimSpace([]byte(input))
-	if !codexJSONNestingWithin(raw, 32) {
-		return input
-	}
-	var formatted bytes.Buffer
-	if json.Indent(&formatted, raw, "", "  ") == nil {
-		return formatted.String()
-	}
-	return input
-}
-
-func codexJSONNestingWithin(input []byte, limit int) bool {
-	var state codexJSONNesting
-	for _, char := range input {
-		state.advance(char)
-		if state.depth > limit {
-			return false
-		}
-	}
-	return true
-}
-
-type codexJSONNesting struct {
-	depth    int
-	inString bool
-	escaped  bool
-}
-
-func (state *codexJSONNesting) advance(char byte) {
-	if state.inString {
-		if state.escaped {
-			state.escaped = false
-			return
-		}
-		if char == '\\' {
-			state.escaped = true
-		} else if char == '"' {
-			state.inString = false
-		}
-		return
-	}
-	switch char {
-	case '"':
-		state.inString = true
-	case '{', '[':
-		state.depth++
-	case '}', ']':
-		state.depth--
-	}
-}
-
 func codexNormalizeExecOutput(output string) (string, string) {
 	header, rest, _ := strings.Cut(output, "\n")
 	header = strings.TrimSpace(header)
@@ -1111,16 +1058,4 @@ func codexExecPreambleExit(output string) (string, bool) {
 		return "", false
 	}
 	return code, true
-}
-
-func codexResultSummary(output string) string {
-	const marker = "Process exited with code "
-	if start := strings.Index(output, marker); start >= 0 {
-		value := output[start+len(marker):]
-		if end := strings.IndexAny(value, "\r\n "); end >= 0 {
-			value = value[:end]
-		}
-		return "exit " + value
-	}
-	return strings.Join(strings.Fields(output), " ")
 }

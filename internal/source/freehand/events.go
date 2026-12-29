@@ -3,7 +3,6 @@ package freehand
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
@@ -29,7 +28,8 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 
 	var events []model.Event
 	pending := -1
-	_, err = readJournal(ctx, root, session.SourceSize, func(rec journalRecord, line []byte, offset, length int64) {
+	var command string
+	_, err = readJournal(ctx, root, session.SourceSize, func(rec journalRecord, line []byte, offset int64) {
 		event := model.Event{
 			Timestamp: rec.timestamp(), Text: rec.Text,
 			ContextBefore: rec.TokensBefore, ContextAfter: rec.tokensAfter(),
@@ -48,7 +48,8 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 			event.Kind = model.EventThinking
 		case "tool_call":
 			event.Kind, event.ToolName, event.CallID = model.EventToolCall, rec.Tool, strconv.FormatInt(offset, 10)
-			event.ToolInput = rec.toolInput()
+			command = rec.toolInput()
+			event.ToolInput = model.ElideEncrypted(command)
 			event.Detail = &model.ToolDetail{Input: event.ToolInput}
 			pending = len(events)
 		case "tool_result", "tool_error":
@@ -64,14 +65,18 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 			if rec.Kind == "tool_error" {
 				call.Detail.Output = rec.Error
 			} else {
-				call.Detail.Output = readToolOutput(root, rec.Output, call.ToolInput)
+				call.Detail.Output = readToolOutput(root, rec.Output, command)
 			}
+			call.Detail.Output = model.ElideEncrypted(call.Detail.Output)
 		case "model_call":
 			event.Kind, event.Text = model.EventUsage, "Model call"
 			if rec.Purpose == "compaction" {
 				event.Text = "Compaction call"
 			}
-			usage := rec.usage()
+			usage, ok := rec.usage()
+			if !ok {
+				return
+			}
 			event.Model, event.Usage = usage.Model, &usage
 			_, event.Cost, event.Priced = s.calculator.PriceRequest(usage)
 		case "compaction":
@@ -87,7 +92,12 @@ func (s Source) LoadNodeEvents(ctx context.Context, session *model.Session) erro
 			}
 			event.Kind, event.Text = model.EventSystem, text
 		}
-		event.RecordRef = model.RecordRef{Path: session.Path, Offset: offset, Length: length, Digest: sha256.Sum256(line)}
+		if event.Kind == model.EventUser || event.Kind == model.EventAssistantText {
+			event.Text = model.CleanMessageText(event.Text)
+		} else {
+			event.Text = model.ElideEncrypted(event.Text)
+		}
+		event.RecordRef = jsonl.RecordRef(session.Path, offset, line)
 		events = append(events, event)
 	})
 	if err != nil {

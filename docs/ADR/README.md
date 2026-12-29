@@ -71,3 +71,4 @@ links to the later record, and the later record names what it replaces.
 | 2026-12-24 | [Show rows while logs load](./20261224-show-rows-while-logs-load.md) | Read the newest logs first, and fill the lists with snapshots that never look final |
 | 2026-12-24 | [Poll the logs](./20261224-poll-the-logs.md) | Follow changes by comparing the logs once a second, because file notifications open every file beside them on macOS |
 | 2026-12-24 | [Cache limit](./20261224-cache-limit.md) | Remove cache entries unused for 30 days, then the least recently used beyond 256 MB |
+| 2026-12-29 | [Partial mirrors](./20261229-partial-mirrors.md) | Count a shared request once across diverged copies of an agy conversation |

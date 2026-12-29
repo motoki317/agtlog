@@ -8,7 +8,7 @@ agy:relay-navigation                           0      user            text      
 agy:relay-navigation                           1      thinking        text         5:10   1        Read relay state first.
 agy:relay-navigation                           5      assistant-text  text         4:9    1        The relay sensor is offline.
 agy:relay-navigation                           7      subagent        text         25:30  1        invoke_subagent({"role":"Relay wiring inspector"})
-agy:relay-navigation                           7      subagent        tool.input   9:14   1        {"role":"Relay wiring inspector"}
+agy:relay-navigation                           7      subagent        tool.input   13:18  1        { "role": "Relay wiring inspector" }
 agy:relay-navigation#relay-wiring              0      user            text         18:23  1        Inspect wiring at relay bay.
 agy:relay-navigation#relay-wiring/relay-gauge  0      user            text         9:14   1        Read the relay pressure gauge.
 freehand:relay-origin                          0      user            text         16:21  1        Check the lunar relay.

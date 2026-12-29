@@ -3,9 +3,13 @@ package jsonl
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
+	"os"
 	"sync/atomic"
+
+	"github.com/motoki317/agtlog/internal/model"
 )
 
 const (
@@ -109,4 +113,17 @@ func trimLineEnding(line []byte) []byte {
 		line = line[:len(line)-1]
 	}
 	return line
+}
+
+// ForEachFile freezes the read boundary at open time or at the earlier summary snapshot.
+func ForEachFile(ctx context.Context, file *os.File, size, limit int64, visit func(line []byte, offset int64)) (int64, error) {
+	if limit > 0 {
+		size = min(size, limit)
+	}
+	err := ForEachContextWithOffset(ctx, io.NewSectionReader(file, 0, size), func(line []byte, offset, _ int64) { visit(line, offset) })
+	return size, err
+}
+
+func RecordRef(path string, offset int64, line []byte) model.RecordRef {
+	return model.RecordRef{Path: path, Offset: offset, Length: int64(len(line)), Digest: sha256.Sum256(line)}
 }
