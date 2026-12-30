@@ -6,7 +6,6 @@ on:
     branches: [main]
     paths: &paths
       - internal/cachedir/**
-      - go.mod
       - .github/workflows/cache-volume.yaml
   pull_request:
     paths: *paths
