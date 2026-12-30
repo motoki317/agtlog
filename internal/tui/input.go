@@ -32,8 +32,13 @@ func (m *Model) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	switch name {
-	case "esc", "alt+esc": // Two quick presses arrive as one esc with Alt.
+	case "esc":
 		return m.escape(f)
+	case "alt+esc": // tmux can encode two presses as one extended key.
+		if cmd := m.escape(f); cmd != nil {
+			return cmd
+		}
+		return m.escape(m.frame())
 	case "ctrl+c":
 		return tea.Quit
 	case "up", "down", "left", "right":

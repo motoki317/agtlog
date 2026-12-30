@@ -21,7 +21,7 @@ type detailLine struct {
 	styled          string // The rendered text of a table row.
 	role            detailRole
 	agent           model.AgentKind
-	event           model.Event
+	event           *model.Event
 }
 
 type detailRole int

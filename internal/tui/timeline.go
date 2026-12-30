@@ -14,11 +14,16 @@ import (
 func (d *detailState) sessionLines(session *model.Session, path string) []detailLine {
 	var lines []detailLine
 	for index, event := range session.Events {
+		var rows []detailLine
 		if event.Kind == model.EventUser {
-			lines = append(lines, d.userPromptLines(event, timelineUserKey(path, index), nextRequestContext(session.Events, index))...)
-			continue
+			rows = d.userPromptLines(event, timelineUserKey(path, index), nextRequestContext(session.Events, index))
+		} else {
+			rows = d.eventLines(session, event, timelineEventKey(path, index))
 		}
-		lines = append(lines, d.eventLines(session, event, timelineEventKey(path, index))...)
+		if len(rows) > 0 {
+			rows[0].event = &session.Events[index]
+			lines = append(lines, rows...)
+		}
 	}
 	if len(lines) == 0 {
 		lines = append(lines, detailLine{text: "No timeline events.", role: detailSecondary})
@@ -131,7 +136,7 @@ func (d *detailState) userPromptLines(event model.Event, key string, context int
 	if part, ok := contextPart(context); ok {
 		metrics = part
 	}
-	lines := []detailLine{{text: text, label: label, metrics: metrics, key: key, nowrap: true, fold: fold, role: role, event: event}}
+	lines := []detailLine{{text: text, label: label, metrics: metrics, key: key, nowrap: true, fold: fold, role: role}}
 	if !fold.expanded {
 		return lines
 	}
@@ -174,13 +179,13 @@ func (d *detailState) eventLines(session *model.Session, event model.Event, key 
 		return d.assistantTextLines(event, key, session.Agent)
 	case model.EventThinking:
 		text := foldMark{}.glyph() + " " + glyphSecondary + " thinking: " + firstLine(event.Text)
-		return []detailLine{{text: text, metrics: metricsText(eventMetricParts(event)), key: key, nowrap: true, role: detailSecondary, event: event}}
+		return []detailLine{{text: text, metrics: metricsText(eventMetricParts(event)), key: key, nowrap: true, role: detailSecondary}}
 	case model.EventToolCall:
 		return d.toolEventLines(event, key)
 	case model.EventSubagent:
 		childMarker := foldMark{}.glyph() + " "
 		if event.Subagent == nil {
-			return []detailLine{{text: childMarker + glyphSubagent + " subagent unavailable", key: key, subagent: true, role: detailWarning, event: event}}
+			return []detailLine{{text: childMarker + glyphSubagent + " subagent unavailable", key: key, subagent: true, role: detailWarning}}
 		}
 		childKey := key + "/subagent/" + event.Subagent.Identity()
 		title := firstLine(event.ToolInput)
@@ -201,7 +206,7 @@ func (d *detailState) eventLines(session *model.Session, event model.Event, key 
 			text += " " + model
 		}
 		metrics := humanTokens(event.Subagent.TotalUsage().TotalTokens()) + " · " + formatCost(event.Subagent.TotalCost())
-		return []detailLine{{text: text, label: typeLabel, metrics: metrics, key: childKey, nowrap: true, subagent: true, subagentSession: event.Subagent, role: detailAccent, event: event}}
+		return []detailLine{{text: text, label: typeLabel, metrics: metrics, key: childKey, nowrap: true, subagent: true, subagentSession: event.Subagent, role: detailAccent}}
 	case model.EventAdvisor:
 		label := "advisor"
 		if event.Model != "" {
@@ -209,7 +214,7 @@ func (d *detailState) eventLines(session *model.Session, event model.Event, key 
 		}
 		label = glyphSubagent + " " + label
 		text := foldMark{}.glyph() + " " + label
-		return []detailLine{{text: text, label: label, metrics: metricsText(eventMetricParts(event)), key: key, nowrap: true, role: detailAccent, event: event}}
+		return []detailLine{{text: text, label: label, metrics: metricsText(eventMetricParts(event)), key: key, nowrap: true, role: detailAccent}}
 	case model.EventCompact, model.EventSystem, model.EventUsage:
 		title := firstLine(event.Text)
 		if event.Kind == model.EventCompact {
@@ -218,7 +223,7 @@ func (d *detailState) eventLines(session *model.Session, event model.Event, key 
 			title += " (" + model.TerminalLine(shortModelName(event.Model), 96) + ")"
 		}
 		text := foldMark{}.glyph() + " " + glyphSecondary + " " + title
-		return []detailLine{{text: text, metrics: metricsText(eventMetricParts(event)), key: key, role: detailSystemPrompt, event: event}}
+		return []detailLine{{text: text, metrics: metricsText(eventMetricParts(event)), key: key, role: detailSystemPrompt}}
 	default:
 		return nil
 	}
@@ -239,7 +244,7 @@ func (d *detailState) toolEventLines(event model.Event, key string) []detailLine
 	fold := d.events.mark(key, detailHasBody(event))
 	text := fold.glyph() + " " + toolLine(event, fold.expanded)
 	label := glyphTool + " " + toolDisplayName(event.ToolName)
-	lines := []detailLine{{text: text, label: label, metrics: metricsText(eventMetricParts(event)), key: key, nowrap: true, fold: fold, role: detailTool, event: event}}
+	lines := []detailLine{{text: text, label: label, metrics: metricsText(eventMetricParts(event)), key: key, nowrap: true, fold: fold, role: detailTool}}
 	if !fold.expanded {
 		return lines
 	}
@@ -296,7 +301,7 @@ func (d *detailState) assistantTextLines(event model.Event, key string, agent mo
 			text += " " + summary
 		}
 	}
-	lines := []detailLine{{text: text, label: label, metrics: metricsText(eventMetricParts(event)), key: key, nowrap: true, fold: fold, role: detailAssistant, agent: agent, event: event}}
+	lines := []detailLine{{text: text, label: label, metrics: metricsText(eventMetricParts(event)), key: key, nowrap: true, fold: fold, role: detailAssistant, agent: agent}}
 	if !fold.expanded {
 		return lines
 	}
