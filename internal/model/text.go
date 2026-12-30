@@ -181,6 +181,10 @@ func BoundedDetailText(value string, limits ...int) string {
 // because one whose ESC became a space prints its tail, for example "[31m".
 // Format characters (Cf) can reorder bidirectional text.
 func TerminalText(value string) string {
+	// A long timeline cleans tens of thousands of lines, and most need nothing.
+	if !strings.ContainsFunc(value, func(r rune) bool { return r < ' ' || r > '~' }) {
+		return value
+	}
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.In(r, unicode.Cf) {
 			return ' '
