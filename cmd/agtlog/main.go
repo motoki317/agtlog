@@ -454,5 +454,6 @@ func runBubbleTea(ctx context.Context, input io.Reader, output io.Writer, initia
 }
 
 func newBubbleTeaProgram(ctx context.Context, input io.Reader, output io.Writer, initial tea.Model) *tea.Program {
-	return tea.NewProgram(initial, tea.WithContext(ctx), tea.WithInput(input), tea.WithOutput(output))
+	return tea.NewProgram(initial, tea.WithContext(ctx), tea.WithOutput(output),
+		tea.WithInput(separateEscapes(input)), tea.WithFilter(decodeEscape))
 }

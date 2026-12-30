@@ -339,8 +339,8 @@ func TestQuitGuards(t *testing.T) {
 	if !quits(m, "esc") {
 		t.Fatal("esc must quit")
 	}
-	if two := (tea.KeyPressMsg{Code: tea.KeyEscape, Mod: tea.ModAlt}); where(send(m, "enter", two)) != "Sessions 2" {
-		t.Fatal("two presses read as one must go back")
+	if two := (tea.KeyPressMsg{Code: tea.KeyEscape, Mod: tea.ModAlt}); where(send(m, "enter", "?", two)) != "Sessions 2" {
+		t.Fatal("alt+esc must close both help and the session")
 	}
 }
 

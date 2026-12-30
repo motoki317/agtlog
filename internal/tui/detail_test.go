@@ -1557,6 +1557,24 @@ func TestPoppedSubagentDiscardsStaleLoad(t *testing.T) {
 			return nil
 		},
 	}}, source.Options{})
+	t.Run("leave both loading screens", func(t *testing.T) {
+		m, parentLoad := step(NewModel([]*model.Session{root}, registry), "enter")
+		m = clickText(t, m, "Subagents (")
+		m, childLoad := step(send(m, row(0)), "enter")
+		if parentLoad == nil || childLoad == nil || len(m.detailStack) != 1 {
+			t.Fatal("expected two pending loads")
+		}
+		m = send(m, "esc", "esc")
+		if m.detail != nil || len(m.detailStack) != 0 {
+			t.Fatal("two escapes did not return to the list")
+		}
+		for _, load := range []tea.Cmd{childLoad, parentLoad} {
+			if m = send(m, load()); m.detail != nil || len(m.detailStack) != 0 {
+				t.Fatal("late load reopened detail")
+			}
+		}
+	})
+
 	m := NewModel([]*model.Session{root}, registry)
 	m.detail = newDetailState(root, m.width, m.height, m.styles)
 	m.detailGeneration = 1
