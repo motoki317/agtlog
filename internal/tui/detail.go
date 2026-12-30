@@ -295,13 +295,13 @@ func (d *detailState) gutter(row renderedRow) string {
 	if width == 0 {
 		return ""
 	}
-	stamp, at := "", row.line.event.Timestamp
-	switch {
-	case !row.first || at.IsZero():
-	case d.clockTime:
-		stamp = formatDetailTime(at, sessionSpansMultipleDates(d.session))
-	default:
-		stamp = formatAge(d.now, at)
+	stamp := ""
+	if event := row.line.event; row.first && event != nil && !event.Timestamp.IsZero() {
+		if d.clockTime {
+			stamp = formatDetailTime(event.Timestamp, sessionSpansMultipleDates(d.session))
+		} else {
+			stamp = formatAge(d.now, event.Timestamp)
+		}
 	}
 	return fitPlain(stamp, width-detailTimeGapWidth, true) + strings.Repeat(" ", detailTimeGapWidth)
 }
@@ -316,13 +316,16 @@ func (d *detailState) focusedSubagent() *model.Session { return d.focused().suba
 
 func (d *detailState) focusedEvent() (model.Event, bool) {
 	line := d.focused()
-	return line.event, d.tab == tabTimeline && !line.subagent && line.event.Kind != ""
+	if d.tab == tabTimeline && !line.subagent && line.event != nil {
+		return *line.event, true
+	}
+	return model.Event{}, false
 }
 
 func (d *detailState) eventForKey(key string) (model.Event, bool) {
 	for _, line := range d.lines {
-		if line.key == key && !line.subagent && line.event.Kind != "" {
-			return line.event, true
+		if line.key == key && !line.subagent && line.event != nil {
+			return *line.event, true
 		}
 	}
 	return model.Event{}, false
