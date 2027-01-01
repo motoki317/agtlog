@@ -21,6 +21,7 @@ func TestMain(m *testing.M) {
 }
 
 var keys = map[string]tea.KeyPressMsg{
+	"home": {Code: tea.KeyHome}, "end": {Code: tea.KeyEnd},
 	"up": {Code: tea.KeyUp}, "down": {Code: tea.KeyDown}, "left": {Code: tea.KeyLeft}, "right": {Code: tea.KeyRight},
 	"tab": {Code: tea.KeyTab}, "shift+tab": {Code: tea.KeyTab, Mod: tea.ModShift}, "enter": {Code: tea.KeyEnter}, "esc": {Code: tea.KeyEscape},
 	"backspace": {Code: tea.KeyBackspace}, "ctrl+h": {Code: 'h', Mod: tea.ModCtrl}, "space": typed(" "), "ctrl+c": {Code: 'c', Mod: tea.ModCtrl},
@@ -34,7 +35,7 @@ func newStyles(theme Theme) styles {
 	return stylesFor(theme, colorprofile.TrueColor)
 }
 
-// use runs the control with this name.
+// use runs the control with this text, without its state.
 type use string
 
 // row focuses a row of the content. A row past the end is the last one.
@@ -97,11 +98,18 @@ func send(m Model, inputs ...tea.Msg) Model {
 	return m
 }
 
+func controlRows(f frame) []controlRow {
+	return append([]controlRow{{f.help()}, f.jumps, f.title}, f.rows...)
+}
+
 func findControl(m *Model, name string) (control, bool) {
 	f := m.frame()
-	for _, row := range append(f.focusable(), f.title, f.tabs) {
-		if i := slices.IndexFunc(row, func(c control) bool { return c.name == name && c.run != nil }); i >= 0 {
-			return row[i], true
+	for _, row := range append(controlRows(f), f.tabs) {
+		for _, c := range row {
+			text := strings.TrimSpace(c.text)
+			if c.run != nil && (text == name || strings.Trim(text, "[]↑↓") == name || strings.HasSuffix(text, "] "+name)) {
+				return c, true
+			}
 		}
 	}
 	return control{}, false

@@ -16,8 +16,8 @@ flattened rows would separate children from their parents.
 # Decision
 
 [Controls on screen](./20261223-controls-on-screen.md) replaces the column focus and the `⇧O`, `⇧A`,
-`⇧N`, and `T` keys below: a click or `enter` on a column header runs the cycle, and tables show
-relative age only. [Start time order](./20261223-start-time-order.md) replaces the `AGE` column with
+`⇧N`, and `T` keys below: a click on a column header runs the cycle, and tables show relative age
+only. [Select only rows](./20270101-select-only-rows.md) took the last key from the headers. [Start time order](./20261223-start-time-order.md) replaces the `AGE` column with
 `STARTED` and `UPDATED`, and replaces the unsorted state with a visible default. The rest of the sort
 cycle and the tree order still apply.
 

@@ -9,8 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// frame is what one screen shows and offers. render draws it, and the keys run
-// the same actions that a click hits.
+// frame is what one screen shows and offers.
 type frame struct {
 	width, height int
 	styles        styles
@@ -72,7 +71,7 @@ func (f frame) page() int {
 
 func (f frame) help() control {
 	for _, text := range []string{"? help", "?"} {
-		c := newControl("help", text, f.styles.keyHint, (*Model).toggleHelp)
+		c := f.styles.button(text, (*Model).toggleHelp)
 		if ruleWidth(controlRow{c}) <= f.width-2 {
 			return c
 		}
@@ -115,14 +114,6 @@ func (s *strip) fill(cell string, style lipgloss.Style) {
 	s.add(fill, style.Render(fill), nil)
 }
 
-func (f frame) control(s *strip, c control) {
-	styled := c.styled
-	if c.run != nil && f.view.focuses(c.name) && c.name != filterField {
-		styled = f.styles.selected.Render(c.text)
-	}
-	s.add(c.text, styled, c.run)
-}
-
 func (f frame) render(h *hit) string {
 	if f.width < 2 {
 		return strings.TrimSuffix(strings.Repeat("|\n", f.height), "\n")
@@ -142,7 +133,7 @@ func (f frame) render(h *hit) string {
 				}
 				space := strings.Repeat(" ", c.gap)
 				s.add(space, st.row.Render(space), nil)
-				f.control(&s, c)
+				s.add(c.text, c.styled, c.run)
 			}
 			s.fill(" ", st.row)
 			add(border.Left, s.out.String(), border.Right)
@@ -164,7 +155,7 @@ func (f frame) render(h *hit) string {
 
 func (f frame) content(s *strip, index int) {
 	current := !f.view.passive && index == f.view.cursor
-	focused := current && !f.view.onControl
+	focused := current && !f.view.typing
 	marker, style := "  ", f.styles.row
 	if current {
 		marker = "› "
@@ -199,7 +190,7 @@ func (f frame) content(s *strip, index int) {
 // row, as enter does.
 func (f frame) clickRow(index int) func(*Model) tea.Cmd {
 	return func(m *Model) tea.Cmd {
-		if f.open != nil && !f.view.onControl && f.view.cursor == index {
+		if f.open != nil && !f.view.typing && f.view.cursor == index {
 			return f.open(m)
 		}
 		f.view.focusRow(index)
@@ -231,7 +222,7 @@ func (f frame) rule(cell string, left, right controlRow, h *hit, y int) string {
 			}
 			add(" ")
 			s.room--
-			f.control(&s, c)
+			s.add(c.text, c.styled, c.run)
 			s.room++
 			add(" ")
 		}

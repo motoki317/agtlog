@@ -65,7 +65,7 @@ links to the later record, and the later record names what it replaces.
 | 2026-12-22 | [Steps](./20261222-steps.md) | Call messages plus tool calls "steps", and show no turn count because the logs do not support one |
 | 2026-12-22 | [One input model](./_20261222-one-input-model.md) | Make the wheel and the arrow keys one action, and keep a letter key only for a command that arrows cannot express. Superseded by controls on screen |
 | 2026-12-22 | [Cost views](./_20261222-cost-views.md) | Break owned cost down by agent, session, or model, and per session by model or own/subagents. Superseded by cost outline |
-| 2026-12-23 | [Controls on screen](./20261223-controls-on-screen.md) | Put every command on the screen as a control that the pointer alone or the arrow keys alone can reach, and remove the letter keys, the key bar, and the header panels |
+| 2026-12-23 | [Controls on screen](./20261223-controls-on-screen.md) | Put every command on the screen as a control, and remove the letter keys, the key bar, and the header panels. Select only rows replaces the focus on controls |
 | 2026-12-23 | [Cost outline](./20261223-cost-outline.md) | Combine the cost dimensions in one outline, and add the month and the day that each request was billed |
 | 2026-12-23 | [Start time order](./20261223-start-time-order.md) | Order Sessions and Subagents by start time, oldest first, so that live updates move no row and time runs downward in every list, and show the last update in its own column |
 | 2026-12-24 | [Show rows while logs load](./20261224-show-rows-while-logs-load.md) | Read the newest logs first, and fill the lists with snapshots that never look final |
@@ -74,3 +74,4 @@ links to the later record, and the later record names what it replaces.
 | 2026-12-29 | [Partial mirrors](./20261229-partial-mirrors.md) | Count a shared request once across diverged copies of an agy conversation |
 | 2026-12-29 | [Pi adapter](./20261229-pi-adapter.md) | Show every branch of a session in file order, take the logged cost, and read the subagents of the shipped example extension |
 | 2026-12-29 | [OpenCode adapter](./20261229-opencode-adapter.md) | Read the live SQLite database without a lock or a write, let the newest tables decide which sessions exist, and count only usage that still has a row |
+| 2027-01-01 | [Select only rows](./20270101-select-only-rows.md) | Let the arrow keys and the wheel select rows and nothing else, and leave the controls to the pointer |

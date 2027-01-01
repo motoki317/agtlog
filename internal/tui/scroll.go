@@ -54,7 +54,7 @@ func (s *scroll) bound(count, page int) {
 	s.place(s.cursor)
 }
 
-func (s *scroll) move(by int) { s.place(s.cursor + by) }
+func (v *viewState) move(by int) { v.focusRow(v.cursor + by) }
 
 // anchor is a place to come back to. Without a key, reading a list starts anew.
 type anchor struct {
@@ -71,7 +71,7 @@ func (s *scroll) anchor(key string) anchor {
 // jumps offers a way to each end of the content that is a page or more away.
 func (v *viewState) jumps(st styles) controlRow {
 	jump := func(name string, rows, to int) control {
-		c := st.button(name, func(*Model) { v.place(to) })
+		c := st.button(name, func(*Model) { v.focusRow(to) })
 		if rows < v.page {
 			return c.hide()
 		}
