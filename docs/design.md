@@ -29,9 +29,10 @@ session becomes unreadable.
 
 ## Input
 
-Follow [controls on screen](ADR/20261223-controls-on-screen.md): the pointer alone, or the arrow keys,
-`tab`, `enter` and `esc` alone, run everything. Make a new command a `control` in a control row of the
-screen where it acts. Its one function serves the click and `enter`. Help explains only what no screen
+Follow [controls on screen](ADR/20261223-controls-on-screen.md): the pointer alone runs everything. Make
+a new command a `control` in a control row of the screen where it acts. [Select only
+rows](ADR/20270101-select-only-rows.md) with the arrow keys and the wheel, and give no control the
+focus except a field for typing. Help explains only what no screen
 label can, such as the signs beside a cost. Add no key, and make a preference a flag. Order the control
 rows by scope: what narrows every tab first, column headers last.
 

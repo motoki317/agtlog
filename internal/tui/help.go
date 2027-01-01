@@ -4,17 +4,18 @@ import "slices"
 
 func helpLines() []detailLine {
 	keys := []field{
-		{label: "↑ ↓", value: "Move. ↑ on the first row goes to the controls above it."},
-		{label: "← →", value: "Fold or unfold a row, or move along the controls. ← on any other row goes to the controls."},
+		{label: "↑ ↓", value: "Select a row. home and end go to the first and the last one."},
+		{label: "← →", value: "Fold or unfold the selected row."},
 		{label: "tab", value: "Next tab. shift+tab goes to the previous one."},
-		{label: "enter", value: "Do what a click on the focused thing does."},
+		{label: "enter", value: "Open the selected row, or fold it."},
+		{label: "/", value: "Filter the first screen. enter returns to the rows."},
 		{label: "esc", value: "Clear the filter, step back, or quit from the first screen."},
 		{label: "?", value: "Open or close this help."},
 	}
 	pointer := []field{
-		{label: "wheel", value: "Move one row."},
-		{label: "click", value: "Use a control, or focus a row."},
-		{label: "click again", value: "Open the focused row, or fold it."},
+		{label: "wheel", value: "Select a row, as ↑ and ↓ do."},
+		{label: "click", value: "Use a control, or select a row."},
+		{label: "click again", value: "Open the selected row, or fold it."},
 		{label: "shift+drag", value: "Select text. In iTerm2, option+drag."},
 	}
 	numbers := []field{

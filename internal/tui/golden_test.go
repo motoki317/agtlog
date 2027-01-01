@@ -62,7 +62,7 @@ func TestGoldenTop(t *testing.T) {
 		for name, m := range map[string]Model{
 			"sessions":  goldenModel(width, 12, sessions...),
 			"overview":  send(goldenModel(width, 12, sessions...), use("Overview")),
-			"filter":    send(goldenModel(width, 12, sessions...), use(filterField), "relay"),
+			"filter":    send(goldenModel(width, 12, sessions...), "/", "relay"),
 			"cost":      send(goldenModel(width, 12, route, survey), use("Cost")),
 			"cost-tree": send(goldenModel(width, 14, route, survey), use("Cost"), use("agent"), use("month"), use("model")),
 			"cost-fold": send(goldenModel(width, 14, route, survey), use("Cost"), use("agent"), use("month"), use("model"), row(1), "left"),

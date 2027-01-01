@@ -1310,8 +1310,7 @@ func TestListQueryMatchesLikeTheTUIFilter(t *testing.T) {
 
 			var m tea.Model = staticModel(t, []*model.Session{session})
 			m, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
-			// Above the first row stand the column titles, then the filter.
-			for _, key := range []tea.KeyPressMsg{{Code: tea.KeyUp}, {Code: tea.KeyUp}, {Code: tea.KeyExtended, Text: test.query}} {
+			for _, key := range []tea.KeyPressMsg{{Code: '/', Text: "/"}, {Code: tea.KeyExtended, Text: test.query}} {
 				m, _ = m.Update(key)
 			}
 			view := ansi.Strip(m.View().Content)

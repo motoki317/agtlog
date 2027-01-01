@@ -210,12 +210,13 @@ func (m *Model) layout() {
 		count = len(m.costs.rows)
 	}
 	m.newestLast = !m.passive && m.tab == topSessions && m.sort.newestLast()
-	m.bound(count, m.topFrame().page())
+	top := m.topFrame()
+	m.bound(count, top.page())
+	if top.filterField().run == nil {
+		m.typing = false
+	}
 	if m.helpOpen {
 		m.help.bound(len(m.helpRows()), m.height-2)
-	}
-	if f := m.frame(); f.view.onControl {
-		_, f.view.onControl = f.focused()
 	}
 }
 
@@ -1086,7 +1087,7 @@ func (m *Model) openTab(tab int) {
 		return
 	}
 	m.saved[m.tab] = m.listPlace()
-	m.tab, m.onControl = tab, false
+	m.tab, m.typing = tab, false
 	m.updateCosts()
 	m.syncList(m.saved[tab])
 }

@@ -37,13 +37,9 @@ func openScreen(screen string, width, height int) Model {
 	return send(m, tea.WindowSizeMsg{Width: width, Height: height})
 }
 
-// where names the screen, one ‹ per step back, and the focus: @control or a row.
+// where names the screen, one ‹ per step back, and the selected row.
 func where(m Model) string {
 	f := m.frame()
-	at := fmt.Sprint(f.view.cursor)
-	if f.view.onControl {
-		at = "@" + f.view.control
-	}
 	depth := len(m.detailStack)
 	if m.detail != nil {
 		depth++
@@ -52,7 +48,7 @@ func where(m Model) string {
 		depth++
 	}
 	tab, _, _ := strings.Cut(strings.Trim(f.tabs[f.view.tab].text, "[]"), " (")
-	return strings.Repeat("‹", depth) + tab + " " + at
+	return strings.Repeat("‹", depth) + tab + " " + fmt.Sprint(f.view.cursor)
 }
 
 func quits(m Model, input tea.Msg) bool {
@@ -71,18 +67,17 @@ func TestKeysPerScreen(t *testing.T) {
 		start  []tea.Msg
 		want   string // By key, in order.
 	}{
-		{"overview", nil, "Overview @filter,Overview 0,Overview @filter,Overview 0,Sessions 29,Cost 0,Overview 0,quit,‹Help 0"},
-		{"sessions", []tea.Msg{row(3)}, "Sessions 2,Sessions 4,Sessions @↓ bottom,Sessions 3,Cost 0,Overview 0,‹Timeline 0,quit,‹Help 0"},
-		{"sessions", nil, "Sessions 28,Sessions 29,Sessions @↑ top,Sessions 29,Cost 0,Overview 0,‹Timeline 29,quit,‹Help 0"},
-		{"sessions", []tea.Msg{row(0), "up"}, "Sessions @filter,Sessions 0,Sessions @AGENT,Sessions @PROJECT,Cost 0,Overview 0,Sessions @AGENT,Sessions 0,‹Help 0"},
+		{"overview", nil, "Overview 0,Overview 0,Overview 0,Overview 0,Sessions 29,Cost 0,Overview 0,quit,‹Help 0"},
+		{"sessions", []tea.Msg{row(3)}, "Sessions 2,Sessions 4,Sessions 3,Sessions 3,Cost 0,Overview 0,‹Timeline 0,quit,‹Help 0"},
+		{"sessions", nil, "Sessions 28,Sessions 29,Sessions 29,Sessions 29,Cost 0,Overview 0,‹Timeline 29,quit,‹Help 0"},
 		{"cost", []tea.Msg{row(1)}, "Cost 0,Cost 2,Cost 1,Cost 1,Overview 0,Sessions 29,Cost 1,quit,‹Help 0"},
-		{"cost", []tea.Msg{row(2)}, "Cost 1,Cost 3,Cost @filter,Cost 2,Overview 0,Sessions 29,Cost 2,quit,‹Help 0"},
-		{"detail overview", nil, "‹Overview @help,‹Overview 0,‹Overview 0,‹Overview 0,‹Timeline 29,‹Cost 0,‹Overview 0,Sessions 29,‹‹Help 0"},
-		{"timeline", []tea.Msg{row(1)}, "‹Timeline 0,‹Timeline 2,‹Timeline @↓ bottom,‹Timeline 1,‹Subagents 28,‹Overview 0,‹‹User 0,Sessions 29,‹‹Help 0"},
-		{"subagents", []tea.Msg{row(1)}, "‹Subagents 0,‹Subagents 2,‹Subagents @↓ bottom,‹Subagents 1,‹Cost 0,‹Timeline 29,‹‹Timeline 0,Sessions 29,‹‹Help 0"},
-		{"detail cost", []tea.Msg{row(1)}, "‹Cost 0,‹Cost 2,‹Cost @month,‹Cost 1,‹Overview 0,‹Subagents 28,‹Cost 1,Sessions 29,‹‹Help 0"},
-		{"item", nil, "‹‹User @↓ bottom,‹‹User 1,‹‹User @↓ bottom,‹‹User 0,‹‹User 0,‹‹User 0,‹‹User 0,‹Timeline 0,‹‹‹Help 0"},
-		{"help", nil, "‹Help @↓ bottom,‹Help 1,‹Help @↓ bottom,‹Help 0,‹Help 0,‹Help 0,‹Help 0,Sessions 29,Sessions 29"},
+		{"cost", []tea.Msg{row(2)}, "Cost 1,Cost 3,Cost 2,Cost 2,Overview 0,Sessions 29,Cost 2,quit,‹Help 0"},
+		{"detail overview", nil, "‹Overview 0,‹Overview 0,‹Overview 0,‹Overview 0,‹Timeline 29,‹Cost 0,‹Overview 0,Sessions 29,‹‹Help 0"},
+		{"timeline", []tea.Msg{row(1)}, "‹Timeline 0,‹Timeline 2,‹Timeline 1,‹Timeline 1,‹Subagents 28,‹Overview 0,‹‹User 0,Sessions 29,‹‹Help 0"},
+		{"subagents", []tea.Msg{row(1)}, "‹Subagents 0,‹Subagents 2,‹Subagents 1,‹Subagents 1,‹Cost 0,‹Timeline 29,‹‹Timeline 0,Sessions 29,‹‹Help 0"},
+		{"detail cost", []tea.Msg{row(1)}, "‹Cost 0,‹Cost 2,‹Cost 1,‹Cost 1,‹Overview 0,‹Subagents 28,‹Cost 1,Sessions 29,‹‹Help 0"},
+		{"item", nil, "‹‹User 0,‹‹User 1,‹‹User 0,‹‹User 0,‹‹User 0,‹‹User 0,‹‹User 0,‹Timeline 0,‹‹‹Help 0"},
+		{"help", nil, "‹Help 0,‹Help 1,‹Help 0,‹Help 0,‹Help 0,‹Help 0,‹Help 0,Sessions 29,Sessions 29"},
 	} {
 		wants := strings.Split(test.want, ",")
 		for i, key := range order {
@@ -105,12 +100,12 @@ func TestKeysPerScreen(t *testing.T) {
 func TestOtherKeysDoNothing(t *testing.T) {
 	others := []tea.Msg{"space"}
 	for r := '!'; r <= '~'; r++ {
-		if r != '?' {
+		if r != '?' && r != '/' {
 			others = append(others, string(r))
 		}
 	}
 	for _, code := range []rune{
-		tea.KeyBackspace, tea.KeyDelete, tea.KeyInsert, tea.KeyHome, tea.KeyEnd, tea.KeyPgUp, tea.KeyPgDown, tea.KeyF1,
+		tea.KeyBackspace, tea.KeyDelete, tea.KeyInsert, tea.KeyPgUp, tea.KeyPgDown, tea.KeyF1,
 	} {
 		others = append(others, tea.KeyPressMsg{Code: code})
 	}
@@ -123,63 +118,33 @@ func TestOtherKeysDoNothing(t *testing.T) {
 	others = append(others, tea.KeyPressMsg{Code: tea.KeyDown, Mod: tea.ModAlt}, tea.PasteMsg{Content: "?"})
 	for _, screen := range screens {
 		m := openScreen(screen, 80, 12)
-		starts := []Model{send(m, "down")}
-		if rows := m.frame().focusable(); len(rows) > 0 {
-			controls := rows[len(rows)-1]
-			starts = append(starts, reach(t, m, controls[len(controls)-1].name))
-		}
-		for _, m := range starts {
-			for _, key := range others {
-				if after, cmd := step(m, key); cmd != nil || view(after) != view(m) || where(after) != where(m) {
-					t.Errorf("%s: %v moved to %s", where(m), key, where(after))
-				}
-			}
-		}
-	}
-}
-
-// reach walks to a control with the arrows only.
-func reach(t *testing.T, m Model, name string) Model {
-	t.Helper()
-	for m = send(m, "left"); !m.frame().view.onControl; {
-		m = send(m, "up")
-	}
-	m = send(m, "up", "up", "up", "up")
-	for m.frame().view.onControl {
-		for range 12 {
-			if m.frame().view.focuses(name) {
-				return m
-			}
-			m = send(m, "right")
-		}
 		m = send(m, "down")
+		for _, key := range others {
+			if after, cmd := step(m, key); cmd != nil || view(after) != view(m) || where(after) != where(m) {
+				t.Errorf("%s: %v moved to %s", where(m), key, where(after))
+			}
+		}
 	}
-	t.Fatalf("the arrows do not reach %q:\n%s", name, view(m))
-	return m
 }
 
-func TestEveryControlRunsByEnterAndByClick(t *testing.T) {
+func TestEveryControlRunsByClickWithoutTakingFocus(t *testing.T) {
 	for _, screen := range screens {
 		for _, start := range []tea.Msg{row(0), last} {
 			m := openScreen(screen, 120, 12)
+			m.registry = source.NewRegistry(nil, source.Options{})
 			if !m.frame().back {
-				m = send(m, use(filterField), "flight", "enter")
+				m = send(m, "/", "flight", "enter")
 			}
 			m = send(m, start)
-			for _, controls := range m.frame().focusable() {
+			f := m.frame()
+			for _, controls := range controlRows(f) {
 				for _, c := range controls {
-					before := where(m)
-					entered := send(reach(t, m, c.name), "enter")
-					clicked := clickText(t, m, c.text)
-					if view(entered) != view(clicked) {
-						t.Errorf("%s: enter and a click on %q differ:\n%s\n%s", before, c.name, view(entered), view(clicked))
+					if c.run == nil || c.text == f.tabs[f.view.tab].text {
+						continue
 					}
-					if c.name == filterField {
-						if !clicked.focuses(filterField) {
-							t.Errorf("%s: a click on the filter must focus it", before)
-						}
-					} else if view(clicked) == view(m) && c.name != "↻ refresh" || clicked.frame().view.onControl {
-						t.Errorf("%s: a click on %q did nothing or took the focus", before, c.name)
+					clicked := clickText(t, m, c.text)
+					if clicked.frame().view.typing != (c.text == f.filterField().text) || !clicked.typing && view(clicked) == view(m) {
+						t.Errorf("%s: a click on %q did nothing or took the focus", where(m), c.text)
 					}
 				}
 			}
@@ -234,34 +199,9 @@ func TestASecondClickAtOnePlaceHitsNothingElse(t *testing.T) {
 	}
 }
 
-func TestWalkWithTheArrows(t *testing.T) {
-	m := openScreen("sessions", 100, 14)
-	for _, do := range []struct{ keys, want string }{
-		{"shift+tab", "Overview 0"}, {"shift+tab", "Cost 0"}, {"tab tab", "Sessions 29"},
-		{"left", "Sessions @↑ top"}, {"enter", "Sessions 0"},
-		{"up", "Sessions @AGENT"}, {"right right enter enter", "Sessions @TITLE"}, {"up", "Sessions @filter"}, {"up", "Sessions @↓ bottom"},
-		{"up", "Sessions @help"}, {"enter", "‹Help 0"}, {"up", "‹Help @help"}, {"enter", "Sessions @help"}, {"down down down", "Sessions @AGENT"}, {"down", "Sessions 0"},
-		{"enter", "‹Timeline 29"}, {"left", "‹Timeline @↑ top"}, {"enter", "‹Timeline 0"},
-		{"right", "‹Timeline 0"}, {"down enter", "‹‹User 0"}, {"?", "‹‹‹Help 0"}, {"?", "‹‹User 0"}, {"esc", "‹Timeline 1"},
-		{"left up", "‹Timeline @expand all"}, {"right enter", "‹Timeline @clock time"}, {"esc", "‹Timeline 0"},
-		{"tab", "‹Subagents 28"}, {"up enter", "‹‹Timeline 0"}, {"esc", "‹Subagents 27"},
-		{"tab", "‹Cost 0"}, {"tab", "‹Overview 0"}, {"esc", "Sessions 0"},
-	} {
-		for _, key := range strings.Fields(do.keys) {
-			m = send(m, key)
-		}
-		if where(m) != do.want {
-			t.Fatalf("%q leads to %q, want %q:\n%s", do.keys, where(m), do.want, view(m))
-		}
-	}
-	if !quits(m, "esc") {
-		t.Fatal("esc must quit")
-	}
-}
-
 // Terminals with the Kitty keyboard protocol report these, and others the bare key.
 func TestModifiersWithoutAMeaningChangeNoKey(t *testing.T) {
-	m := send(openScreen("sessions", 100, 12), use(filterField), "flight")
+	m := send(openScreen("sessions", 100, 12), "/", "flight")
 	for _, test := range []struct {
 		at   Model
 		bare string
@@ -296,8 +236,8 @@ func TestEnterDoesNothingOnARowWithoutAFold(t *testing.T) {
 }
 
 func TestEscapeUndoesOneThing(t *testing.T) {
-	m := send(openScreen("sessions", 100, 14), use(filterField), "flight-10", "enter", "enter", "left")
-	for _, want := range []string{"‹Timeline 0", "Sessions 0", "Sessions 10"} {
+	m := send(openScreen("sessions", 100, 14), "/", "flight-10", "enter", "enter")
+	for _, want := range []string{"Sessions 0", "Sessions 10"} {
 		if quits(m, "esc") {
 			t.Fatalf("esc quits instead of going to %q", want)
 		}
@@ -313,7 +253,7 @@ func TestEscapeUndoesOneThing(t *testing.T) {
 func TestOnlyLeavingAScreenHoldsUpTheNextEscape(t *testing.T) {
 	m := inputModel(3)
 	m.now = func() time.Time { return goldenNow }
-	if m = send(m, use(filterField), "flight", "esc", "esc"); m.filter != "" || !quits(m, "esc") {
+	if m = send(m, "/", "flight", "esc", "esc"); m.filter != "" || !quits(m, "esc") {
 		t.Fatalf("esc stops at %s with the filter %q", where(m), m.filter)
 	}
 }
@@ -323,7 +263,7 @@ func TestQuitGuards(t *testing.T) {
 	m := inputModel(3)
 	m.now = func() time.Time { return now }
 
-	if m = send(m, use(filterField), "flight", "enter", "enter", "esc"); where(m) != "Sessions 2" {
+	if m = send(m, "/", "flight", "enter", "enter", "esc"); where(m) != "Sessions 2" {
 		t.Fatalf("esc leads to %q", where(m))
 	}
 	// A held key repeats fast, but only after a delay.
@@ -347,14 +287,14 @@ func TestQuitGuards(t *testing.T) {
 func TestFilterRowReservesSpaceForClear(t *testing.T) {
 	for _, width := range []int{20, 40, 80, 120, 200} {
 		for roots, end := range []string{"  ↻ refresh│", "│"} {
-			m := send(openScreen("sessions", width, 12).WithWatchingRoots(roots), use(filterField))
-			field, _ := findControl(&m, filterField)
+			m := send(openScreen("sessions", width, 12).WithWatchingRoots(roots), "/")
+			field := m.frame().filterField()
 			if line := strings.Split(view(m), "\n")[1]; line != "│ "+field.text+"  "+end {
 				t.Errorf("width %d, roots %d: %q", width, roots, line)
 			}
 			for _, text := range []string{"z", strings.Repeat("月", 120) + "z"} {
 				typed := send(m, text)
-				got, _ := findControl(&typed, filterField)
+				got := typed.frame().filterField()
 				line := strings.Split(view(typed), "\n")[1]
 				if cells.StringWidth(got.text) != cells.StringWidth(field.text) || line != "│ "+got.text+" ×"+end {
 					t.Errorf("width %d, roots %d: %q", width, roots, line)
@@ -374,31 +314,55 @@ func TestFilterField(t *testing.T) {
 		inputs []tea.Msg
 		filter string
 		shown  string
-		where  string
+		typing bool
 	}{
-		{"empty", nil, "", "agent, project, or title", "Sessions @filter"},
-		{"letters with a meaning elsewhere", []tea.Msg{"q", "?", "space", "x"}, "q? x", "q? x", "Sessions @filter"},
-		{"one read", []tea.Msg{"flight"}, "flight", "flight", "Sessions @filter"},
-		{"a paste", []tea.Msg{tea.PasteMsg{Content: "fli\n\u202eght"}}, "fli  ght", "fli  ght", "Sessions @filter"},
-		{"backspace", []tea.Msg{"月面", "backspace"}, "月", "月", "Sessions @filter"},
-		{"backspace of an old terminal", []tea.Msg{"月面", "ctrl+h"}, "月", "月", "Sessions @filter"},
-		{"the end of a long text", []tea.Msg{long}, long, "…" + long[5:] + " ", "Sessions @filter"},
-		{"a limit", []tea.Msg{strings.Repeat("x", 200)}, strings.Repeat("x", filterRunes), "…xxx", "Sessions @filter"},
-		{"enter", []tea.Msg{"flight", "enter"}, "flight", "flight", "Sessions 2"},
-		{"down", []tea.Msg{"flight", "down"}, "flight", "flight", "Sessions @AGENT"},
-		{"esc", []tea.Msg{"flight", "esc"}, "flight", "flight", "Sessions 2"},
-		{"right", []tea.Msg{"flight", "right"}, "flight", "flight", "Sessions @×"},
-		{"clear", []tea.Msg{"flight", "right", "enter"}, "", "agent, project, or title", "Sessions 2"},
+		{"empty", nil, "", "agent, project, or title", true},
+		{"letters with a meaning elsewhere", []tea.Msg{"q", "?", "space", "x"}, "q? x", "q? x", true},
+		{"one read", []tea.Msg{"flight"}, "flight", "flight", true},
+		{"a paste", []tea.Msg{tea.PasteMsg{Content: "fli\n\u202eght"}}, "fli  ght", "fli  ght", true},
+		{"backspace", []tea.Msg{"月面", "backspace"}, "月", "月", true},
+		{"backspace of an old terminal", []tea.Msg{"月面", "ctrl+h"}, "月", "月", true},
+		{"the end of a long text", []tea.Msg{long}, long, "…" + long[5:] + " ", true},
+		{"a limit", []tea.Msg{strings.Repeat("x", 200)}, strings.Repeat("x", filterRunes), "…xxx", true},
+		{"enter", []tea.Msg{"flight", "enter"}, "flight", "flight", false},
+		{"esc", []tea.Msg{"flight", "esc"}, "flight", "flight", false},
+		{"horizontal arrows", []tea.Msg{"flight", "left", "right", "/"}, "flight/", "flight/", true},
+		{"tab", []tea.Msg{"flight", "tab"}, "flight", "flight", false},
+		{"clear", []tea.Msg{"flight", use("×")}, "", "agent, project, or title", true},
 	} {
-		m := send(send(inputModel(3), use(filterField)), test.inputs...)
-		if m.filter != test.filter || where(m) != test.where || !strings.Contains(view(m), "filter "+test.shown) {
+		m := send(send(inputModel(3), "/"), test.inputs...)
+		if m.filter != test.filter || m.typing != test.typing || !strings.Contains(view(m), "filter "+test.shown) {
 			t.Errorf("%s: filter %q at %q:\n%s", test.name, m.filter, where(m), view(m))
 		}
 	}
 }
 
+func TestTypingKeepsArrowsFromFoldingTheRow(t *testing.T) {
+	m := send(openScreen("cost", 100, 12), row(1), "/")
+	for _, key := range []string{"left", "right"} {
+		if got := send(m, key); !got.typing || view(got) != view(m) {
+			t.Errorf("%s changed the table while typing:\n%s", key, view(got))
+		}
+		m = send(m, "enter", key, "/")
+	}
+}
+
+func TestSlashNeedsAVisibleFilter(t *testing.T) {
+	for _, screen := range screens {
+		m := openScreen(screen, 80, 12)
+		if got := send(m, "/", "x"); (got.filter == "x") != strings.Contains(view(m), "filter ") {
+			t.Errorf("%s: filter %q", screen, got.filter)
+		}
+	}
+	low := tea.WindowSizeMsg{Width: 80, Height: 3}
+	m := send(inputModel(3), "/", "flight", low, "x", "/", "y")
+	if m.typing || m.filter != "flight" {
+		t.Errorf("hidden filter: %q", m.filter)
+	}
+}
+
 func TestFilterRowActsOnEveryTopTab(t *testing.T) {
-	m := send(openScreen("sessions", 120, 14), use(filterField), "codex")
+	m := send(openScreen("sessions", 120, 14), "/", "codex")
 	for tab, want := range map[use]string{"Overview": "Sessions 15", "Sessions": "15/15", "Cost": "total ~$0.00! — 15"} {
 		if shown := strings.Join(strings.Fields(view(send(m, tab))), " "); !strings.Contains(shown, want) {
 			t.Errorf("%s misses %q:\n%s", tab, want, shown)
@@ -407,29 +371,47 @@ func TestFilterRowActsOnEveryTopTab(t *testing.T) {
 }
 
 func TestWheelMovesLikeTheArrowsAndStopsAtTheEnds(t *testing.T) {
-	for _, screen := range screens {
-		keys := openScreen(screen, 80, 10)
-		wheel := keys
-		for _, direction := range []struct {
-			key    string
-			button tea.MouseButton
-			atEnd  bool
-		}{{"down", tea.MouseWheelDown, true}, {"up", tea.MouseWheelUp, false}} {
-			for range 40 {
-				s := keys.frame().view.scroll
-				if direction.key == "down" || s.cursor > 0 {
-					keys = send(keys, direction.key)
+	for _, screen := range append(screens, "empty", "typing") {
+		m := openScreen(screen, 80, 10)
+		if screen == "empty" {
+			m = send(m, "/", "absent", "enter")
+		}
+		for _, d := range []struct {
+			key, jump string
+			button    tea.MouseButton
+			start     row
+			step      int
+		}{{"down", "end", tea.MouseWheelDown, 0, 1}, {"up", "home", tea.MouseWheelUp, last, -1}} {
+			start := send(m, d.start)
+			if screen == "typing" {
+				start = send(start, "/")
+			}
+			keys, wheel := start, start
+			s := start.frame().view.scroll
+			bottom := max(0, s.count-1)
+			if s.passive {
+				bottom = max(0, s.count-s.page)
+			}
+			want := s.cursor
+			for range bottom + 2 {
+				want = max(0, min(bottom, want+d.step))
+				keys = send(keys, d.key)
+				wheel = send(wheel, tea.MouseWheelMsg{Button: d.button, Mod: tea.ModShift})
+				k, w := keys.frame().view, wheel.frame().view
+				if k.typing || w.typing || k.cursor != want || k.scroll != w.scroll || view(wheel) != view(keys) {
+					t.Fatalf("%s: wheel at %s, %s at %s, want row %d", screen, where(wheel), d.key, where(keys), want)
 				}
-				wheel = send(wheel, tea.MouseWheelMsg{Button: direction.button, Mod: tea.ModShift})
-				if view(wheel) != view(keys) || wheel.frame().view.onControl {
-					t.Fatalf("%s: wheel at %s, arrow at %s", screen, where(wheel), where(keys))
-				}
-				if s = wheel.frame().view.scroll; s.count > 0 && (s.cursor < s.offset || s.cursor >= s.offset+s.page) {
-					t.Fatalf("%s: focus out of view: %+v", screen, s)
+				if w.count > 0 && (want < w.offset || want >= w.offset+w.page) {
+					t.Fatalf("%s: focus out of view: %+v", screen, w.scroll)
 				}
 			}
-			if s := wheel.frame().view.scroll; direction.atEnd != (s.offset > 0) && s.count > s.page {
-				t.Errorf("%s: %s ends at %+v", screen, direction.key, s)
+			if c, ok := findControl(&start, map[string]string{"home": "↑ top", "end": "↓ bottom"}[d.jump]); ok {
+				if clicked := clickText(t, start, c.text); clicked.frame().view.typing || view(clicked) != view(keys) {
+					t.Errorf("%s: a click on %q at %s, want %s", screen, c.text, where(clicked), where(keys))
+				}
+			}
+			if jumped := send(start, d.jump); jumped.frame().view.typing || view(jumped) != view(keys) {
+				t.Errorf("%s: %s at %s, want %s", screen, d.jump, where(jumped), where(keys))
 			}
 		}
 	}
@@ -461,12 +443,6 @@ func TestFocusReturns(t *testing.T) {
 		}
 		m = send(m, use("Timeline"))
 	}
-
-	// A screen remembers its last control, and the rows their focus.
-	m = send(m, "left", "right", "esc")
-	if where(m) != "‹Timeline 7" || where(send(m, "left")) != "‹Timeline @clock time" {
-		t.Fatal(where(m), where(send(m, "left")))
-	}
 }
 
 func TestJumps(t *testing.T) {
@@ -479,7 +455,7 @@ func TestJumps(t *testing.T) {
 		{[]tea.Msg{row(0)}, "↓ bottom"},
 		{[]tea.Msg{row(0), row(14)}, "↓ bottom"},
 		{[]tea.Msg{row(0), row(15)}, "↑ top ↓ bottom"},
-		{[]tea.Msg{use(filterField), "flight-00"}, ""},
+		{[]tea.Msg{"/", "flight-00"}, ""},
 		{[]tea.Msg{"enter"}, "↑ top"},
 		{[]tea.Msg{"enter", row(0)}, "↓ bottom"},
 		{[]tea.Msg{"enter", row(0), row(17)}, "↑ top ↓ bottom"},
@@ -637,10 +613,10 @@ func TestNoControlIsMuted(t *testing.T) {
 		m := openScreen(screen, 120, 14)
 		m.styles = newStyles(themes["default"])
 		f := m.frame()
-		for _, controls := range append(f.focusable(), f.tabs) {
+		for _, controls := range controlRows(f) {
 			for _, c := range controls {
 				if c.run != nil && c.styled == m.styles.muted.Render(c.text) {
-					t.Errorf("%s: %q looks like a label", screen, c.name)
+					t.Errorf("%s: %q looks like a label", screen, c.text)
 				}
 			}
 		}

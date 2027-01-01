@@ -320,7 +320,7 @@ func TestFilterNarrowsRowsByFuzzyTitle(t *testing.T) {
 	}
 	m := NewModel(sessions, nil)
 
-	m = send(m, use(filterField))
+	m = send(m, "/")
 	for _, r := range "lncr" {
 		m = send(m, typed(string(r)))
 	}
@@ -344,12 +344,12 @@ func TestFilterWithoutResultsKeepsTheFocusedSession(t *testing.T) {
 		{ID: "third", Agent: model.AgentClaude, Path: "/workspace/third.jsonl", Title: "Third ocean survey"},
 	}, nil), row(1))
 	want := m.selectedIdentity()
-	m = send(m, use(filterField), "zzz", "enter", "enter", ageTickMsg{})
+	m = send(m, "/", "zzz", "enter", "enter", ageTickMsg{})
 	if m.detail != nil || !strings.Contains(view(m), "No sessions match.") {
 		t.Fatal(view(m))
 	}
 	for name, cleared := range map[string]Model{
-		"esc": send(m, "esc"), "×": send(m, use("×")), "backspace": send(m, use(filterField), "backspace", "backspace", "backspace"),
+		"esc": send(m, "esc"), "×": send(m, use("×")), "backspace": send(m, "/", "backspace", "backspace", "backspace"),
 	} {
 		if got := cleared.selectedIdentity(); got != want {
 			t.Errorf("focus after %s = %q, want %q", name, got, want)
@@ -394,11 +394,11 @@ func TestFocusStartsAtTheNewestRowOrElseAtTheTop(t *testing.T) {
 		row    int
 		title  string
 	}{
-		{[]tea.Msg{row(1), use(filterField), "i"}, 0, "Mike"}, // Still listed.
-		{[]tea.Msg{row(1), use(filterField), "codex"}, 0, "Zulu"},
-		{[]tea.Msg{row(0), use(filterField), "claude"}, 1, "Alpha"},
-		{[]tea.Msg{row(0), use("Cost"), use(filterField), "claude", use("Sessions")}, 1, "Alpha"},
-		{[]tea.Msg{use("TITLE"), last, use(filterField), "claude"}, 0, "Alpha"},
+		{[]tea.Msg{row(1), "/", "i"}, 0, "Mike"}, // Still listed.
+		{[]tea.Msg{row(1), "/", "codex"}, 0, "Zulu"},
+		{[]tea.Msg{row(0), "/", "claude"}, 1, "Alpha"},
+		{[]tea.Msg{row(0), use("Cost"), "/", "claude", use("Sessions")}, 1, "Alpha"},
+		{[]tea.Msg{use("TITLE"), last, "/", "claude"}, 0, "Alpha"},
 		{[]tea.Msg{row(1), source.SessionUpdate{RemovedPaths: []string{found.sessions[0].Path}}}, 0, "Mike"},
 	} {
 		if m := send(found, test.inputs...); m.cursor != test.row || m.visible[m.cursor].Title != test.title {
@@ -445,7 +445,7 @@ func TestSelectionIdentitySurvivesFilterAndResize(t *testing.T) {
 	m = send(m, "up")
 	want := sessions[1].Identity()
 
-	for _, input := range []tea.Msg{use(filterField), "lunar", tea.WindowSizeMsg{Width: 58, Height: 9}} {
+	for _, input := range []tea.Msg{"/", "lunar", tea.WindowSizeMsg{Width: 58, Height: 9}} {
 		m = send(m, input)
 		if got := m.selectedIdentity(); got != want {
 			t.Fatalf("selection after %v = %q, want %q", input, got, want)
@@ -626,7 +626,7 @@ func TestPartialTotalsNeverLookFinal(t *testing.T) {
 			t.Errorf("%s misses %q:\n%s", tab, want, shown)
 		}
 	}
-	if shown := view(send(m, use(filterField), "zzz")); !strings.Contains(shown, "No sessions match yet.") {
+	if shown := view(send(m, "/", "zzz")); !strings.Contains(shown, "No sessions match yet.") {
 		t.Errorf("a filter without a match while loading:\n%s", shown)
 	}
 	m = send(m, source.SessionUpdate{Sessions: []*model.Session{oldest, newest}, DiscoveryComplete: true})

@@ -111,7 +111,7 @@ func TestCostGroupsTheFilteredSessions(t *testing.T) {
 	if opened := send(m, row(1), "enter"); opened.detail == nil || opened.detail.(*detailState).session != large {
 		t.Fatal("a session row must open its session")
 	}
-	if m = send(m, use(filterField), "moon"); labels(m) != "total, Moon" || !strings.Contains(view(m), "100%") {
+	if m = send(m, "/", "moon"); labels(m) != "total, Moon" || !strings.Contains(view(m), "100%") {
 		t.Fatal(view(m))
 	}
 }
@@ -273,9 +273,9 @@ func TestCostFoldsAndFocus(t *testing.T) {
 		if shut := send(screen.Model, marker); header(shut) != header(screen.Model) {
 			t.Errorf("a fold moves the columns:\n%s\n%s", header(screen.Model), header(shut))
 		}
-		toggled := send(reach(t, send(screen.Model, marker, "down"), "month"), "enter")
-		if !toggled.frame().view.focuses("month") || toggled.frame().view.cursor != 0 {
-			t.Errorf("a checkbox must keep the focus and move the rows to the total: %s", where(toggled))
+		toggled := clickText(t, send(screen.Model, marker, "down"), "month")
+		if toggled.frame().view.cursor != 0 {
+			t.Errorf("a checkbox must move the rows to the total: %s", where(toggled))
 		}
 	}
 }

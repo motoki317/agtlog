@@ -399,7 +399,7 @@ func (s styles) headers(columns []listColumn, order *viewState) controlRow {
 			row = append(row, control{text: text, styled: s.header.Render(text)})
 		} else {
 			style := s.header.Foreground(s.keyHint.GetForeground())
-			row = append(row, newControl(column.title, column.sortTitle(order.sort), style, func(m *Model) {
+			row = append(row, newControl(column.sortTitle(order.sort), style, func(m *Model) {
 				order.sort = order.sort.press(column.kind)
 				m.rebuild()
 				order.toStart()
@@ -429,6 +429,14 @@ const (
 	topSessions
 	topCost
 )
+
+// filterField is empty while the screen has no filter or no room for it.
+func (f frame) filterField() control {
+	if f.back || len(f.rows) == 0 {
+		return control{}
+	}
+	return f.rows[0][0]
+}
 
 func (m *Model) topFrame() frame {
 	st, width := m.styles, contentWidth(m.width)
@@ -511,11 +519,11 @@ func (m *Model) filterControl(width int) control {
 	}
 	text = fitPlain(text, width, false)
 	styled := style.Render(text)
-	if m.focuses(filterField) {
+	if m.typing {
 		styled = style.Render(truncate(text, at, "")) + cursor.Render(truncate(cells.TruncateLeft(text, at, ""), 1, "")) + style.Render(cells.TruncateLeft(text, at+1, ""))
 	}
 	return control{
-		name: filterField, text: label + text, styled: st.muted.Render(label) + styled,
-		run: act(func(m *Model) { m.control, m.onControl = filterField, true }),
+		text: label + text, styled: st.muted.Render(label) + styled,
+		run: act(func(m *Model) { m.typing = true }),
 	}
 }

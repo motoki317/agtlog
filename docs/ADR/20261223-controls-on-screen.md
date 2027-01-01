@@ -13,6 +13,10 @@ learn. The key bar and the header panel took six rows from every screen.
 
 # Decision
 
+[Select only rows](./20270101-select-only-rows.md) replaces the focus on controls below. The arrow keys
+stay on the rows, `tab` still switches tabs, and `/`, `home`, and `end` are keys again. Only the pointer
+runs the other controls.
+
 The pointer alone or the arrow keys, `tab`, `enter`, and `esc` alone run the whole TUI. We removed every
 other key except `?` and `ctrl+c`, the key bar, and the header panels. An Overview tab shows the values
 of each former header with their labels.

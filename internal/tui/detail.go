@@ -152,7 +152,7 @@ func (d *detailState) position() anchor {
 
 func (d *detailState) openTab(tab int) {
 	d.saved[d.tab] = d.position()
-	d.tab, d.onControl = tab, false
+	d.tab = tab
 	d.build(d.saved[tab])
 }
 

@@ -8,7 +8,6 @@ import (
 )
 
 const (
-	filterField = "filter"
 	filterRunes = 128
 
 	// Leaving a screen with one press too many must not also close the app.
@@ -28,7 +27,7 @@ func (m *Model) frame() frame {
 
 func (m *Model) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 	f, name := m.frame(), keyName(msg)
-	if f.view.focuses(filterField) && m.typeFilter(name, msg.Text) {
+	if f.view.typing && m.typeFilter(name, msg.Text) {
 		return nil
 	}
 	switch name {
@@ -41,8 +40,22 @@ func (m *Model) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.escape(m.frame())
 	case "ctrl+c":
 		return tea.Quit
-	case "up", "down", "left", "right":
-		f.arrow(name)
+	case "up":
+		f.view.move(-1)
+	case "down":
+		f.view.move(1)
+	case "home":
+		f.view.focusRow(0)
+	case "end":
+		f.view.focusRow(f.view.count - 1)
+	case "left", "right":
+		if !f.view.typing && f.fold != nil && f.view.count > 0 {
+			unfold := name == "right"
+			mark := f.fold(f.view.cursor)
+			if mark.expandable && mark.expanded != unfold {
+				f.toggleFold()
+			}
+		}
 	case "tab", "shift+tab":
 		step := 1
 		if name == "shift+tab" {
@@ -52,14 +65,16 @@ func (m *Model) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 			return next.run(m)
 		}
 	case "enter":
-		if c, ok := f.focused(); ok {
-			return c.run(m)
-		}
 		if f.open != nil {
 			return f.open(m)
 		}
 	default:
-		if msg.Text == "?" {
+		switch msg.Text {
+		case "/":
+			if field := f.filterField(); field.run != nil {
+				return field.run(m)
+			}
+		case "?":
 			m.toggleHelp()
 		}
 	}
@@ -94,7 +109,7 @@ func (m *Model) typeFilter(name, text string) bool {
 		filter := []rune(m.filter)
 		m.setFilter(string(filter[:max(0, len(filter)-1)]))
 	case name == "enter":
-		m.onControl = false
+		m.typing = false
 	default:
 		return false
 	}
@@ -107,7 +122,7 @@ func (m *Model) appendFilter(text string) {
 }
 
 func (m *Model) paste(text string) {
-	if m.frame().view.focuses(filterField) {
+	if m.frame().view.typing {
 		m.appendFilter(text)
 	}
 }
@@ -116,8 +131,8 @@ func (m *Model) escape(f frame) tea.Cmd {
 	switch now := m.now(); {
 	case !f.back && now.Sub(m.lastEscape) < escapeBurst:
 		m.lastEscape = now // A held key repeats for longer than a burst.
-	case f.view.onControl:
-		f.view.onControl = false
+	case f.view.typing:
+		f.view.typing = false
 	case f.back:
 		m.lastEscape = now
 		m.back()

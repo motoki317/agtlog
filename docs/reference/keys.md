@@ -1,24 +1,22 @@
 # Terminal keys
 
-Use the pointer or the arrow keys. Each works alone, and a click does the same as `enter` on the focused row or control.
+The arrow keys and the wheel select a row. Everything else on the screen is a click away, and the keys below cover the most common actions.
 
 | Key | Pointer | Effect |
 | --- | --- | --- |
-| `↑` `↓` | wheel | Move the focus one row. At the edge of the screen, the rows scroll. |
-| `←` `→` | click `▸` or `▾` | Fold or unfold the focused row. |
+| `↑` `↓` | wheel | Select the previous or next row. Both stop at the first and the last row. |
+| `home` `end` | click `↑ top` or `↓ bottom` | Select the first or the last row. |
+| `←` `→` | click `▸` or `▾` | Fold or unfold the selected row. |
 | `tab` `shift+tab` | click a tab, or `›` if they do not fit | Switch to the next or previous tab. |
-| `enter` | click the focused row | Open a session, an event, or a subagent. Fold or unfold a Cost group. |
+| `enter` | click the selected row | Open a session, an event, or a subagent. Fold or unfold a Cost group. |
+| `/` | click the filter field | Filter the sessions, on the first screen. |
 | `esc` | click `‹ back` | Go back one step. On the first screen, quit. |
 | `?` | click `? help` | Show the help. |
 | `ctrl+c` | | Quit from any screen. |
 
-## Reach the controls with the keys
-
-The filter, checkboxes, and column headers stand above the rows. Press `↑` on the first row, or `←` on a row that is not unfolded, to move there. `←` and `→` walk along the controls, and `enter` presses the focused one. `↓` or `esc` returns to the row where you were. `? help` comes after the topmost control.
-
 ## Filter sessions
 
-Click the filter field and type. The filter matches the agent, the project, and the title, and it applies to Overview, Sessions, and Cost. `enter` or `esc` returns to the rows and keeps the filter. A second `esc`, or `×`, clears it.
+Press `/` or click the filter field, and type. The filter matches the agent, the project, and the title, and it applies to Overview, Sessions, and Cost. `enter`, `esc`, or selecting a row returns to the rows and keeps the filter. A second `esc`, or `×`, clears it.
 
 ## Sort a table
 
